@@ -1,0 +1,16 @@
+# Build output
+obj/
+bin/
+
+# User-specific files
+*.user
+*.suo
+
+# VS Code
+.vscode/
+
+# Node modules (for React later)
+node_modules/
+
+# Environment files
+.env
