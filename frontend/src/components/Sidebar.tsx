@@ -1,43 +1,100 @@
-import { Link } from 'react-router-dom'
-import logo from '../global'
+import { NavLink } from 'react-router-dom'
+import {
+    BriefcaseBusiness,
+    CalendarDays,
+    ChevronDown,
+    CircleHelp,
+    ClipboardList,
+    Home,
+    LayoutDashboard,
+    Settings,
+    UserRound,
+    UsersRound,
+} from 'lucide-react'
+import { logo } from "../global"
+
+const navClass = ({ isActive }: { isActive: boolean }) =>
+    [
+        "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
+        isActive ? "bg-emerald-50 text-emerald-600" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
+    ].join(" ")
+
+const subNavClass = ({ isActive }: { isActive: boolean }) =>
+    [
+        "block rounded-md px-3 py-2 text-xs font-medium transition-colors",
+        isActive ? "text-emerald-600" : "text-slate-400 hover:text-slate-700",
+    ].join(" ")
 
 function Sidebar() {
     return (
-        <div className="w-64 h-screen bg-white border-r border-gray-200 flex flex-col ml-3">
-            
-            {/* Logo */}
-            <div className="mb-6 mt-7">
-                <h1 className="text-xl font-bold text-gray-800">Lemas Management</h1>
+        <aside className="flex h-screen w-44 flex-col border border-slate-300 bg-white">
+            <div className="flex h-21 items-center justify-between  border-slate-200 px-5">
+                <img src={logo} alt="Lemas Management" className="h-20 w-auto object-contain" />
             </div>
 
-            {/* General Section */}
-            <p className="text-xs text-gray-400 uppercase tracking-widest mb-2">General</p>
-            
-            <Link to="/" className="flex items-center p-2 hover:bg-gray-100 text-gray-700 mb-1">
-                Dashboard
-            </Link>
-            <Link to="/properties" className="flex items-center p-2 hover:bg-gray-100 text-gray-700 mb-1">
-                Properties
-            </Link>
-            <Link to="/calendar" className="flex items-center p-2 hover:bg-gray-100 text-gray-700 mb-1">
-                Calendar
-            </Link>
+            <nav className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
+                <section>
+                    <p className="mb-3 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">General</p>
+                    <div className="space-y-1">
+                        <NavLink to="/" className={navClass}>
+                            <LayoutDashboard className="h-4 w-4" />
+                            <span>Overview</span>
+                        </NavLink>
 
-            {/* Management Section */}
-            <p className="text-xs text-gray-400 uppercase tracking-widest mt-6 mb-2">Management</p>
-            
-            <Link to="/invoices" className="flex items-center p-2 hover:bg-gray-100 text-gray-700 mb-1">
-                Invoices
-            </Link>
+                        <div>
+                            <NavLink to="/properties" className={navClass}>
+                                <Home className="h-4 w-4" />
+                                <span className="flex-1">Properties</span>
+                            </NavLink>
+                        </div>
 
-            {/* Support Section */}
-            <p className="text-xs text-gray-400 uppercase tracking-widest mt-6 mb-2">Support</p>
-            
-            <Link to="/settings" className="flex items-center p-2 hover:bg-gray-100 text-gray-700 mb-1">
-                Settings
-            </Link>
+                        <div>
+                            <NavLink to="/employees" className={navClass}>
+                                <UsersRound className="h-4 w-4" />
+                                <span className="flex-1">Employee</span>
+                            </NavLink>
+                        </div>
 
-        </div>
+                        <NavLink to="/attendance" className={navClass}>
+                            <ClipboardList className="h-4 w-4" />
+                            <span className="flex-1">Attendance</span>
+                        </NavLink>
+                    </div>
+                </section>
+
+                <section>
+                    <p className="mb-3 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Management</p>
+                    <div className="space-y-1">
+                        <NavLink to="/jobs" className={navClass}>
+                            <BriefcaseBusiness className="h-4 w-4" />
+                            <span className="flex-1">Jobs</span>
+                        </NavLink>
+                        <NavLink to="/candidate" className={navClass}>
+                            <UserRound className="h-4 w-4" />
+                            <span className="flex-1">Candidate</span>
+                        </NavLink>
+                        <NavLink to="/calendar" className={navClass}>
+                            <CalendarDays className="h-4 w-4" />
+                            <span>Calendar</span>
+                        </NavLink>
+                    </div>
+                </section>
+
+                <section>
+                    <p className="mb-3 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Support</p>
+                    <div className="space-y-1">
+                        <NavLink to="/help" className={navClass}>
+                            <CircleHelp className="h-4 w-4" />
+                            <span>Help center</span>
+                        </NavLink>
+                        <NavLink to="/settings" className={navClass}>
+                            <Settings className="h-4 w-4" />
+                            <span>Setting</span>
+                        </NavLink>
+                    </div>
+                </section>
+            </nav>
+        </aside>
     )
 }
 
