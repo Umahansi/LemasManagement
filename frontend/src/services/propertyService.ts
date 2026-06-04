@@ -9,4 +9,9 @@ const getProperties = async () => {
     return response.data;
 }
 
-export {getProperties};
+const updateProperty= async(id:string, data:any) =>{
+  const response = await API_URL.put(`/properties/${id}`,data)
+  return response.data;
+
+}
+export {getProperties,updateProperty};
