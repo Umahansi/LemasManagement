@@ -40,6 +40,10 @@ router.get('/', async (req, res) => {
  *                type: string
  *              location:
  *                type: string
+ *              description:
+ *                type: string
+ *              rating:
+ *                type: number
  *              type:
  *                type: string
  *              price:
@@ -48,6 +52,10 @@ router.get('/', async (req, res) => {
  *                type: number
  *              status:
  *                type: string
+ *              images:
+ *                type: array
+ *                items:
+ *                  type: string
  *    responses:
  *      201:
  *        description: Property created successfully
@@ -57,8 +65,8 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
     try {
-        const { title, location, type, price, units, status } = req.body;
-        const newProperty = new Property({ title, location, type, price, units, status });
+        const { title, location, description, rating, type, price, units, status, images } = req.body;
+        const newProperty = new Property({ title, location, description, rating, type, price, units, status, images });
         await newProperty.save();
         res.status(201).json(newProperty);
     }
@@ -90,6 +98,10 @@ router.post('/', async (req, res) => {
  *                type: string
  *              location:
  *                type: string
+ *              description:
+ *                type: string
+ *              rating:
+ *                type: number
  *              type:
  *                type: string
  *              price:
@@ -98,6 +110,10 @@ router.post('/', async (req, res) => {
  *                type: number
  *              status:
  *                type: string
+ *              images:
+ *                type: array
+ *                items:
+ *                  type: string
  *    responses:
  *      200:
  *        description: Property updated successfully
@@ -108,8 +124,8 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const { id } = req.params;      
-        const { title, location, type, price, units, status } = req.body;
-        const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, type, price, units, status }, { new: true });
+        const { title, location, description, rating, type, price, units, status, images } = req.body;
+        const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status, images }, { new: true });
         if (!updatedProperty) {
             return res.status(404).json({ message: 'Property not found' });
         }
