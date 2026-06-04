@@ -1,1 +1,1 @@
-const logo: string = "https://res.cloudinary.com/dl8ox9uk5/image/upload/v1780216760/Cam_63_dcbcmq.jpg";
+export const logo: string = "https://res.cloudinary.com/dl8ox9uk5/image/upload/v1780603508/logo_saypjf.png";
