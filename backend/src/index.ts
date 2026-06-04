@@ -1,19 +1,21 @@
 import express from 'express';
 import connectDB from './database';
 import dotenv from 'dotenv';
+import cors from 'cors';
 
     
 import propertyRoutes from './routes/property.route';
 import { swaggerUi, swaggerSpec, darkStyle } from './swagger'
 dotenv.config();    
 const app = express();
+app.use(cors());
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use('/api/properties', propertyRoutes);
 
 //swagger
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
+app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
 connectDB();
 
 app.get('/', (req, res) => {
