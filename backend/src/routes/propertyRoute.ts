@@ -52,6 +52,8 @@ router.get('/', async (req, res) => {
  *                type: number
  *              status:
  *                type: string
+ *              icalUrl:
+ *                type: string
  *              images:
  *                type: array
  *                items:
@@ -65,8 +67,8 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
     try {
-        const { title, location, description, rating, type, price, units, status, images } = req.body;
-        const newProperty = new Property({ title, location, description, rating, type, price, units, status, images });
+        const { title, location, description, rating, type, price, units, status,icalUrl, images } = req.body;
+        const newProperty = new Property({ title, location, description, rating, type, price, units, status,icalUrl, images });
         await newProperty.save();
         res.status(201).json(newProperty);
     }
@@ -110,6 +112,8 @@ router.post('/', async (req, res) => {
  *                type: number
  *              status:
  *                type: string
+ *              icalUrl:
+ *                type: string
  *              images:
  *                type: array
  *                items:
@@ -124,8 +128,8 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const { id } = req.params;      
-        const { title, location, description, rating, type, price, units, status, images } = req.body;
-        const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status, images }, { new: true });
+        const { title, location, description, rating, type, price, units, status,icalUrl, images } = req.body;
+        const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status,icalUrl, images }, { new: true });
         if (!updatedProperty) {
             return res.status(404).json({ message: 'Property not found' });
         }
