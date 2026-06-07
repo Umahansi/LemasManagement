@@ -1,0 +1,41 @@
+import {  Router, Request, Response } from "express"
+import {askAI} from '../aiService'
+
+const router = Router()
+
+/**
+ * @swagger
+ * /api/ai/ask:
+ *  post:
+ *    tags:
+ *      - AI
+ *    summary: ask questin from gemini
+ *    requestBody:
+ *      required: true
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              question:
+ *                type: string
+ *    responses:
+ *      200:
+ *        description: posted successfuly
+ */
+
+
+router.post('/ask',async (req,res) =>{
+    try{
+        const question = req.body.question
+        const answer = await askAI(question)
+        res.json({answer})
+
+
+    }catch (error){
+        console.error('AI Error:', error)
+        res.status(500).json({message: 'Error coonecting the agent.'})
+    }
+})
+
+export default router;

@@ -2,12 +2,12 @@ import { NavLink } from 'react-router-dom'
 import {
     BriefcaseBusiness,
     CalendarDays,
-    ChevronDown,
     CircleHelp,
     ClipboardList,
     Home,
     LayoutDashboard,
     Settings,
+    Sparkles,
     UserRound,
     UsersRound,
 } from 'lucide-react'
@@ -19,13 +19,7 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
         isActive ? "bg-emerald-50 text-emerald-600" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
     ].join(" ")
 
-const subNavClass = ({ isActive }: { isActive: boolean }) =>
-    [
-        "block rounded-md px-3 py-2 text-xs font-medium transition-colors",
-        isActive ? "text-emerald-600" : "text-slate-400 hover:text-slate-700",
-    ].join(" ")
-
-function Sidebar() {
+function Sidebar({ onAskAi }: { onAskAi: () => void }) {
     return (
         <aside className="flex h-screen w-44 flex-col border border-slate-300 bg-white">
             <div className="flex h-21 items-center justify-between  border-slate-200 px-5">
@@ -94,6 +88,17 @@ function Sidebar() {
                     </div>
                 </section>
             </nav>
+
+            <div className="border-t border-slate-200 p-4">
+                <button
+                    type="button"
+                    onClick={onAskAi}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500  py-3 text-sm font-semibold text-white shadow-sm "
+                >
+                    <Sparkles className="h-4 w-4" />
+                    Ask AI
+                </button>
+            </div>
         </aside>
     )
 }
