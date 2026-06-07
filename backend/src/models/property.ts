@@ -9,6 +9,7 @@ const property = new mongoose.Schema({
     price:{type:Number, required:true},
     units:{type:Number, required:true},
     status:{type: String, required:true},
+    icalUrl: { type: String },
     images: [{ type: String }]
 })
 

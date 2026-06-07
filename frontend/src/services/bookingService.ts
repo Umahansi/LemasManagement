@@ -1,0 +1,17 @@
+import axios from "axios";
+
+const API_URL = axios.create({
+  baseURL: "http://localhost:5000/api"
+});
+
+const getBookings = async(propertyId: string)  => {
+    const response = await API_URL.get(`/bookings?propertyId=${propertyId}`);
+    return response.data;
+}
+
+const createBooking= async(data: any) =>{
+  const response = await API_URL.post("/bookings",data)
+  return response.data;
+
+}
+export {getBookings,createBooking};
