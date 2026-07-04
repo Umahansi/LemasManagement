@@ -59,9 +59,9 @@ function Sidebar({ onAskAi }: { onAskAi: () => void }) {
                 <section>
                     <p className="mb-3 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Management</p>
                     <div className="space-y-1">
-                        <NavLink to="/jobs" className={navClass}>
+                        <NavLink to="/Booking" className={navClass}>
                             <BriefcaseBusiness className="h-4 w-4" />
-                            <span className="flex-1">Jobs</span>
+                            <span className="flex-1">Booking</span>
                         </NavLink>
                         <NavLink to="/candidate" className={navClass}>
                             <UserRound className="h-4 w-4" />

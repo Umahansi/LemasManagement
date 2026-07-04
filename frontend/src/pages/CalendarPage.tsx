@@ -174,7 +174,7 @@ function CalendarPage() {
     }, [id])
 
     return (
-        <div className="min-h-screen bg-slate-50 px-4 py-4 text-slate-900 sm:px-6 lg:px-8">
+        <div className="min-h-screen bg-slate-50 px-4  text-slate-900 sm:px-6 lg:px-8">
             <div className="mx-auto flex w-full max-w-[1700px] flex-col gap-4 xl:flex-row">
                 <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -188,7 +188,7 @@ function CalendarPage() {
                         </div>
                     </div>
 
-                    <div className="h-[calc(100vh-250px)] min-h-[520px]">
+                    <div className="h-[calc(100vh-350px)] min-h-[520px]">
                         <CustomToolbar date={currentDate} onNavigate={handleNavigate} />
                         <Calendar
                             localizer={localizer}

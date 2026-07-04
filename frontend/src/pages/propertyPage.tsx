@@ -42,7 +42,6 @@ function PropertyPage() {
 
     return (
         <div className="bg-white text-black p-4">
-            <h1>Properties</h1>
             <table className="w-full border-collapse mt-4">
                 <thead>
                     <tr className="bg-gray-100 text-left text-sm text-gray-500">
