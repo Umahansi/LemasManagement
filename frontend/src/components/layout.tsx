@@ -2,7 +2,6 @@ import { useState } from 'react'
 import Sidebar from './Sidebar'
 import AiChatDrawer from './AiChatDrawer'
 import Topbar from './Tobar'
-import TopSection from './TopSection'
 
 type LayoutProps = {
     children: React.ReactNode
@@ -16,7 +15,6 @@ function Layout({ children }: LayoutProps) {
             <Sidebar onAskAi={() => setIsAiChatOpen(true)} />
             <div className="flex flex-col flex-1">
                 <Topbar />
-                <TopSection/>
                 <main className="flex-1 overflow-y-auto">
                     {children}
                 </main>

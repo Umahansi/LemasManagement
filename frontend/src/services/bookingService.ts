@@ -4,8 +4,8 @@ const API_URL = axios.create({
   baseURL: "http://localhost:5000/api"
 });
 
-const getBookings = async(propertyId: string)  => {
-    const response = await API_URL.get(`/bookings?propertyId=${propertyId}`);
+const getBookings = async(propertyId?: string)  => {
+    const response = await API_URL.get(propertyId ? `/bookings?propertyId=${propertyId}` : "/bookings");
     return response.data;
 }
 
@@ -14,4 +14,10 @@ const createBooking= async(data: any) =>{
   return response.data;
 
 }
-export {getBookings,createBooking};
+
+const deleteBooking = async(id: string) => {
+  const response = await API_URL.delete(`/bookings/${id}`);
+  return response.data;
+}
+
+export {getBookings,createBooking,deleteBooking};

@@ -73,4 +73,31 @@ router.post('/', async (req: Request, res: Response) => {
     }
 });
 
+/**
+ * @swagger
+ * /api/bookings/{id}:
+ *  delete:
+ *    summary: Delete a booking
+ *    parameters:
+ *      - in: path
+ *        name: id
+ *        required: true
+ *        schema:
+ *          type: string
+ *    responses:
+ *      200:
+ *        description: Booking deleted successfully
+ *      500:
+ *        description: Error deleting booking
+ */
+
+router.delete('/:id', async (req: Request, res: Response) => {
+    try {
+        await Booking.findByIdAndDelete(req.params.id);
+        res.json({ message: 'Booking deleted successfully' });
+    } catch (error) {
+        res.status(500).json({ message: 'Error deleting booking' });
+    }
+});
+
 export default router
