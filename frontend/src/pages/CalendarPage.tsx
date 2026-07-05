@@ -174,22 +174,11 @@ function CalendarPage() {
     }, [id])
 
     return (
-        <div className="min-h-screen bg-slate-50 px-4  text-slate-900 sm:px-6 lg:px-8">
-            <div className="mx-auto flex w-full max-w-[1700px] flex-col gap-4 xl:flex-row">
-                <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-                    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                            <h1 className="text-2xl font-semibold tracking-tight text-slate-950">
-                                Calendar
-                            </h1>
-                            <p className="mt-1 text-sm text-slate-500">
-                                Browse bookings by month and open a reservation from the grid.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="h-[calc(100vh-350px)] min-h-[520px]">
-                        <CustomToolbar date={currentDate} onNavigate={handleNavigate} />
+        <div className="mx-auto flex h-full w-full max-w-[1700px] min-h-0 flex-col gap-4 px-4 pb-4 text-slate-900 xl:flex-row">
+            <div className="flex min-w-0 flex-1 min-h-0 flex-col  bg-white p-4  sm:p-3">
+                <div className="flex flex-1 min-h-[400px] flex-col">
+                    <CustomToolbar date={currentDate} onNavigate={handleNavigate} />
+                    <div className="flex-1 min-h-0">
                         <Calendar
                             localizer={localizer}
                             events={events}
@@ -200,101 +189,85 @@ function CalendarPage() {
                             toolbar={false}
                             date={currentDate}
                             onSelectEvent={(event) => setSelectedEvent(event.resource)}
-                            style={{ height: '90%' }}
+                            style={{ height: '100%' }}
                         />
                     </div>
                 </div>
+            </div>
 
-                <aside className="w-full xl:w-[380px]">
-                    <div className="sticky top-4 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <aside className="sticky top-4 w-full space-y-4 bg-white p-4 sm:p-5 xl:w-[520px]">
+                <div className=" border border-slate-200 bg-slate-50 p-4">
+                    <label className="mb-2 block text-sm font-medium text-slate-700">
+                        Guest name
+                    </label>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                        {selectedEvent?.guestName ?? 'No booking selected'}
+                    </div>
+
+                    <div className="mt-4 grid gap-3">
                         <div>
-                            <p className="text-sm font-semibold text-slate-900">
-                                {selectedEvent ? 'Booking details' : '1 date selected'}
-                            </p>
-                            <p className="mt-1 text-sm text-slate-500">
-                                {selectedEvent
-                                    ? 'Review the reservation information for the chosen booking.'
-                                    : 'Use the calendar to inspect a month, then click a booking to show details.'}
-                            </p>
-                        </div>
-
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                             <label className="mb-2 block text-sm font-medium text-slate-700">
-                                Guest name
+                                Check in
                             </label>
                             <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
-                                {selectedEvent?.guestName ?? 'No booking selected'}
-                            </div>
-
-                            <div className="mt-4 grid gap-3">
-                                <div>
-                                    <label className="mb-2 block text-sm font-medium text-slate-700">
-                                        Check in
-                                    </label>
-                                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
-                                        {selectedEvent ? formatDate(selectedEvent.checkIn) : 'Select a booking'}
-                                    </div>
-                                </div>
-                                <div>
-                                    <label className="mb-2 block text-sm font-medium text-slate-700">
-                                        Check out
-                                    </label>
-                                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
-                                        {selectedEvent ? formatDate(selectedEvent.checkOut) : 'Select a booking'}
-                                    </div>
-                                </div>
-                                <div>
-                                    <label className="mb-2 block text-sm font-medium text-slate-700">
-                                        Price
-                                    </label>
-                                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900">
-                                        {propertyPrice !== null ? `$${propertyPrice}` : 'N/A'}
-                                    </div>
-                                </div>
+                                {selectedEvent ? formatDate(selectedEvent.checkIn) : 'Select a booking'}
                             </div>
                         </div>
-
-                        <div className="rounded-xl border border-slate-200 p-4">
-                            <h2 className="text-sm font-semibold text-slate-900">Quick settings</h2>
-                            <div className="mt-4 space-y-4 text-sm text-slate-700">
-                                <div>
-                                    <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
-                                        Open or close for bookings
-                                    </p>
-                                    <div className="flex items-center gap-4">
-                                        <label className="flex items-center gap-2">
-                                            <input type="radio" name="availability" defaultChecked />
-                                            <span>Open</span>
-                                        </label>
-                                        <label className="flex items-center gap-2">
-                                            <input type="radio" name="availability" />
-                                            <span>Closed</span>
-                                        </label>
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
-                                        Minimum length of stay
-                                    </label>
-                                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
-                                        1 night
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
-                                        Minimum advance reservation
-                                    </label>
-                                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
-                                        None
-                                    </div>
-                                </div>
+                        <div>
+                            <label className="mb-2 block text-sm font-medium text-slate-700">
+                                Check out
+                            </label>
+                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                                {selectedEvent ? formatDate(selectedEvent.checkOut) : 'Select a booking'}
+                            </div>
+                        </div>
+                        <div>
+                            <label className="mb-2 block text-sm font-medium text-slate-700">
+                                Price
+                            </label>
+                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900">
+                                {propertyPrice !== null ? `$${propertyPrice}` : 'N/A'}
                             </div>
                         </div>
                     </div>
-                </aside>
-            </div>
+                </div>
+
+                <div className=" border border-slate-200 p-4 space-y-4 text-sm text-slate-700">
+                    <div>
+                        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+                            Open or close for bookings
+                        </p>
+                        <div className="flex items-center gap-4">
+                            <label className="flex items-center gap-2">
+                                <input type="radio" name="availability" defaultChecked />
+                                <span>Open</span>
+                            </label>
+                            <label className="flex items-center gap-2">
+                                <input type="radio" name="availability" />
+                                <span>Closed</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
+                            Minimum length of stay
+                        </label>
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
+                            1 night
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
+                            Minimum advance reservation
+                        </label>
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
+                            None
+                        </div>
+                    </div>
+                </div>
+            </aside>
         </div>
     )
 }

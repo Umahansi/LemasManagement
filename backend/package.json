@@ -12,6 +12,7 @@
     "mongoose": "^9.6.2",
     "node-cron": "^4.2.1",
     "node-ical": "^0.26.1",
+    "pdf-lib": "^1.17.1",
     "swagger-jsdoc": "^6.3.0",
     "swagger-themes": "^1.4.3",
     "swagger-ui-express": "^5.0.1"

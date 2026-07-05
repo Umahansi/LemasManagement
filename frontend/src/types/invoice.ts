@@ -1,0 +1,21 @@
+export type InvoiceState = {
+    propertyId: string;
+    guestName: string;
+    guestEmail: string;
+    guestPhone: string;
+    guests?: number;
+    guestGender?: string;
+    propertyTitle: string;
+    checkIn: string;
+    checkOut: string;
+    nights: number;
+    pricePerNight: number;
+    currency: string;
+    currencySymbol: string;
+    subtotal: number;
+    advancePayment: number;
+    advancePaymentDate: string;
+    balanceDue: number;
+    status: string;
+    notes: string;
+};

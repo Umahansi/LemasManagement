@@ -6,9 +6,10 @@ import { swaggerUi, swaggerSpec, darkStyle } from './swagger'
     
 import propertyRoutes from './routes/propertyRoute';
 import bookingRoutes from './routes/bookingRoute';
+import guestRoutes from './routes/guestRoute';
+import invoiceRoutes from './routes/invoiceRoute';
 import { startIcalSync, syncIcalBookings } from './jobs/icalSync'
 import aiRoutes from './routes/aiRoute'
-
 dotenv.config();    
 const app = express();
 app.use(cors());
@@ -17,6 +18,8 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use('/api/properties', propertyRoutes);
 app.use('/api/bookings', bookingRoutes);
+app.use('/api/guests', guestRoutes);
+app.use('/api/invoices', invoiceRoutes);
 app.use('/api/ai', aiRoutes)
 
 //swagger

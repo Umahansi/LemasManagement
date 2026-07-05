@@ -1,0 +1,86 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+
+type PaginationProps = {
+    currentPage: number;
+    totalPages: number;
+    totalItems: number;
+    itemsPerPage: number;
+    onPageChange: (page: number) => void;
+    onItemsPerPageChange: (itemsPerPage: number) => void;
+    itemsPerPageOptions?: number[];
+};
+
+function Pagination({
+    currentPage,
+    totalPages,
+    totalItems,
+    itemsPerPage,
+    onPageChange,
+    onItemsPerPageChange,
+    itemsPerPageOptions = [10, 20, 50],
+}: PaginationProps) {
+    return (
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3">
+            <div className="flex items-center gap-3">
+                <span className="text-sm text-slate-600">Items per page</span>
+                <select
+                    value={itemsPerPage}
+                    onChange={(e) => onItemsPerPageChange(Number(e.target.value))}
+                    className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                >
+                    {itemsPerPageOptions.map((option) => (
+                        <option key={option} value={option}>{option}</option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+                <button
+                    type="button"
+                    onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+                    disabled={currentPage === 1}
+                    className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    <ChevronLeft className="h-4 w-4" />
+                    Previous
+                </button>
+
+                <div className="flex items-center gap-1">
+                    {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
+                        <button
+                            key={page}
+                            type="button"
+                            onClick={() => onPageChange(page)}
+                            className={[
+                                'h-10 min-w-10 rounded-lg px-3 text-sm font-medium shadow-sm',
+                                page === currentPage
+                                    ? 'bg-emerald-500 text-white'
+                                    : 'border border-slate-300 bg-white text-slate-700 hover:border-slate-400',
+                            ].join(' ')}
+                        >
+                            {page}
+                        </button>
+                    ))}
+                </div>
+
+                <button
+                    type="button"
+                    onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
+                    disabled={currentPage === totalPages}
+                    className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    Next
+                    <ChevronRight className="h-4 w-4" />
+                </button>
+            </div>
+
+            <div className="text-sm text-slate-600">
+                {totalItems === 0
+                    ? '0-0 of 0 items'
+                    : `${(currentPage - 1) * itemsPerPage + 1}-${Math.min(currentPage * itemsPerPage, totalItems)} of ${totalItems} items`}
+            </div>
+        </div>
+    );
+}
+
+export default Pagination;

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express"
 import Booking from "../models/Booking"
+import Guest from "../models/Guest"
 
 const router = Router();
 
@@ -44,12 +45,33 @@ router.get('/', async (req: Request, res: Response) => {
  *                type: string
  *              guestName:
  *                type: string
+ *              guestEmail:
+ *                type: string
+ *              guestCountry:
+ *                type: string
+ *              guestPhone:
+ *                type: string
+ *              guests:
+ *                type: number
  *              checkIn:
  *                type: string
  *                format: date
  *              checkOut:
  *                type: string
  *                format: date
+ *              pricePerNight:
+ *                type: number
+ *              currency:
+ *                type: string
+ *              totalPrice:
+ *                type: number
+ *              advancePayment:
+ *                type: number
+ *              advancePaymentDate:
+ *                type: string
+ *                format: date
+ *              notes:
+ *                type: string
  *              source:
  *                type: string
  *              status:
@@ -63,9 +85,31 @@ router.get('/', async (req: Request, res: Response) => {
 
 router.post('/', async (req: Request, res: Response) => {
     try {
-        const { propertyId, guestName, checkIn, checkOut, source, status } = req.body as any;
-        const newBooking = new Booking({propertyId, guestName, checkIn, checkOut, source, status });
+        const {
+            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+            checkIn, checkOut, pricePerNight, currency, totalPrice,
+            advancePayment, advancePaymentDate, notes, source, status,
+        } = req.body as any;
+
+        const newBooking = new Booking({
+            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+            checkIn, checkOut, pricePerNight, currency, totalPrice,
+            advancePayment, advancePaymentDate, notes, source, status,
+        });
         await newBooking.save();
+
+        const newGuest = new Guest({
+            bookingId: newBooking._id,
+            propertyId,
+            guestName,
+            country: guestCountry,
+            email: guestEmail,
+            phoneNumber: guestPhone,
+            checkIn,
+            checkOut,
+        });
+        await newGuest.save();
+
         res.status(201).json(newBooking);
     }
     catch (error) {

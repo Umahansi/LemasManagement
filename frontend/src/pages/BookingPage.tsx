@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getProperties } from '../services/propertyService';
 import { deleteBooking, getBookings } from '../services/bookingService';
-import { ChevronLeft, ChevronRight, Search, Trash } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Search, Trash } from 'lucide-react';
+import { useNavigate, useParams } from 'react-router-dom';
+import Pagination from '../components/Pagination';
 
 type Property = {
     _id: string;
@@ -34,20 +35,21 @@ function BookingPage() {
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const [currentPage, setCurrentPage] = useState(1);
     const navigate = useNavigate();
+    const { id } = useParams();
 
     useEffect(() => {
         const load = async () => {
             setLoading(true);
             const [propertyData, bookingData] = await Promise.all([
                 getProperties(),
-                getBookings(),
+                getBookings(id),
             ]);
             setProperties(propertyData);
             setBookings(bookingData);
             setLoading(false);
         };
         load();
-    }, []);
+    }, [id]);
 
     const handleDelete = async (id: string) => {
         try {
@@ -92,7 +94,7 @@ function BookingPage() {
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [searchTerm, statusFilter, sourceFilter, itemsPerPage]);
+    }, [id, searchTerm, statusFilter, sourceFilter, itemsPerPage]);
 
     useEffect(() => {
         if (currentPage > totalPages) {
@@ -103,7 +105,7 @@ function BookingPage() {
     if (loading) return <div className="p-4 text-slate-500">Loading bookings...</div>;
 
     return (
-        <div className="bg-white space-y-6">
+        <div className="bg-white h-full flex flex-col space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-4 px-5 pt-5">
                 <div className="flex flex-wrap items-end gap-3">
                     <div className="space-y-1">
@@ -144,33 +146,20 @@ function BookingPage() {
                             <option value="Airbnb">Airbnb</option>
                         </select>
                     </div>
-
-                    <div className="flex items-center gap-3">
-                        <span className="text-sm text-slate-600">Items per page</span>
-                        <select
-                            value={itemsPerPage}
-                            onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                            className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
-                        >
-                            <option value={10}>10</option>
-                            <option value={20}>20</option>
-                            <option value={50}>50</option>
-                        </select>
-                    </div>
                 </div>
 
                 <button
                     type="button"
-                    onClick={() => navigate('/bookings/new')}
+                    onClick={() => navigate(id ? `/properties/${id}/bookings/new` : '/bookings/new')}
                     className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600"
                 >
                     Add New Booking
                 </button>
             </div>
 
-            <div className="overflow-x-auto border border-slate-200">
+            <div className="flex-1 min-h-0 overflow-y-auto border border-slate-200 mx-5">
                 <table className="w-full border-collapse">
-                    <thead>
+                    <thead className="sticky top-0">
                         <tr className="bg-slate-200 text-left text-sm text-slate-500">
                             <th className="p-3 font-medium">Property</th>
                             <th className="p-3 font-medium">Guest Name</th>
@@ -218,52 +207,15 @@ function BookingPage() {
                 </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 px-5 pb-5">
-
-
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
-                        disabled={currentPage === 1}
-                        className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                        <ChevronLeft className="h-4 w-4" />
-                        Previous
-                    </button>
-
-                    <div className="flex items-center gap-1">
-                        {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
-                            <button
-                                key={page}
-                                type="button"
-                                onClick={() => setCurrentPage(page)}
-                                className={[
-                                    'h-10 min-w-10 rounded-lg px-3 text-sm font-medium shadow-sm',
-                                    page === currentPage
-                                        ? 'bg-emerald-500 text-white'
-                                        : 'border border-slate-300 bg-white text-slate-700 hover:border-slate-400',
-                                ].join(' ')}
-                            >
-                                {page}
-                            </button>
-                        ))}
-                    </div>
-
-                    <button
-                        type="button"
-                        onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
-                        disabled={currentPage === totalPages}
-                        className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                        Next
-                        <ChevronRight className="h-4 w-4" />
-                    </button>
-                </div>
-
-                <div className="text-sm text-slate-600">
-                    {totalItems === 0 ? '0-0 of 0 items' : `${(currentPage - 1) * itemsPerPage + 1}-${Math.min(currentPage * itemsPerPage, totalItems)} of ${totalItems} items`}
-                </div>
+            <div className="px-5 pb-5">
+                <Pagination
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    totalItems={totalItems}
+                    itemsPerPage={itemsPerPage}
+                    onPageChange={setCurrentPage}
+                    onItemsPerPageChange={setItemsPerPage}
+                />
             </div>
         </div>
     );

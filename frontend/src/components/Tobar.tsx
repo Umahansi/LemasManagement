@@ -5,9 +5,14 @@ function Topbar(){
 
     const location = useLocation()
 
+    const segments = location.pathname.split('/').filter(Boolean);
+
     const title = location.pathname === '/' 
     ? 'Dashboard' 
-    : location.pathname.replace('/', '').charAt(0).toUpperCase() + location.pathname.slice(2) 
+    : segments[0]
+
+
+
 
     return(
         <div className='flex items-center justify-between px-6 py-3 border-b border-slate-200 bg-white'>
