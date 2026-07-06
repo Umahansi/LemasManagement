@@ -10,9 +10,17 @@ import guestRoutes from './routes/guestRoute';
 import invoiceRoutes from './routes/invoiceRoute';
 import { startIcalSync, syncIcalBookings } from './jobs/icalSync'
 import aiRoutes from './routes/aiRoute'
-dotenv.config();    
+dotenv.config();
 const app = express();
-app.use(cors());
+
+const allowedOrigins = [
+    'http://localhost:5173',
+    'https://lemas-management-sth8.vercel.app',
+];
+
+app.use(cors({
+    origin: allowedOrigins,
+}));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

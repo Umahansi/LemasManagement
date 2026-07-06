@@ -2,7 +2,7 @@ import axios from "axios";
 import type { InvoiceState } from "../types/invoice";
 
 const API_URL = axios.create({
-  baseURL: "http://localhost:5000/api"
+  baseURL: import.meta.env.VITE_API_URL
 });
 
 async function parseErrorBlob(data: unknown): Promise<string> {
