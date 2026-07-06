@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useOutletContext, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { getGuests } from '../services/guestService'
-import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import Pagination from '../components/Pagination'
 import { countries } from '../constants/countries'
 
@@ -18,7 +17,6 @@ type Booking = {
 
 function GuestDetailsPage() {
     const { id } = useParams()
-    const { property } = useOutletContext<PropertyDetailContext>()
     const [bookings, setBookings] = useState<Booking[]>([])
     const [loading, setLoading] = useState(true)
     const [itemsPerPage, setItemsPerPage] = useState(10)
@@ -42,8 +40,6 @@ function GuestDetailsPage() {
         load()
     }, [id])
 
-    const guestCount = useMemo(() => bookings.length, [bookings])
-    
     const filteredBookings = useMemo(() => {
     const term = searchTerm.trim().toLowerCase()
     return bookings.filter((booking) => {

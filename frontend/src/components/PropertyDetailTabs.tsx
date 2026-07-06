@@ -21,12 +21,6 @@ function PropertyDetailTabs() {
                             key={tab.label}
                             to={`/properties/${id}${tab.to ? `/${tab.to}` : ''}`}
                             end={tab.to === ''}
-                            className={[
-                                'rounded-full px-4 py-2 text-sm font-medium transition-colors',
-                                false
-                                    ? ''
-                                    : '',
-                            ].join(' ')}
                             className={({ isActive }) => [
                                 'rounded-full px-4 py-2 text-sm font-medium transition-colors',
                                 isActive

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { CheckCircle2, Loader2, Send } from 'lucide-react'
+import { CheckCircle2, Send } from 'lucide-react'
 import Timeline, { type TimelineStep } from '../components/Timeline'
 import type { InvoiceState } from '../types/invoice'
 import { format } from 'date-fns'

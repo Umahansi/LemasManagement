@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Bot, ChevronRight, Loader2, Send, X } from 'lucide-react'
+import { Loader2, Send, X } from 'lucide-react'
 import { askAI } from '../services/aiService'
 
 import aiChatbot from '../assets/aiChatbot.png'

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getProperties, updateProperty } from '../services/propertyService';
+import { getProperties } from '../services/propertyService';
 import { Edit, Search, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../components/Pagination';
@@ -19,7 +19,7 @@ type Property = {
 
 function PropertyPage() {
     const [properties, setProperties] = useState<Property[]>([]);
-    const [editingProperty, setEditingProperty] = useState<Property | null>(null);
+    const [, setEditingProperty] = useState<Property | null>(null);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('All');

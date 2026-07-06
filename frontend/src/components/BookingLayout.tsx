@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Outlet, useNavigate, useOutletContext, useParams } from 'react-router-dom'
+import { Outlet, useNavigate, useParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { deleteBooking, getBookings } from '../services/bookingService'
 import { getProperties } from '../services/propertyService'
-import type { PropertyDetailContext } from './PropertyDetailLayout'
 
 type Property = {
     _id: string
@@ -49,7 +48,6 @@ function BookingLayout() {
     const [currentPage, setCurrentPage] = useState(1)
     const navigate = useNavigate()
     const { id } = useParams()
-    const { property } = useOutletContext<PropertyDetailContext>()
 
     useEffect(() => {
         const load = async () => {
