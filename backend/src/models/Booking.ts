@@ -17,7 +17,19 @@ const booking = new mongoose.Schema({
     notes : {type:String},
     source : {type:String},
     status : {type:String},
+    icalUid : {type:String},
 })
+
+// Scoped per property so the same ical UID can't produce two local bookings,
+// even if a sync run races or the source feed repeats an event. A partial
+// (not sparse) filter is required here: propertyId is always present, and a
+// sparse compound index only excludes a document when ALL indexed fields are
+// missing - so sparse alone would still index every manual booking's missing
+// icalUid as null and collide with any other manual booking for that property.
+booking.index(
+    { propertyId: 1, icalUid: 1 },
+    { unique: true, partialFilterExpression: { icalUid: { $type: 'string' } } }
+)
 
 const Booking = mongoose.model('Booking',booking);
 
