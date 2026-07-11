@@ -1,0 +1,25 @@
+/* react-big-calendar's own grid is already flexible (flex: 1, min-width: 0 on
+   headers/date cells), so it naturally shrinks to any width - it just needs
+   smaller type/padding on phones to stay legible instead of desktop-sized
+   text getting cramped into a ~50px day cell. */
+@media (max-width: 640px) {
+    .rbc-toolbar {
+        font-size: 13px;
+    }
+    .rbc-header {
+        padding: 4px 2px;
+        font-size: 11px;
+    }
+    .rbc-date-cell {
+        padding-right: 2px;
+        font-size: 11px;
+    }
+    .rbc-event {
+        padding: 1px 3px;
+        font-size: 10px;
+    }
+    .rbc-show-more {
+        font-size: 10px;
+        padding: 0 2px;
+    }
+}

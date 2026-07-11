@@ -6,6 +6,7 @@ import { getProperties } from '../services/propertyService'
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
 import { addMonths, format, getDay, parse, startOfWeek, subMonths } from 'date-fns'
 import 'react-big-calendar/lib/css/react-big-calendar.css'
+import './CalendarPage.css'
 
 type BookingRecord = {
     _id: string
@@ -41,13 +42,10 @@ function CustomToolbar({ date, onNavigate }: CalendarToolbarProps) {
     const selectedYear = date.getFullYear()
 
     return (
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-            <label className="relative inline-flex min-w-[150px] items-center">
-                <span className="pointer-events-none absolute left-3 text-sm">
-                    {format(date, 'MMMM yyyy')}
-                </span>
+        <div className="mb-4 flex flex-wrap items-center gap-2 sm:gap-3">
+            <label className="relative inline-flex min-w-[130px] flex-1 items-center sm:min-w-[150px] sm:flex-none">
                 <select
-                    className="h-11 w-full  cursor-pointer appearance-none rounded-lg border border-slate-300 bg-white px-3 pr-10 text-sm shadow-sm outline-none ring-0 transition focus:border-sky-500"
+                    className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-slate-300 bg-white px-3 pr-10 text-sm shadow-sm outline-none ring-0 transition focus:border-sky-500 sm:h-11"
                     value={`${selectedMonth}-${selectedYear}`}
                     onChange={(event) => {
                         const [monthValue, yearValue] = event.target.value.split('-')
@@ -65,10 +63,10 @@ function CustomToolbar({ date, onNavigate }: CalendarToolbarProps) {
                 </select>
             </label>
 
-            <div className="inline-flex overflow-hidden rounded-lg border border-sky-500 bg-white shadow-sm">
+            <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-sky-500 bg-white shadow-sm">
                 <button
                     type="button"
-                    className="flex h-11 w-12 items-center justify-center text-sky-600 transition hover:bg-sky-50"
+                    className="flex h-10 w-10 items-center justify-center text-sky-600 transition hover:bg-sky-50 sm:h-11 sm:w-12"
                     onClick={() => onNavigate('PREV')}
                     aria-label="Previous month"
                 >
@@ -76,7 +74,7 @@ function CustomToolbar({ date, onNavigate }: CalendarToolbarProps) {
                 </button>
                 <button
                     type="button"
-                    className="flex h-11 w-12 items-center justify-center border-l border-sky-500 text-sky-600 transition hover:bg-sky-50"
+                    className="flex h-10 w-10 items-center justify-center border-l border-sky-500 text-sky-600 transition hover:bg-sky-50 sm:h-11 sm:w-12"
                     onClick={() => onNavigate('NEXT')}
                     aria-label="Next month"
                 >
@@ -86,7 +84,7 @@ function CustomToolbar({ date, onNavigate }: CalendarToolbarProps) {
 
             <button
                 type="button"
-                className="h-11 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50"
+                className="h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 sm:h-11 sm:px-4"
                 onClick={() => onNavigate('TODAY')}
             >
                 Today
@@ -174,30 +172,28 @@ function CalendarPage() {
     }, [id])
 
     return (
-        <div className="mx-auto flex h-full w-full max-w-[1700px] min-h-0 flex-col gap-4 px-4 pb-4 text-slate-900 xl:flex-row">
-            <div className="flex min-w-0 flex-1 min-h-0 flex-col  bg-white p-4  sm:p-3">
-                <div className="flex flex-1 min-h-[400px] flex-col">
+        <div className="mx-auto flex w-full max-w-[1700px] flex-col gap-4 px-4 pb-4 text-slate-900 xl:h-full xl:min-h-0 xl:flex-row">
+            <div className="flex min-w-0 flex-col bg-white p-4 sm:p-3 xl:flex-1 xl:min-h-0">
+                <div className="flex min-h-[400px] flex-col xl:flex-1">
                     <CustomToolbar date={currentDate} onNavigate={handleNavigate} />
-                    <div className="flex-1 min-h-0 overflow-x-auto">
-                        <div className="h-full min-w-[700px]">
-                            <Calendar
-                                localizer={localizer}
-                                events={events}
-                                startAccessor="start"
-                                endAccessor="end"
-                                defaultView="month"
-                                views={[Views.MONTH]}
-                                toolbar={false}
-                                date={currentDate}
-                                onSelectEvent={(event) => setSelectedEvent(event.resource)}
-                                style={{ height: '100%' }}
-                            />
-                        </div>
+                    <div className="h-[420px] xl:h-auto xl:flex-1 xl:min-h-0">
+                        <Calendar
+                            localizer={localizer}
+                            events={events}
+                            startAccessor="start"
+                            endAccessor="end"
+                            defaultView="month"
+                            views={[Views.MONTH]}
+                            toolbar={false}
+                            date={currentDate}
+                            onSelectEvent={(event) => setSelectedEvent(event.resource)}
+                            style={{ height: '100%' }}
+                        />
                     </div>
                 </div>
             </div>
 
-            <aside className="sticky top-4 w-full space-y-4 bg-white p-4 sm:p-5 xl:w-[520px]">
+            <aside className="w-full space-y-4 bg-white p-4 sm:p-5 xl:sticky xl:top-4 xl:w-[520px]">
                 <div className=" border border-slate-200 bg-slate-50 p-4">
                     <label className="mb-2 block text-sm font-medium text-slate-700">
                         Guest name
