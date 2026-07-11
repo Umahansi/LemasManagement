@@ -1,5 +1,6 @@
 import cron from 'node-cron'
 import ical from 'node-ical'
+import type { Types } from 'mongoose'
 import Property from '../models/property'
 import Booking from '../models/Booking'
 
@@ -7,6 +8,33 @@ import Booking from '../models/Booking'
 // racing a cron tick) - without this, two concurrent runs could each fetch the
 // same feed and both try to create bookings for the same events.
 let isSyncRunning = false
+
+// If we export our own (non-booking.com) bookings to Booking.com's calendar
+// sync (see utils/icalExport.ts) so it blocks those dates, Booking.com will
+// very likely reflect that block back into its own exported feed - which we
+// pull from right here. Without this guard, that would come back around as a
+// brand new "Booking.com Guest" booking duplicating an existing manual one.
+// Booking.com assigns its own UID to the reflected block, so we can't match
+// by UID - matching by date range is the only signal available. A day of
+// slack absorbs timezone-of-day differences between how we store a date and
+// how Booking.com re-encodes an imported all-day block.
+const DATE_MATCH_TOLERANCE_MS = 24 * 60 * 60 * 1000
+
+async function isLikelySelfReflectedBooking(propertyId: Types.ObjectId, checkIn: Date, checkOut: Date): Promise<boolean> {
+    const existing = await Booking.findOne({
+        propertyId,
+        source: { $ne: 'booking.com' },
+        checkIn: {
+            $gte: new Date(checkIn.getTime() - DATE_MATCH_TOLERANCE_MS),
+            $lte: new Date(checkIn.getTime() + DATE_MATCH_TOLERANCE_MS),
+        },
+        checkOut: {
+            $gte: new Date(checkOut.getTime() - DATE_MATCH_TOLERANCE_MS),
+            $lte: new Date(checkOut.getTime() + DATE_MATCH_TOLERANCE_MS),
+        },
+    })
+    return !!existing
+}
 
 export const syncIcalBookings = async () => {
     if (isSyncRunning) {
@@ -37,6 +65,14 @@ export const syncIcalBookings = async () => {
                 for (const event of eventsByUid.values()) {
                     seenUids.push(event.uid)
                     try {
+                        const checkIn = event.start as Date
+                        const checkOut = event.end as Date
+
+                        if (await isLikelySelfReflectedBooking(property._id, checkIn, checkOut)) {
+                            console.log(`Skipping event ${event.uid} - matches an existing non-booking.com booking for these dates, likely our own export reflected back`)
+                            continue
+                        }
+
                         // Upsert per UID instead of delete-all-then-recreate, so a
                         // still-current reservation is updated in place rather than
                         // deleted and reinserted (and never duplicated).
@@ -45,8 +81,8 @@ export const syncIcalBookings = async () => {
                             {
                                 propertyId: property._id,
                                 guestName: 'Booking.com Guest',
-                                checkIn: event.start as Date,
-                                checkOut: event.end as Date,
+                                checkIn,
+                                checkOut,
                                 source: 'booking.com',
                                 status: 'confirmed',
                                 icalUid: event.uid,

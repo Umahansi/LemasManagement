@@ -1,7 +1,42 @@
 import {Router} from 'express';
 import Property from '../models/property';
+import Booking from '../models/Booking';
+import { buildIcsFeed } from '../utils/icalExport';
 
 const router = Router();
+
+/**
+ * @swagger
+ * /api/properties/{id}/ical-export.ics:
+ *  get:
+ *    summary: Get a live iCal feed of this property's bookings, for pasting into Booking.com's Extranet calendar sync (Rates & Availability -> Sync Calendars -> Import calendar) so it blocks those dates there too.
+ *    parameters:
+ *      - in: path
+ *        name: id
+ *        schema:
+ *          type: string
+ *        required: true
+ *    responses:
+ *      200:
+ *        description: text/calendar feed
+ *      500:
+ *        description: Error generating the feed
+ */
+router.get('/:id/ical-export.ics', async (req, res) => {
+    try {
+        // Bookings already sourced from booking.com are excluded - it already
+        // has those dates blocked, so reflecting them back would be redundant.
+        const bookings = await Booking.find({
+            propertyId: req.params.id,
+            source: { $ne: 'booking.com' },
+        });
+        const ics = buildIcsFeed(bookings);
+        res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+        res.send(ics);
+    } catch (error) {
+        res.status(500).json({ message: 'Error generating iCal export' });
+    }
+});
 
 /**
  * @swagger
