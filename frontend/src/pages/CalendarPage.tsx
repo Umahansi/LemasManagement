@@ -178,19 +178,21 @@ function CalendarPage() {
             <div className="flex min-w-0 flex-1 min-h-0 flex-col  bg-white p-4  sm:p-3">
                 <div className="flex flex-1 min-h-[400px] flex-col">
                     <CustomToolbar date={currentDate} onNavigate={handleNavigate} />
-                    <div className="flex-1 min-h-0">
-                        <Calendar
-                            localizer={localizer}
-                            events={events}
-                            startAccessor="start"
-                            endAccessor="end"
-                            defaultView="month"
-                            views={[Views.MONTH]}
-                            toolbar={false}
-                            date={currentDate}
-                            onSelectEvent={(event) => setSelectedEvent(event.resource)}
-                            style={{ height: '100%' }}
-                        />
+                    <div className="flex-1 min-h-0 overflow-x-auto">
+                        <div className="h-full min-w-[700px]">
+                            <Calendar
+                                localizer={localizer}
+                                events={events}
+                                startAccessor="start"
+                                endAccessor="end"
+                                defaultView="month"
+                                views={[Views.MONTH]}
+                                toolbar={false}
+                                date={currentDate}
+                                onSelectEvent={(event) => setSelectedEvent(event.resource)}
+                                style={{ height: '100%' }}
+                            />
+                        </div>
                     </div>
                 </div>
             </div>

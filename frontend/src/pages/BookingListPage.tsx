@@ -22,7 +22,7 @@ function BookingListPage() {
     return (
         <div className="flex h-full flex-col">
             <div className="flex-1 min-h-0 overflow-auto border-b border-slate-200">
-                <table className="w-full border-collapse">
+                <table className="w-full min-w-[720px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-slate-200 text-left text-sm text-slate-500">
                             <th className="p-3 font-medium">Property</th>

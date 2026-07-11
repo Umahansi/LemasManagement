@@ -73,16 +73,16 @@ function GuestDetailsPage() {
     return (
         <div className="flex h-full flex-col  ">
 
-                <div className="flex flex-wrap items-end gap-3 p-5">
-                    <div className="space-y-1">
+                <div className="flex flex-wrap items-end gap-3 p-4 sm:p-5">
+                    <div className="w-full space-y-1 sm:w-auto">
                         <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                            <Search className="h-4 w-4 text-slate-400" />
+                            <Search className="h-4 w-4 shrink-0 text-slate-400" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Search..."
-                                className="w-64 bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                                className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
                             />
                         </div>
                     </div>
@@ -115,7 +115,7 @@ function GuestDetailsPage() {
                 </div>
 
             <div className="flex-1 min-h-0 overflow-auto">
-                <table className="w-full border-collapse">
+                <table className="w-full min-w-[640px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-slate-200 text-left text-sm text-slate-500">
                             <th className="p-3 font-medium">Guest Name</th>

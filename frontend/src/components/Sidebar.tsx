@@ -10,6 +10,7 @@ import {
     Sparkles,
     UserRound,
     UsersRound,
+    X,
 } from 'lucide-react'
 import { logo } from "../global"
 
@@ -19,14 +20,42 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
         isActive ? "bg-emerald-50 text-emerald-600" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
     ].join(" ")
 
-function Sidebar({ onAskAi }: { onAskAi: () => void }) {
-    return (
-        <aside className="flex h-screen w-44 flex-col border border-slate-300 bg-white">
-            <div className="flex h-21 items-center justify-between  border-slate-200 px-5">
-                <img src={logo} alt="Lemas Management" className="h-20 w-auto object-contain" />
-            </div>
+type SidebarProps = {
+    onAskAi: () => void
+    isMobileOpen: boolean
+    onCloseMobile: () => void
+}
 
-            <nav className="flex-1 space-y-6 overflow-y-auto px-4 py-5">
+function Sidebar({ onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
+    return (
+        <>
+            {isMobileOpen && (
+                <div
+                    className="fixed inset-0 z-40 bg-black/40 md:hidden"
+                    onClick={onCloseMobile}
+                    aria-hidden="true"
+                />
+            )}
+            <aside
+                className={[
+                    "fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border border-slate-300 bg-white transition-transform duration-200 ease-in-out",
+                    "md:static md:z-auto md:w-44 md:translate-x-0",
+                    isMobileOpen ? "translate-x-0" : "-translate-x-full",
+                ].join(" ")}
+            >
+                <div className="flex h-21 items-center justify-between border-slate-200 px-5">
+                    <img src={logo} alt="Lemas Management" className="h-20 w-auto object-contain" />
+                    <button
+                        type="button"
+                        onClick={onCloseMobile}
+                        className="rounded-md p-1 text-slate-500 hover:bg-slate-100 md:hidden"
+                        aria-label="Close menu"
+                    >
+                        <X className="h-5 w-5" />
+                    </button>
+                </div>
+
+            <nav className="flex-1 space-y-6 overflow-y-auto px-4 py-5" onClick={onCloseMobile}>
                 <section>
                     <p className="mb-3 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">General</p>
                     <div className="space-y-1">
@@ -99,7 +128,8 @@ function Sidebar({ onAskAi }: { onAskAi: () => void }) {
                     Ask AI
                 </button>
             </div>
-        </aside>
+            </aside>
+        </>
     )
 }
 

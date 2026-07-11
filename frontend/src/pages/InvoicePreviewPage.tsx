@@ -109,9 +109,9 @@ function InvoicePreviewPage() {
 
     if (!invoice) {
         return (
-            <div className="bg-white p-6 space-y-6">
+            <div className="bg-white p-4 space-y-6 sm:p-6">
                 <Timeline steps={timelineSteps} />
-                <div className="rounded-lg border border-slate-200 p-6 text-center text-sm text-slate-500">
+                <div className="rounded-lg border border-slate-200 p-4 text-center text-sm text-slate-500 sm:p-6">
                     No invoice data found for this booking. Please create the booking again.
                     <div className="mt-4">
                         <button
@@ -128,7 +128,7 @@ function InvoicePreviewPage() {
     }
 
     return (
-        <div className="flex h-full flex-col bg-white p-6 space-y-6 w-full">
+        <div className="flex h-full flex-col bg-white p-4 space-y-6 w-full sm:p-6">
             <Timeline steps={timelineSteps} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -159,7 +159,7 @@ function InvoicePreviewPage() {
                 </div>
             </div>
 
-            <div className="flex-1 min-h-[600px] overflow-hidden rounded-lg border border-slate-200">
+            <div className="flex-1 min-h-[400px] overflow-hidden rounded-lg border border-slate-200 sm:min-h-[600px]">
                 {isLoadingPreview ? (
                     <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-400">
                         <Loader2 className="h-5 w-5 animate-spin" />

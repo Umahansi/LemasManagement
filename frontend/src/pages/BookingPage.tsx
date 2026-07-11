@@ -106,17 +106,17 @@ function BookingPage() {
 
     return (
         <div className="bg-white h-full flex flex-col space-y-4">
-            <div className="flex flex-wrap items-end justify-between gap-4 px-5 pt-5">
+            <div className="flex flex-wrap items-end justify-between gap-4 px-4 pt-5 sm:px-5">
                 <div className="flex flex-wrap items-end gap-3">
-                    <div className="space-y-1">
+                    <div className="w-full space-y-1 sm:w-auto">
                         <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                            <Search className="h-4 w-4 text-slate-400" />
+                            <Search className="h-4 w-4 shrink-0 text-slate-400" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Search guest or property"
-                                className="w-64 bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                                className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
                             />
                         </div>
                     </div>
@@ -157,8 +157,8 @@ function BookingPage() {
                 </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto border border-slate-200 mx-5">
-                <table className="w-full border-collapse">
+            <div className="flex-1 min-h-0 overflow-auto border border-slate-200 mx-4 sm:mx-5">
+                <table className="w-full min-w-[720px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-slate-200 text-left text-sm text-slate-500">
                             <th className="p-3 font-medium">Property</th>
@@ -207,7 +207,7 @@ function BookingPage() {
                 </table>
             </div>
 
-            <div className="px-5 pb-5">
+            <div className="px-4 pb-5 sm:px-5">
                 <Pagination
                     currentPage={currentPage}
                     totalPages={totalPages}

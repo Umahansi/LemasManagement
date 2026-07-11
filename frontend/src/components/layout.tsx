@@ -9,12 +9,17 @@ type LayoutProps = {
 
 function Layout({ children }: LayoutProps) {
     const [isAiChatOpen, setIsAiChatOpen] = useState(false)
+    const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
 
     return (
         <div className="flex h-screen w-full">
-            <Sidebar onAskAi={() => setIsAiChatOpen(true)} />
-            <div className="flex flex-col flex-1">
-                <Topbar />
+            <Sidebar
+                onAskAi={() => setIsAiChatOpen(true)}
+                isMobileOpen={isMobileNavOpen}
+                onCloseMobile={() => setIsMobileNavOpen(false)}
+            />
+            <div className="flex min-w-0 flex-1 flex-col">
+                <Topbar onOpenMobileNav={() => setIsMobileNavOpen(true)} />
                 <main className="flex-1 overflow-y-auto">
                     {children}
                 </main>

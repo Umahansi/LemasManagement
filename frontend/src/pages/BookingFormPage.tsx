@@ -236,7 +236,7 @@ function BookingFormPage() {
     if (loading) return <div className="p-4 text-slate-500">Loading bookings...</div>;
 
     return (
-        <div className="bg-white px-6 py-3 space-y-6 w-full">
+        <div className="bg-white px-4 py-3 space-y-6 w-full sm:px-6">
             <Timeline steps={timelineSteps} />
 
             {message && (

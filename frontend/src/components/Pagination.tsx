@@ -20,7 +20,7 @@ function Pagination({
     itemsPerPageOptions = [10, 20, 50],
 }: PaginationProps) {
     return (
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-5">
             <div className="flex items-center gap-3">
                 <span className="text-sm text-slate-600">Items per page</span>
                 <select
@@ -34,25 +34,25 @@ function Pagination({
                 </select>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
                 <button
                     type="button"
                     onClick={() => onPageChange(Math.max(1, currentPage - 1))}
                     disabled={currentPage === 1}
-                    className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     <ChevronLeft className="h-4 w-4" />
-                    Previous
+                    <span className="hidden sm:inline">Previous</span>
                 </button>
 
-                <div className="flex items-center gap-1">
+                <div className="flex max-w-[40vw] items-center gap-1 overflow-x-auto sm:max-w-none">
                     {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
                         <button
                             key={page}
                             type="button"
                             onClick={() => onPageChange(page)}
                             className={[
-                                'h-10 min-w-10 rounded-lg px-3 text-sm font-medium shadow-sm',
+                                'h-10 min-w-10 shrink-0 rounded-lg px-3 text-sm font-medium shadow-sm',
                                 page === currentPage
                                     ? 'bg-emerald-500 text-white'
                                     : 'border border-slate-300 bg-white text-slate-700 hover:border-slate-400',
@@ -67,9 +67,9 @@ function Pagination({
                     type="button"
                     onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
                     disabled={currentPage === totalPages}
-                    className="inline-flex h-10 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                    Next
+                    <span className="hidden sm:inline">Next</span>
                     <ChevronRight className="h-4 w-4" />
                 </button>
             </div>

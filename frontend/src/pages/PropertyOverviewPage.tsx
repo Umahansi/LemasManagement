@@ -55,17 +55,17 @@ function PropertyOverviewPage() {
                     Paste this link into Booking.com's Extranet under <span className="font-medium">Rates &amp; Availability → Sync Calendars → Import calendar</span> so
                     manual bookings made here automatically block those dates on Booking.com. Booking.com re-checks this link every few hours, so updates aren't instant.
                 </p>
-                <div className="mt-3 flex items-center gap-2">
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
                     <input
                         readOnly
                         value={exportUrl}
                         onFocus={(e) => e.target.select()}
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 outline-none"
+                        className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 outline-none"
                     />
                     <button
                         type="button"
                         onClick={handleCopy}
-                        className="flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                        className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400"
                     >
                         {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                         {copied ? 'Copied' : 'Copy'}

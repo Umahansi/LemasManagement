@@ -119,18 +119,18 @@ function BookingLayout() {
     return (
     <div className="flex h-full flex-col bg-white">
 
-        <div className="shrink-0 flex flex-wrap items-end justify-between gap-4 p-5">
+        <div className="shrink-0 flex flex-wrap items-end justify-between gap-4 p-4 sm:p-5">
 
             <div className="flex flex-wrap items-end gap-3">
-                    <div className="space-y-1">
+                    <div className="w-full space-y-1 sm:w-auto">
                         <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                            <Search className="h-4 w-4 text-slate-400" />
+                            <Search className="h-4 w-4 shrink-0 text-slate-400" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Search..."
-                                className="w-64 bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                                className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
                             />
                         </div>
                     </div>
@@ -170,24 +170,24 @@ function BookingLayout() {
                     + New Booking
                 </button>
 
-            </div>
+        </div>
 
-            <div className="flex-1 min-h-0 overflow-hidden border border-slate-200 bg-white shadow-sm">
-                <Outlet
-                    context={{
-                        loading,
-                        bookings: paginatedBookings,
-                        propertyMap,
-                        handleDelete,
-                        currentPage,
-                        totalPages,
-                        totalItems,
-                        itemsPerPage,
-                        setCurrentPage,
-                        setItemsPerPage,
-                    } satisfies BookingLayoutContext}
-                />
-            </div>
+        <div className="flex-1 min-h-0 overflow-hidden border border-slate-200 bg-white shadow-sm">
+            <Outlet
+                context={{
+                    loading,
+                    bookings: paginatedBookings,
+                    propertyMap,
+                    handleDelete,
+                    currentPage,
+                    totalPages,
+                    totalItems,
+                    itemsPerPage,
+                    setCurrentPage,
+                    setItemsPerPage,
+                } satisfies BookingLayoutContext}
+            />
+        </div>
     </div>
     )
 }

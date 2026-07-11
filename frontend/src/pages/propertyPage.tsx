@@ -72,15 +72,15 @@ function PropertyPage() {
     return (
         <div className="bg-white text-black p-4 h-full flex flex-col space-y-4">
             <div className="flex flex-wrap items-end gap-3">
-                <div className="space-y-1">
+                <div className="w-full space-y-1 sm:w-auto">
                     <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                        <Search className="h-4 w-4 text-slate-400" />
+                        <Search className="h-4 w-4 shrink-0 text-slate-400" />
                         <input
                             type="text"
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             placeholder="Search guest or property"
-                            className="w-64 bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
+                            className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
                         />
                     </div>
                 </div>
@@ -99,8 +99,8 @@ function PropertyPage() {
                 </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto rounded-lg border border-slate-200">
-                <table className="w-full border-collapse">
+            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
+                <table className="w-full min-w-[640px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-gray-100 text-left text-sm text-gray-500">
                             <th className="p-3 font-medium">Name</th>

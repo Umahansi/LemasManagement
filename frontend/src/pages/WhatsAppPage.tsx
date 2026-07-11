@@ -105,9 +105,9 @@ function WhatsAppPage() {
 
     if (!invoice) {
         return (
-            <div className="bg-white p-6 space-y-6">
+            <div className="bg-white p-4 space-y-6 sm:p-6">
                 <Timeline steps={timelineSteps} />
-                <div className="rounded-lg border border-slate-200 p-6 text-center text-sm text-slate-500">
+                <div className="rounded-lg border border-slate-200 p-4 text-center text-sm text-slate-500 sm:p-6">
                     No booking data found for WhatsApp handoff.
                     <div className="mt-4">
                         <button
@@ -124,11 +124,11 @@ function WhatsAppPage() {
     }
 
     return (
-        <div className="flex h-full flex-col bg-white p-6 space-y-6 w-full">
+        <div className="flex h-full flex-col bg-white p-4 space-y-6 w-full sm:p-6">
             <Timeline steps={timelineSteps} />
 
             <div className="flex min-h-[60vh] items-center justify-center">
-                <div className="w-full max-w-xl rounded-2xl border border-emerald-100 bg-white p-8 text-center shadow-[0_20px_60px_rgba(15,23,42,0.08)]">
+                <div className="w-full max-w-xl rounded-2xl border border-emerald-100 bg-white p-6 text-center shadow-[0_20px_60px_rgba(15,23,42,0.08)] sm:p-8">
                     <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
                         <CheckCircle2 className="h-8 w-8" />
                     </div>

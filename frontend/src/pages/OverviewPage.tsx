@@ -79,7 +79,7 @@ function OverviewPage() {
     if (loading) return <div className="p-4 text-slate-500">Loading bookings...</div>;
 
     return (
-        <div className="bg-white p-6 h-full flex flex-col space-y-4">
+        <div className="bg-white p-4 h-full flex flex-col space-y-4 sm:p-6">
             <h2 className="text-base font-semibold text-slate-900">Existing Bookings</h2>
 
             {message && (
@@ -88,8 +88,8 @@ function OverviewPage() {
                 </div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-y-auto rounded-lg border border-slate-200">
-                <table className="w-full border-collapse">
+            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
+                <table className="w-full min-w-[720px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-slate-50 text-left text-sm text-slate-500">
                             <th className="p-3 font-medium">Property</th>
