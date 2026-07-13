@@ -12,14 +12,22 @@ type Cell = { text: string; x: number; y: number; width: number; height: number 
 
 // Tolerances tuned against real hand-made invoice templates (see
 // backend/scripts/migrate-templates.ts for the ground truth these were
-// checked against) - text on the same printed line can differ by a point or
-// two in baseline y; a gap under ~10pt is normally still the same word/phrase
+// checked against) - text nominally "on the same row" can differ by a few
+// points in baseline y (a bold/larger label next to a smaller value often
+// sits on a slightly different baseline for optical alignment), while a gap
+// under ~10pt between adjacent cells is normally still the same word/phrase
 // rather than the next table column.
-const LINE_Y_TOLERANCE = 2.5;
+const LINE_Y_TOLERANCE = 4;
 const CELL_GAP_THRESHOLD = 10;
+const NEARBY_LINE_MAX_DISTANCE = 15;
 const HEADER_MAX_LINES_ABOVE = 8;
 const HEADER_MAX_Y_DISTANCE = 45;
 const HEADER_MAX_X_DISTANCE = 60;
+// A "label below" match isn't a column-aligned layout the way a table header
+// is - the label commonly sits in a left/center column while its value sits
+// in a far-right value column on the line below (e.g. "TOTAL DUE" ... far to
+// the right, "{due}" on the line above it), so it gets a looser x tolerance.
+const LABEL_BELOW_MAX_X_DISTANCE = 160;
 
 const MIN_WIDTH_BY_TYPE: Record<string, number> = {
     text: 80,
@@ -53,10 +61,14 @@ function normalize(text: string): string {
 // left as the template's static text (e.g. a villa's baked-in room name),
 // so auto-detection can never overwrite content the template author intended
 // to keep.
+function hasBraceTag(raw: string): boolean {
+    return /\{[^}]+\}/.test(raw.trim());
+}
+
 function isPlaceholderText(raw: string): boolean {
     const trimmed = raw.trim();
     if (!trimmed) return false;
-    if (/\{[^}]+\}/.test(trimmed)) return true;
+    if (hasBraceTag(trimmed)) return true;
     if (/^[-_]+$/.test(trimmed)) return true;
     return false;
 }
@@ -86,7 +98,7 @@ function resolveKeyForLabel(labelText: string, context: "line" | "column"): stri
     return best?.key ?? null;
 }
 
-export async function extractLines(pdfBytes: Uint8Array): Promise<Cell[][]> {
+async function extractLines(pdfBytes: Uint8Array): Promise<Cell[][]> {
     // pdfjs-dist rejects a Node Buffer even though it's a Uint8Array subclass -
     // it specifically checks the constructor, so this needs an actual Uint8Array.
     const data = new Uint8Array(pdfBytes);
@@ -121,8 +133,22 @@ export async function extractLines(pdfBytes: Uint8Array): Promise<Cell[][]> {
         for (const item of sortedLine) {
             const last = cells[cells.length - 1];
             const gap = last ? item.x - (last.x + last.width) : Infinity;
-            if (last && gap < CELL_GAP_THRESHOLD) {
-                last.text += item.str;
+            // Never merge a "{Tag}" run into label text (or vice versa) even
+            // if visually adjacent - e.g. "Advance Payment (" next to
+            // "{advance date}" next to "):" is one printed phrase but must
+            // stay three cells, or the embedded tag would make the whole
+            // label misread as itself being a placeholder to fill in. A lone
+            // dash isn't restricted the same way - it's ordinary word
+            // punctuation as often as it's a blank-value marker (e.g. the
+            // hyphen in "Check-In"), and gap alone already keeps a genuinely
+            // isolated blank-value dash in its own cell.
+            const sameKind = last ? hasBraceTag(item.str) === hasBraceTag(last.text) : true;
+            if (last && gap < CELL_GAP_THRESHOLD && sameKind) {
+                // A small positive gap between text runs is normally a word
+                // boundary pdfjs didn't represent with a literal space glyph
+                // (e.g. a wrapped table header split into "Number"/"of") - an
+                // effectively-zero gap is the same word split across runs.
+                last.text += gap > 1 ? ` ${item.str}` : item.str;
                 last.width = item.x + item.width - last.x;
                 last.height = Math.max(last.height, item.height);
             } else {
@@ -133,14 +159,34 @@ export async function extractLines(pdfBytes: Uint8Array): Promise<Cell[][]> {
     });
 }
 
+function nearestByX(cellCenter: number, pool: Cell[]): { cell: Cell; dist: number } | null {
+    let nearest: Cell | null = null;
+    let nearestDist = Infinity;
+    for (const candidate of pool) {
+        const candidateCenter = candidate.x + candidate.width / 2;
+        const dist = Math.abs(candidateCenter - cellCenter);
+        if (dist < nearestDist) {
+            nearestDist = dist;
+            nearest = candidate;
+        }
+    }
+    return nearest ? { cell: nearest, dist: nearestDist } : null;
+}
+
 /**
  * Scans a freshly-uploaded template for its own fill-in-the-blank markers
  * ("{Guest Name}", a lone "-", etc.) and matches each one to a catalog field
- * by the label immediately next to it - either on the same line ("Attention
- * : {Guest Name}", "SUB TOTAL {total}") or, for table columns where the
- * label is a header on the line above rather than beside the value ("Room
- * Type | Check-In | ..." above "Whole Bungalow {check in} ..."), the nearest
- * x-aligned header cell.
+ * by the label nearest to it, tried in order:
+ *  1. Same line, immediately to the left ("Attention : {Guest Name}").
+ *  2. A column header pooled from the non-placeholder lines above it (table
+ *     columns, where the label is a header row rather than beside the
+ *     value - "Room Type | Check-In | ..." above "Whole Bungalow {check in}
+ *     ...". Pooled across several lines since a wrapped two-line header like
+ *     "Number of\nNights" would otherwise shadow the rest of the row).
+ *  3. A label pooled from the non-placeholder lines just below it - some
+ *     templates place a bold/larger label on a slightly different baseline
+ *     than its value, occasionally low enough to land on the next line
+ *     ("{due}" sitting just above its "TOTAL DUE" label).
  *
  * Purely content-driven from the uploaded PDF's own text - no property or
  * template-specific logic. A template with no such markers simply yields no
@@ -150,46 +196,62 @@ export async function detectTemplateFields(pdfBytes: Uint8Array): Promise<Templa
     const lines = await extractLines(pdfBytes);
     const fields: TemplateField[] = [];
 
+    const poolNearbyLines = (fromIndex: number, step: 1 | -1, maxLines: number, maxDistance: number, refY: number): Cell[] => {
+        const pool: Cell[] = [];
+        let index = fromIndex;
+        let scanned = 0;
+        while (index >= 0 && index < lines.length && scanned < maxLines) {
+            const candidateLine = lines[index];
+            const first = candidateLine?.[0];
+            if (!candidateLine || !first) break;
+            if (Math.abs(first.y - refY) > maxDistance) break;
+            if (!candidateLine.some((c) => isPlaceholderText(c.text))) {
+                pool.push(...candidateLine);
+            }
+            index += step;
+            scanned++;
+        }
+        return pool;
+    };
+
     for (const [lineIndex, line] of lines.entries()) {
         for (const [cellIndex, cell] of line.entries()) {
             if (!isPlaceholderText(cell.text)) continue;
 
             let key: string | null = null;
 
+            // Strategy 1: nearest real label to the left on the same line -
+            // skip placeholders and bare punctuation (e.g. a lone ":"), but
+            // stop at the first real word run whether or not it matches, so
+            // we don't wander past it into unrelated earlier text.
             for (let i = cellIndex - 1; i >= 0; i--) {
                 const candidate = line[i];
                 if (candidate === undefined || isPlaceholderText(candidate.text)) continue;
+                if (!normalize(candidate.text)) continue;
                 key = resolveKeyForLabel(candidate.text, "line");
                 break;
             }
 
+            // Strategy 2: nearest x-aligned header pooled from the
+            // non-placeholder lines above (table columns).
             if (!key) {
-                for (
-                    let above = lineIndex - 1;
-                    above >= 0 && lineIndex - above <= HEADER_MAX_LINES_ABOVE;
-                    above--
-                ) {
-                    const headerLine = lines[above];
-                    const headerFirst = headerLine?.[0];
-                    if (!headerLine || !headerFirst) continue;
-                    if (headerLine.some((c) => isPlaceholderText(c.text))) continue;
-                    if (Math.abs(headerFirst.y - cell.y) > HEADER_MAX_Y_DISTANCE) break;
+                const cellCenter = cell.x + cell.width / 2;
+                const pool = poolNearbyLines(lineIndex - 1, -1, HEADER_MAX_LINES_ABOVE, HEADER_MAX_Y_DISTANCE, cell.y);
+                const match = nearestByX(cellCenter, pool);
+                if (match && match.dist < HEADER_MAX_X_DISTANCE) {
+                    key = resolveKeyForLabel(match.cell.text, "column");
+                }
+            }
 
-                    const cellCenter = cell.x + cell.width / 2;
-                    let nearest: Cell | null = null;
-                    let nearestDist = Infinity;
-                    for (const headerCell of headerLine) {
-                        const headerCenter = headerCell.x + headerCell.width / 2;
-                        const dist = Math.abs(headerCenter - cellCenter);
-                        if (dist < nearestDist) {
-                            nearestDist = dist;
-                            nearest = headerCell;
-                        }
-                    }
-                    if (nearest && nearestDist < HEADER_MAX_X_DISTANCE) {
-                        key = resolveKeyForLabel(nearest.text, "column");
-                    }
-                    break;
+            // Strategy 3: nearest x-aligned label pooled from the
+            // non-placeholder lines just below (a label whose baseline sits
+            // lower than its value).
+            if (!key) {
+                const cellCenter = cell.x + cell.width / 2;
+                const pool = poolNearbyLines(lineIndex + 1, 1, 2, NEARBY_LINE_MAX_DISTANCE, cell.y);
+                const match = nearestByX(cellCenter, pool);
+                if (match && match.dist < LABEL_BELOW_MAX_X_DISTANCE) {
+                    key = resolveKeyForLabel(match.cell.text, "line");
                 }
             }
 

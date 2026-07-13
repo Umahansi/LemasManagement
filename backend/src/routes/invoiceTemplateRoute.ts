@@ -3,6 +3,7 @@ import multer from "multer";
 import { PDFDocument } from "pdf-lib";
 import InvoiceTemplate from "../models/InvoiceTemplate";
 import { INVOICE_FIELD_CATALOG } from "../utils/invoiceFieldCatalog";
+import { detectTemplateFields } from "../utils/invoiceFieldAutoDetect";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -100,6 +101,21 @@ router.post("/", upload.single("file"), async (req: Request, res: Response) => {
             return;
         }
 
+        // Best-effort auto-mapping: scan the template's own text for
+        // fill-in-the-blank markers ("{Guest Name}", a lone "-", etc.) and
+        // match each one to a catalog field by its nearby label - see
+        // invoiceFieldAutoDetect.ts. Purely content-driven from this PDF, so
+        // it works the same for any property/template with no per-property
+        // logic. A template with no such markers just yields no fields here,
+        // same as before - the admin maps it by hand via the field mapper,
+        // which also lets them add to or correct whatever was auto-detected.
+        let detectedFields: Awaited<ReturnType<typeof detectTemplateFields>> = [];
+        try {
+            detectedFields = await detectTemplateFields(req.file.buffer);
+        } catch (error) {
+            console.error("Invoice template auto-detect failed, falling back to empty mapping:", error);
+        }
+
         const template = await InvoiceTemplate.findOneAndUpdate(
             { propertyId, kind, currency },
             {
@@ -110,7 +126,7 @@ router.post("/", upload.single("file"), async (req: Request, res: Response) => {
                 fileData: req.file.buffer,
                 pageWidth: page.getWidth(),
                 pageHeight: page.getHeight(),
-                fields: [], // re-uploading clears any prior mapping - a new PDF's layout may differ
+                fields: detectedFields, // re-uploading replaces any prior mapping - a new PDF's layout may differ
             },
             { upsert: true, new: true }
         ).select("-fileData");
