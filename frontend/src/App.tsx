@@ -12,6 +12,8 @@ import BookingLayout from './components/BookingLayout'
 import BookingListPage from './pages/BookingListPage'
 import InvoicePreviewPage from './pages/InvoicePreviewPage'
 import WhatsAppPage from './pages/WhatsAppPage.tsx'
+import InvoiceTemplateMapperPage from './pages/InvoiceTemplateMapperPage'
+import NewPropertyPage from './pages/NewPropertyPage'
 
 function App() {
     return (
@@ -20,6 +22,8 @@ function App() {
                 <Routes>
                     <Route path="/" element={<OverviewPage />} />
                     <Route path="/properties" element={<PropertyPage />} />
+                    <Route path="/properties/new" element={<NewPropertyPage />} />
+                    <Route path="/properties/:id/invoice-templates/:templateId/map" element={<InvoiceTemplateMapperPage />} />
                     <Route path="/properties/:id" element={<PropertyDetailLayout />}>
                         <Route index element={<PropertyOverviewPage />} />
                         <Route path="bookings" element={<BookingLayout />}>

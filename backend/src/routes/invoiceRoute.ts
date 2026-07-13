@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express"
-import fs from "fs"
-import { getInvoiceTemplatePath, templateExists } from "../utils/invoiceTemplates"
+import InvoiceTemplate from "../models/InvoiceTemplate"
+import { resolveInvoiceKind, resolveInvoiceCurrencyVariant } from "../utils/invoiceTemplates"
 import { renderInvoicePdf } from "../utils/invoicePdfRenderer"
 
 const router = Router();
@@ -18,14 +18,14 @@ function resolveCurrencySymbol(currency: string): string {
  * @swagger
  * /api/invoices/generate:
  *  post:
- *    summary: Generate a filled invoice PDF for a booking from the property's real PDF template
+ *    summary: Generate a filled invoice PDF for a booking using the property's uploaded, field-mapped PDF template
  *    responses:
  *      200:
  *        description: The generated PDF file
  *      400:
  *        description: Missing propertyId, status, or currency
  *      404:
- *        description: Template not found for this property
+ *        description: No uploaded/mapped template found for this property, status, and currency
  *      500:
  *        description: Error generating the invoice
  */
@@ -37,16 +37,22 @@ router.post('/generate', async (req: Request, res: Response) => {
             return;
         }
 
-        const templatePath = getInvoiceTemplatePath(propertyId, status, currency);
-        if (!templateExists(templatePath)) {
-            res.status(404).json({ message: 'Template not found for this property' });
+        const kind = resolveInvoiceKind(status);
+        const currencyVariant = resolveInvoiceCurrencyVariant(currency);
+
+        const template = await InvoiceTemplate.findOne({ propertyId, kind, currency: currencyVariant });
+        if (!template) {
+            res.status(404).json({ message: 'No invoice template has been uploaded for this property yet' });
+            return;
+        }
+        if (!template.fields || template.fields.length === 0) {
+            res.status(404).json({ message: 'This template has been uploaded but its fields have not been mapped yet' });
             return;
         }
 
-        const templateBytes = fs.readFileSync(templatePath);
         const currencySymbol = resolveCurrencySymbol(currency);
 
-        const pdfBytes = await renderInvoicePdf(templateBytes, {
+        const pdfBytes = await renderInvoicePdf(template.fileData, template.fields, {
             guestName: req.body.guestName,
             guestEmail: req.body.guestEmail,
             checkIn: req.body.checkIn,
@@ -59,6 +65,10 @@ router.post('/generate', async (req: Request, res: Response) => {
             advancePaymentDate: req.body.advancePaymentDate,
             balanceDue: req.body.balanceDue,
             notes: req.body.notes,
+            unitName: req.body.unitName,
+            propertyTitle: req.body.propertyTitle,
+            mealType: req.body.mealType,
+            guests: req.body.guests,
         });
 
         res.setHeader('Content-Type', 'application/pdf');

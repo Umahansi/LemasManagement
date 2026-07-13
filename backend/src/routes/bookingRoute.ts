@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express"
 import Booking from "../models/Booking"
 import Guest from "../models/Guest"
+import { isUnitAvailable } from "../utils/availability"
 
 const router = Router();
 
@@ -43,6 +44,8 @@ router.get('/', async (req: Request, res: Response) => {
  *            properties:
  *              propertyId:
  *                type: string
+ *              unitId:
+ *                type: string
  *              guestName:
  *                type: string
  *              guestEmail:
@@ -79,6 +82,8 @@ router.get('/', async (req: Request, res: Response) => {
  *    responses:
  *      201:
  *        description: Booking created successfully
+ *      409:
+ *        description: The selected unit is already booked for those dates
  *      500:
  *        description: Error creating booking
  */
@@ -86,13 +91,25 @@ router.get('/', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
     try {
         const {
-            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+            propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
             checkIn, checkOut, pricePerNight, currency, totalPrice,
             advancePayment, advancePaymentDate, notes, source, status,
         } = req.body as any;
 
+        // unitId is only required for property types that actually have the
+        // units feature enabled (see propertyTypeNeedsUnits) - villas/bungalows
+        // are always booked as a whole and never send one. Only validate
+        // availability when a unit was actually provided.
+        if (unitId) {
+            const available = await isUnitAvailable(unitId, new Date(checkIn), new Date(checkOut));
+            if (!available) {
+                res.status(409).json({ message: 'This unit is already booked for those dates' });
+                return;
+            }
+        }
+
         const newBooking = new Booking({
-            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+            propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
             checkIn, checkOut, pricePerNight, currency, totalPrice,
             advancePayment, advancePaymentDate, notes, source, status,
         });

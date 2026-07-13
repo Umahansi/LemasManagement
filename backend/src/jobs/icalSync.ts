@@ -3,6 +3,7 @@ import ical from 'node-ical'
 import type { Types } from 'mongoose'
 import Property from '../models/property'
 import Booking from '../models/Booking'
+import { findAvailableUnit } from '../utils/availability'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -76,19 +77,36 @@ export const syncIcalBookings = async () => {
                         // Upsert per UID instead of delete-all-then-recreate, so a
                         // still-current reservation is updated in place rather than
                         // deleted and reinserted (and never duplicated).
-                        await Booking.findOneAndUpdate(
-                            { propertyId: property._id, source: 'booking.com', icalUid: event.uid },
-                            {
+                        const existingBooking = await Booking.findOne({
+                            propertyId: property._id,
+                            source: 'booking.com',
+                            icalUid: event.uid,
+                        })
+
+                        if (existingBooking) {
+                            // Already assigned a unit when first synced - leave it as
+                            // is, only refresh the dates in case the feed changed them.
+                            existingBooking.checkIn = checkIn
+                            existingBooking.checkOut = checkOut
+                            await existingBooking.save()
+                        } else {
+                            // Booking.com's feed never tells us which physical unit it
+                            // sold - assign whichever unit is actually free for these
+                            // dates. If none is free (an oversell edge case), still
+                            // create the booking without a unit; Booking.com already
+                            // sold it, so reality wins over our own bookkeeping.
+                            const unit = await findAvailableUnit(property._id, checkIn, checkOut)
+                            await Booking.create({
                                 propertyId: property._id,
+                                unitId: unit?._id ?? null,
                                 guestName: 'Booking.com Guest',
                                 checkIn,
                                 checkOut,
                                 source: 'booking.com',
                                 status: 'confirmed',
                                 icalUid: event.uid,
-                            },
-                            { upsert: true }
-                        )
+                            })
+                        }
                     } catch (upsertError: any) {
                         // Two processes syncing the same shared database at once (e.g.
                         // a local dev run and the deployed instance) can both try to

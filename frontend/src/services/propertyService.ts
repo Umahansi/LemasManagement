@@ -14,4 +14,22 @@ const updateProperty= async(id:string, data:any) =>{
   return response.data;
 
 }
-export {getProperties,updateProperty};
+
+type NewPropertyInput = {
+  title: string;
+  location: string;
+  description: string;
+  type: string;
+  price: number;
+  units: number;
+  status: string;
+  icalUrl?: string;
+  images: string[];
+};
+
+const createProperty = async (data: NewPropertyInput) => {
+  const response = await API_URL.post("/properties", data);
+  return response.data;
+}
+
+export {getProperties,updateProperty,createProperty};

@@ -2,6 +2,11 @@ import mongoose from "mongoose";
 
 const booking = new mongoose.Schema({
     propertyId :{type:mongoose.Schema.Types.ObjectId, required:true},
+    // Which specific unit (e.g. "Cabana 1") this booking occupies. Optional at
+    // the schema level - existing bookings created before units existed, and
+    // any Booking.com-synced booking created when no unit was free, are left
+    // unset rather than backfilled/guessed.
+    unitId : {type:mongoose.Schema.Types.ObjectId, ref: 'Unit'},
     guestName : {type:String,required:true},
     guestEmail : {type:String},
     guestCountry : {type:String},

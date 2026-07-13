@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { getBookings } from '../services/bookingService'
 import { getProperties } from '../services/propertyService'
+import { getUnits, type Unit } from '../services/unitService'
 
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
 import { addMonths, format, getDay, parse, startOfWeek, subMonths } from 'date-fns'
@@ -11,6 +12,7 @@ import './CalendarPage.css'
 type BookingRecord = {
     _id: string
     propertyId: string
+    unitId?: string
     guestName: string
     checkIn: string | Date
     checkOut: string | Date
@@ -33,11 +35,14 @@ type CalendarEvent = {
 type CalendarToolbarProps = {
     date: Date
     onNavigate: (action: 'PREV' | 'NEXT' | 'TODAY' | 'DATE', newDate?: Date) => void
+    units: Unit[]
+    selectedUnitId: string
+    onUnitChange: (unitId: string) => void
 }
 
 const monthOptions = Array.from({ length: 12 }, (_, monthIndex) => monthIndex)
 
-function CustomToolbar({ date, onNavigate }: CalendarToolbarProps) {
+function CustomToolbar({ date, onNavigate, units, selectedUnitId, onUnitChange }: CalendarToolbarProps) {
     const selectedMonth = date.getMonth()
     const selectedYear = date.getFullYear()
 
@@ -89,6 +94,19 @@ function CustomToolbar({ date, onNavigate }: CalendarToolbarProps) {
             >
                 Today
             </button>
+
+            {units.length > 1 && (
+                <select
+                    value={selectedUnitId}
+                    onChange={(e) => onUnitChange(e.target.value)}
+                    className="h-10 min-w-[130px] flex-1 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-sm shadow-sm outline-none transition focus:border-sky-500 sm:h-11 sm:flex-none"
+                >
+                    <option value="all">All Units</option>
+                    {units.map((unit) => (
+                        <option key={unit._id} value={unit._id}>{unit.name}</option>
+                    ))}
+                </select>
+            )}
         </div>
     )
 }
@@ -104,9 +122,17 @@ const localizer = dateFnsLocalizer({
 function CalendarPage() {
     const { id } = useParams()
     const [bookings, setBookings] = useState<BookingRecord[]>([])
+    const [units, setUnits] = useState<Unit[]>([])
+    const [unitFilter, setUnitFilter] = useState('all')
     const [propertyPrice, setPropertyPrice] = useState<number | null>(null)
     const [selectedEvent, setSelectedEvent] = useState<BookingRecord | null>(null)
     const [currentDate, setCurrentDate] = useState(() => new Date())
+
+    const unitNameById = useMemo(() => {
+        const map: Record<string, string> = {}
+        units.forEach((unit) => { map[unit._id] = unit.name })
+        return map
+    }, [units])
 
     const handleNavigate = (action: 'PREV' | 'NEXT' | 'TODAY' | 'DATE', newDate?: Date) => {
         if (action === 'PREV') {
@@ -131,19 +157,22 @@ function CalendarPage() {
 
     const events = useMemo(
         () =>
-            bookings.map((booking) => {
-                const endDate = new Date(booking.checkOut)
-                if (booking.source !== 'booking.com') {
-                    endDate.setDate(endDate.getDate() - 1)
-                }
-                return {
-                    title: booking.guestName,
-                    start: new Date(booking.checkIn),
-                    end: endDate,
-                    resource: booking
-                }
-            }) as CalendarEvent[],
-        [bookings]
+            bookings
+                .filter((booking) => unitFilter === 'all' || booking.unitId === unitFilter)
+                .map((booking) => {
+                    const endDate = new Date(booking.checkOut)
+                    if (booking.source !== 'booking.com') {
+                        endDate.setDate(endDate.getDate() - 1)
+                    }
+                    const unitName = booking.unitId ? unitNameById[booking.unitId] : undefined
+                    return {
+                        title: unitName ? `${unitName} - ${booking.guestName}` : booking.guestName,
+                        start: new Date(booking.checkIn),
+                        end: endDate,
+                        resource: booking
+                    }
+                }) as CalendarEvent[],
+        [bookings, unitFilter, unitNameById]
     )
 
     const formatDate = (value: string | Date) =>
@@ -157,12 +186,15 @@ function CalendarPage() {
         const fetchBookings = async () => {
             if (!id) return
 
-            const [bookingData, propertyData] = await Promise.all([
+            const [bookingData, propertyData, unitData] = await Promise.all([
                 getBookings(id),
-                getProperties()
+                getProperties(),
+                getUnits(id)
             ])
 
             setBookings(bookingData as BookingRecord[])
+            setUnits(unitData)
+            setUnitFilter('all')
 
             const property = (propertyData as PropertyRecord[]).find((item) => item._id === id)
             setPropertyPrice(property?.price ?? null)
@@ -175,7 +207,13 @@ function CalendarPage() {
         <div className="mx-auto flex w-full max-w-[1700px] flex-col gap-4 px-4 pb-4 text-slate-900 xl:h-full xl:min-h-0 xl:flex-row">
             <div className="flex min-w-0 flex-col bg-white p-4 sm:p-3 xl:flex-1 xl:min-h-0">
                 <div className="flex min-h-[400px] flex-col xl:flex-1">
-                    <CustomToolbar date={currentDate} onNavigate={handleNavigate} />
+                    <CustomToolbar
+                        date={currentDate}
+                        onNavigate={handleNavigate}
+                        units={units}
+                        selectedUnitId={unitFilter}
+                        onUnitChange={setUnitFilter}
+                    />
                     <div className="h-[420px] xl:h-auto xl:flex-1 xl:min-h-0">
                         <Calendar
                             localizer={localizer}
@@ -201,6 +239,17 @@ function CalendarPage() {
                     <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
                         {selectedEvent?.guestName ?? 'No booking selected'}
                     </div>
+
+                    {units.length > 0 && (
+                        <>
+                            <label className="mb-2 mt-4 block text-sm font-medium text-slate-700">
+                                Unit
+                            </label>
+                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                                {selectedEvent?.unitId ? (unitNameById[selectedEvent.unitId] ?? 'Unassigned') : selectedEvent ? 'Unassigned' : 'Select a booking'}
+                            </div>
+                        </>
+                    )}
 
                     <div className="mt-4 grid gap-3">
                         <div>

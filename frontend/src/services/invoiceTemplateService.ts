@@ -1,0 +1,75 @@
+import axios from "axios";
+
+const API_URL = axios.create({
+  baseURL: import.meta.env.VITE_API_URL
+});
+
+export type InvoiceTemplateKind = "invoice" | "proforma";
+export type InvoiceTemplateCurrency = "LKR" | "USD";
+
+export type TemplateField = {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type InvoiceTemplate = {
+  _id: string;
+  propertyId: string;
+  kind: InvoiceTemplateKind;
+  currency: InvoiceTemplateCurrency;
+  fileName: string;
+  pageWidth: number;
+  pageHeight: number;
+  fields: TemplateField[];
+};
+
+export type FieldCatalogEntry = {
+  key: string;
+  label: string;
+  type: "text" | "date" | "currency" | "number";
+};
+
+const getTemplates = async (propertyId: string): Promise<InvoiceTemplate[]> => {
+  const response = await API_URL.get("/invoice-templates", { params: { propertyId } });
+  return response.data;
+};
+
+const getFieldCatalog = async (): Promise<FieldCatalogEntry[]> => {
+  const response = await API_URL.get("/invoice-templates/field-catalog");
+  return response.data;
+};
+
+const uploadTemplate = async (
+  propertyId: string,
+  kind: InvoiceTemplateKind,
+  currency: InvoiceTemplateCurrency,
+  file: File
+): Promise<InvoiceTemplate> => {
+  const formData = new FormData();
+  formData.append("propertyId", propertyId);
+  formData.append("kind", kind);
+  formData.append("currency", currency);
+  formData.append("file", file);
+  const response = await API_URL.post("/invoice-templates", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
+const saveFields = async (templateId: string, fields: TemplateField[]): Promise<InvoiceTemplate> => {
+  const response = await API_URL.put(`/invoice-templates/${templateId}/fields`, { fields });
+  return response.data;
+};
+
+const deleteTemplate = async (templateId: string): Promise<void> => {
+  await API_URL.delete(`/invoice-templates/${templateId}`);
+};
+
+const getTemplateFileUrl = (templateId: string): string => {
+  return `${import.meta.env.VITE_API_URL}/invoice-templates/${templateId}/file`;
+};
+
+export { getTemplates, getFieldCatalog, uploadTemplate, saveFields, deleteTemplate, getTemplateFileUrl };

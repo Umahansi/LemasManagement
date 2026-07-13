@@ -1,15 +1,20 @@
 import {Router} from 'express';
 import Property from '../models/property';
-import Booking from '../models/Booking';
 import { buildIcsFeed } from '../utils/icalExport';
+import { getFullyOccupiedDateRanges } from '../utils/availability';
+import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
 
 const router = Router();
+
+// How far ahead to compute occupancy for the Booking.com export - far enough
+// to cover realistic advance bookings without an unbounded/expensive scan.
+const EXPORT_WINDOW_MONTHS = 18;
 
 /**
  * @swagger
  * /api/properties/{id}/ical-export.ics:
  *  get:
- *    summary: Get a live iCal feed of this property's bookings, for pasting into Booking.com's Extranet calendar sync (Rates & Availability -> Sync Calendars -> Import calendar) so it blocks those dates there too.
+ *    summary: Get a live iCal feed of this property's fully-booked date ranges, for pasting into Booking.com's Extranet calendar sync (Rates & Availability -> Sync Calendars -> Import calendar) so it blocks those dates there too.
  *    parameters:
  *      - in: path
  *        name: id
@@ -24,13 +29,26 @@ const router = Router();
  */
 router.get('/:id/ical-export.ics', async (req, res) => {
     try {
-        // Bookings already sourced from booking.com are excluded - it already
-        // has those dates blocked, so reflecting them back would be redundant.
-        const bookings = await Booking.find({
-            propertyId: req.params.id,
-            source: { $ne: 'booking.com' },
-        });
-        const ics = buildIcsFeed(bookings);
+        // A date only counts as "closed" once every unit is taken - a single
+        // booking no longer closes a multi-unit property. Booking.com already
+        // has its own bookings blocked, so those are naturally still counted
+        // toward occupancy here (getFullyOccupiedDateRanges counts all
+        // sources) without needing to export them back to Booking.com itself.
+        //
+        // Built with Date.UTC rather than setHours(0,0,0,0) - the latter zeroes
+        // to the *server's local* midnight, which drifts from the UTC-midnight
+        // boundaries bookings are stored at (e.g. Sri Lanka time is UTC+5:30),
+        // shifting which calendar day a booking's occupancy gets attributed to.
+        const now = new Date();
+        const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+        const rangeEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + EXPORT_WINDOW_MONTHS, now.getUTCDate()));
+
+        const closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd);
+        const ics = buildIcsFeed(closedRanges.map((range) => ({
+            _id: `closed-${range.start.getTime()}`,
+            checkIn: range.start,
+            checkOut: range.end,
+        })));
         res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
         res.send(ics);
     } catch (error) {
@@ -105,6 +123,12 @@ router.post('/', async (req, res) => {
         const { title, location, description, rating, type, price, units, status,icalUrl, images } = req.body;
         const newProperty = new Property({ title, location, description, rating, type, price, units, status,icalUrl, images });
         await newProperty.save();
+        // A new property should be immediately bookable without a separate
+        // manual "add units" step - create its Unit records up front. Skipped
+        // for villas/bungalows, which are always sold as one whole property.
+        if (propertyTypeNeedsUnits(type)) {
+            await ensureUnitsForProperty(String(newProperty._id), units);
+        }
         res.status(201).json(newProperty);
     }
     catch (error) {
@@ -167,6 +191,12 @@ router.put('/:id', async (req, res) => {
         const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status,icalUrl, images }, { new: true });
         if (!updatedProperty) {
             return res.status(404).json({ message: 'Property not found' });
+        }
+        // If the unit count went up, top up with new "Unit N" records. Never
+        // removes units on a decrease - an existing unit may have booking history.
+        // Skipped for villas/bungalows - see propertyTypeNeedsUnits.
+        if (units !== undefined && propertyTypeNeedsUnits(type)) {
+            await ensureUnitsForProperty(id, units);
         }
         res.json(updatedProperty);
     }

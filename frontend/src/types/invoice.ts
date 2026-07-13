@@ -1,5 +1,7 @@
 export type InvoiceState = {
     propertyId: string;
+    unitId?: string;
+    unitName?: string;
     guestName: string;
     guestEmail: string;
     guestPhone: string;

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import axios from 'axios';
 import { CalendarClock, Users, CalendarDays, Lock } from 'lucide-react';
 import { createBooking, getBookings } from '../services/bookingService';
 import { getProperties } from '../services/propertyService';
+import { getUnits, type Unit } from '../services/unitService';
 import CountryPhoneField from '../components/CountryPhoneField';
 import { countries, DEFAULT_COUNTRY_CODE } from '../constants/countries';
 import { currencies, DEFAULT_CURRENCY_CODE } from '../constants/currencies';
@@ -18,6 +20,16 @@ type Property = {
     images?: string[];
 };
 
+// Villas/bungalows are always sold as one whole property - no separate units
+// to pick, so the unit selector is only shown/required for other property
+// types (cabana, resort, hotel, room, etc.). Mirrors the backend's
+// propertyTypeNeedsUnits in unitRoute.ts.
+const propertyTypeNeedsUnits = (type?: string): boolean => {
+    if (!type) return true;
+    const lower = type.toLowerCase();
+    return !(lower.includes('villa') || lower.includes('bungalow'));
+};
+
 type Booking = {
     _id: string;
     propertyId: string;
@@ -30,6 +42,7 @@ type Booking = {
 
 const initialForm = {
     propertyId: '',
+    unitId: '',
     guestName: '',
     guestEmail: '',
     guestCountry: DEFAULT_COUNTRY_CODE,
@@ -63,6 +76,8 @@ function BookingFormPage() {
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     const [existingBookings, setExistingBookings] = useState<Booking[]>([]);
     const [bookingsLoading, setBookingsLoading] = useState(false);
+    const [units, setUnits] = useState<Unit[]>([]);
+    const [unitsLoading, setUnitsLoading] = useState(false);
     const navigate = useNavigate();
     const { id } = useParams();
     const isPropertyLocked = Boolean(id);
@@ -108,6 +123,34 @@ function BookingFormPage() {
         loadBookings();
     }, [relevantPropertyId]);
 
+    useEffect(() => {
+        // Clear any unit selected for a previously-chosen property so a stale
+        // unitId can't be submitted against the newly-selected property.
+        setForm((prev) => ({ ...prev, unitId: '' }));
+
+        const loadUnits = async () => {
+            if (!relevantPropertyId) {
+                setUnits([]);
+                return;
+            }
+            setUnitsLoading(true);
+            const data = await getUnits(relevantPropertyId);
+            setUnits(data);
+            setUnitsLoading(false);
+        };
+
+        loadUnits();
+    }, [relevantPropertyId]);
+
+    const activeUnits = useMemo(() => units.filter((u) => u.status === 'Active'), [units]);
+
+    useEffect(() => {
+        if (activeUnits.length === 1 && !form.unitId) {
+            setForm((prev) => ({ ...prev, unitId: activeUnits[0]._id }));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeUnits]);
+
     const sortedBookings = useMemo(
         () => [...existingBookings].sort((a, b) => new Date(a.checkIn).getTime() - new Date(b.checkIn).getTime()),
         [existingBookings]
@@ -117,6 +160,8 @@ function BookingFormPage() {
         () => properties.find((p) => p._id === form.propertyId),
         [properties, form.propertyId]
     );
+
+    const unitsRequired = propertyTypeNeedsUnits(selectedProperty?.type);
 
     useEffect(() => {
         if (selectedProperty && form.pricePerNight === '') {
@@ -167,8 +212,8 @@ function BookingFormPage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!form.propertyId || !form.guestName || !form.checkIn || !form.checkOut) {
-            setMessage({ type: 'error', text: 'Please fill in all required fields.' });
+        if (!form.propertyId || (unitsRequired && !form.unitId) || !form.guestName || !form.checkIn || !form.checkOut) {
+            setMessage({ type: 'error', text: 'Please fill in all required fields, including a unit.' });
             return;
         }
 
@@ -179,10 +224,12 @@ function BookingFormPage() {
         const fullGuestPhone = form.guestPhone ? `${dialCode} ${form.guestPhone}` : form.guestPhone;
         const advancePaymentValue = isAdvanceUnlocked && form.advancePayment ? Number(form.advancePayment) : undefined;
         const advancePaymentDateValue = isAdvanceUnlocked && form.advancePaymentDate ? form.advancePaymentDate : undefined;
+        const selectedUnitName = units.find((u) => u._id === form.unitId)?.name ?? '';
 
         try {
             const createdBooking = await createBooking({
                 propertyId: form.propertyId,
+                unitId: form.unitId || undefined,
                 guestName: form.guestName,
                 guestEmail: form.guestEmail,
                 guestCountry: form.guestCountry,
@@ -207,6 +254,8 @@ function BookingFormPage() {
             navigate(invoicePath, {
                 state: {
                     propertyId: form.propertyId,
+                    unitId: form.unitId,
+                    unitName: selectedUnitName,
                     guestName: form.guestName,
                     guestEmail: form.guestEmail,
                     guestPhone: fullGuestPhone,
@@ -227,7 +276,11 @@ function BookingFormPage() {
                 },
             });
         } catch (error) {
-            setMessage({ type: 'error', text: 'Error creating booking. Please try again.' });
+            if (axios.isAxiosError(error) && error.response?.status === 409) {
+                setMessage({ type: 'error', text: error.response.data?.message ?? 'This unit is already booked for those dates.' });
+            } else {
+                setMessage({ type: 'error', text: 'Error creating booking. Please try again.' });
+            }
         } finally {
             setSubmitting(false);
         }
@@ -277,6 +330,26 @@ function BookingFormPage() {
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {unitsRequired && (
+                            <div className="space-y-1">
+                                <label className="text-sm font-medium text-slate-700">Unit *</label>
+                                <select
+                                    value={form.unitId}
+                                    onChange={(e) => handleChange('unitId', e.target.value)}
+                                    required
+                                    disabled={!relevantPropertyId || unitsLoading}
+                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                                >
+                                    <option value="">
+                                        {!relevantPropertyId ? 'Select a property first' : unitsLoading ? 'Loading units...' : activeUnits.length === 0 ? 'No units available' : 'Select a unit'}
+                                    </option>
+                                    {activeUnits.map((unit) => (
+                                        <option key={unit._id} value={unit._id}>{unit.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-slate-700">Guest Name *</label>
                             <input

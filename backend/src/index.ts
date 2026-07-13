@@ -8,6 +8,8 @@ import propertyRoutes from './routes/propertyRoute';
 import bookingRoutes from './routes/bookingRoute';
 import guestRoutes from './routes/guestRoute';
 import invoiceRoutes from './routes/invoiceRoute';
+import invoiceTemplateRoutes from './routes/invoiceTemplateRoute';
+import unitRoutes from './routes/unitRoute';
 import { startIcalSync, syncIcalBookings } from './jobs/icalSync'
 import aiRoutes from './routes/aiRoute'
 dotenv.config();
@@ -28,6 +30,8 @@ app.use('/api/properties', propertyRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/guests', guestRoutes);
 app.use('/api/invoices', invoiceRoutes);
+app.use('/api/invoice-templates', invoiceTemplateRoutes);
+app.use('/api/units', unitRoutes);
 app.use('/api/ai', aiRoutes)
 
 //swagger

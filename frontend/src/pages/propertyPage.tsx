@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getProperties } from '../services/propertyService';
-import { Edit, Search, Trash } from 'lucide-react';
+import { Edit, Plus, Search, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../components/Pagination';
 
@@ -97,6 +97,15 @@ function PropertyPage() {
                         <option value="Cancelled">Cancelled</option>
                     </select>
                 </div>
+
+                <button
+                    type="button"
+                    onClick={() => navigate('/properties/new')}
+                    className="ml-auto flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700"
+                >
+                    <Plus className="h-4 w-4" />
+                    New Property
+                </button>
             </div>
 
             <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
