@@ -2,6 +2,7 @@ import cron from 'node-cron'
 import ical from 'node-ical'
 import type { Types } from 'mongoose'
 import Property from '../models/property'
+import Unit from '../models/Unit'
 import Booking from '../models/Booking'
 import { findAvailableUnit } from '../utils/availability'
 
@@ -37,6 +38,113 @@ async function isLikelySelfReflectedBooking(propertyId: Types.ObjectId, checkIn:
     return !!existing
 }
 
+type FeedScope = {
+    url: string
+    propertyId: Types.ObjectId
+    // A specific unit's own Booking.com feed already tells us which unit sold
+    // the reservation - no guessing needed. Null means the legacy
+    // property-wide feed, which never identifies a unit up front (falls back
+    // to findAvailableUnit, same as before per-unit feeds existed).
+    unitId: Types.ObjectId | null
+    label: string
+}
+
+type FeedSyncResult = {
+    unitId: Types.ObjectId | null
+    propertyId: Types.ObjectId
+    seenUids: string[]
+    created: number
+    updated: number
+}
+
+/**
+ * Syncs one iCal feed's events into Bookings, but does NOT delete stale ones -
+ * that happens in a second pass across all of a property's feeds (see
+ * syncIcalBookings) so one unit's cleanup can never race another unit's (or
+ * the legacy property-level feed's) create/update step within the same run.
+ */
+async function syncOneFeed({ url, propertyId, unitId, label }: FeedScope): Promise<FeedSyncResult> {
+    console.log(`[iCal Sync] Fetching ${label}...`)
+    let created = 0
+    let updated = 0
+    const seenUids: string[] = []
+
+    const events = await ical.async.fromURL(url)
+
+    // Some feeds repeat the same reservation as more than one VEVENT block -
+    // de-dupe by UID before touching the database.
+    const eventsByUid = new Map<string, ical.VEvent>()
+    for (const event of Object.values(events)) {
+        if (!event || event.type !== 'VEVENT' || !event.uid) continue
+        eventsByUid.set(event.uid, event as ical.VEvent)
+    }
+
+    for (const event of eventsByUid.values()) {
+        seenUids.push(event.uid)
+        try {
+            const checkIn = event.start as Date
+            const checkOut = event.end as Date
+
+            if (await isLikelySelfReflectedBooking(propertyId, checkIn, checkOut)) {
+                console.log(`[iCal Sync]   ${label}: skipping event ${event.uid} - matches an existing non-booking.com booking for these dates, likely our own export reflected back`)
+                continue
+            }
+
+            // Looked up by {propertyId, source, icalUid} only - NOT scoped by
+            // unitId. The unique index backing this data is {propertyId,
+            // icalUid}, not {propertyId, unitId, icalUid}: a booking synced
+            // before this unit had its own feed (or synced via the legacy
+            // property-level fallback with a guessed/unset unitId) still
+            // needs to be found here so it's updated in place rather than
+            // colliding with a duplicate-key error on create.
+            const existingBooking = await Booking.findOne({
+                propertyId,
+                source: 'booking.com',
+                icalUid: event.uid,
+            })
+
+            if (existingBooking) {
+                existingBooking.checkIn = checkIn
+                existingBooking.checkOut = checkOut
+                // Opportunistically attach the now-confident unit assignment
+                // (a per-unit feed always knows the answer) if this booking
+                // doesn't already belong to a different unit.
+                if (unitId && (!existingBooking.unitId || String(existingBooking.unitId) === String(unitId))) {
+                    existingBooking.unitId = unitId
+                }
+                await existingBooking.save()
+                updated++
+            } else {
+                // A per-unit feed already knows which unit sold it. Only the
+                // legacy property-level feed (unitId === null) needs to guess
+                // via findAvailableUnit, same as before per-unit feeds existed.
+                const resolvedUnitId = unitId ?? (await findAvailableUnit(propertyId, checkIn, checkOut))?._id ?? null
+                await Booking.create({
+                    propertyId,
+                    unitId: resolvedUnitId,
+                    guestName: 'Booking.com Guest',
+                    checkIn,
+                    checkOut,
+                    source: 'booking.com',
+                    status: 'confirmed',
+                    icalUid: event.uid,
+                })
+                created++
+            }
+        } catch (upsertError: any) {
+            // Two processes syncing the same shared database at once (e.g. a
+            // local dev run and the deployed instance) can both try to insert
+            // the same new event - the unique index on (propertyId, icalUid)
+            // turns that race into a duplicate-key error instead of a
+            // duplicate row. The document already exists at that point, so
+            // it's safe to just move on.
+            if (upsertError?.code !== 11000) throw upsertError
+        }
+    }
+
+    return { unitId, propertyId, seenUids, created, updated }
+}
+
 export const syncIcalBookings = async () => {
     if (isSyncRunning) {
         console.log('iCal sync already in progress, skipping this run')
@@ -46,93 +154,73 @@ export const syncIcalBookings = async () => {
 
     try {
         console.log('Starting iCal sync...')
-        const properties = await Property.find({ icalUrl: { $exists: true, $ne: '' } })
-        console.log(`Found ${properties.length} properties with iCal URL`)
+        const properties = await Property.find()
 
         for (const property of properties) {
-            console.log(`Syncing property: ${property._id}`)
-            try {
-                const events = await ical.async.fromURL(property.icalUrl!)
+            const unitsWithFeed = await Unit.find({ propertyId: property._id, icalUrl: { $exists: true, $ne: '' } })
 
-                // Some feeds repeat the same reservation as more than one VEVENT
-                // block - de-dupe by UID before touching the database.
-                const eventsByUid = new Map<string, ical.VEvent>()
-                for (const event of Object.values(events)) {
-                    if (!event || event.type !== 'VEVENT' || !event.uid) continue
-                    eventsByUid.set(event.uid, event as ical.VEvent)
-                }
+            // Phase 1: sync every feed for this property (per-unit feeds if any
+            // exist, else the legacy property-level feed as a fallback).
+            const results: FeedSyncResult[] = []
 
-                const seenUids: string[] = []
-                for (const event of eventsByUid.values()) {
-                    seenUids.push(event.uid)
+            if (unitsWithFeed.length > 0) {
+                for (const unit of unitsWithFeed) {
                     try {
-                        const checkIn = event.start as Date
-                        const checkOut = event.end as Date
-
-                        if (await isLikelySelfReflectedBooking(property._id, checkIn, checkOut)) {
-                            console.log(`Skipping event ${event.uid} - matches an existing non-booking.com booking for these dates, likely our own export reflected back`)
-                            continue
-                        }
-
-                        // Upsert per UID instead of delete-all-then-recreate, so a
-                        // still-current reservation is updated in place rather than
-                        // deleted and reinserted (and never duplicated).
-                        const existingBooking = await Booking.findOne({
+                        const result = await syncOneFeed({
+                            url: unit.icalUrl!,
                             propertyId: property._id,
-                            source: 'booking.com',
-                            icalUid: event.uid,
+                            unitId: unit._id,
+                            label: `unit "${unit.name}" of property ${property._id}`,
                         })
-
-                        if (existingBooking) {
-                            // Already assigned a unit when first synced - leave it as
-                            // is, only refresh the dates in case the feed changed them.
-                            existingBooking.checkIn = checkIn
-                            existingBooking.checkOut = checkOut
-                            await existingBooking.save()
-                        } else {
-                            // Booking.com's feed never tells us which physical unit it
-                            // sold - assign whichever unit is actually free for these
-                            // dates. If none is free (an oversell edge case), still
-                            // create the booking without a unit; Booking.com already
-                            // sold it, so reality wins over our own bookkeeping.
-                            const unit = await findAvailableUnit(property._id, checkIn, checkOut)
-                            await Booking.create({
-                                propertyId: property._id,
-                                unitId: unit?._id ?? null,
-                                guestName: 'Booking.com Guest',
-                                checkIn,
-                                checkOut,
-                                source: 'booking.com',
-                                status: 'confirmed',
-                                icalUid: event.uid,
-                            })
-                        }
-                    } catch (upsertError: any) {
-                        // Two processes syncing the same shared database at once (e.g.
-                        // a local dev run and the deployed instance) can both try to
-                        // insert the same new event - the unique index on
-                        // (propertyId, icalUid) turns that race into a duplicate-key
-                        // error instead of a duplicate row. The document already
-                        // exists at that point, so it's safe to just move on.
-                        if (upsertError?.code !== 11000) throw upsertError
+                        results.push(result)
+                    } catch (error) {
+                        console.error(`Failed to sync unit "${unit.name}" (${unit._id}) of property ${property._id}:`, error)
                     }
                 }
+            } else if (property.icalUrl) {
+                // Backward compatible: properties that haven't set up any
+                // per-unit feeds keep syncing through their single
+                // property-level feed exactly as before.
+                try {
+                    const result = await syncOneFeed({
+                        url: property.icalUrl,
+                        propertyId: property._id,
+                        unitId: null,
+                        label: `property ${property._id} (legacy property-level feed)`,
+                    })
+                    results.push(result)
+                } catch (error) {
+                    console.error(`Failed to sync property ${property._id}:`, error)
+                }
+            } else {
+                continue
+            }
 
-                // Remove local bookings whose event is no longer in the feed (e.g.
-                // the guest cancelled) - but only ones that haven't checked out yet.
-                // booking.com's feed is a rolling window of current/upcoming
-                // reservations, not a full history, so a past stay disappearing from
-                // the feed just means it aged out of that window, not that it was
-                // cancelled. Deleting on absence alone would wipe completed stays
-                // (and their invoice/guest history) on every sync.
-                await Booking.deleteMany({
-                    propertyId: property._id,
+            // Phase 2: cleanup, only after every feed for this property has
+            // synced - so one unit's cleanup can't delete a booking that a
+            // later-processed unit or the legacy feed was about to claim.
+            for (const result of results) {
+                const deleteQuery: Record<string, unknown> = {
+                    propertyId: result.propertyId,
                     source: 'booking.com',
-                    icalUid: { $nin: seenUids },
+                    icalUid: { $nin: result.seenUids },
+                    // booking.com's feed is a rolling window of
+                    // current/upcoming reservations, not a full history, so a
+                    // past stay disappearing from the feed just means it aged
+                    // out of that window, not that it was cancelled.
                     checkOut: { $gte: new Date() },
-                })
-            } catch (error) {
-                console.error(`Failed to sync property ${property._id}:`, error)
+                }
+                if (result.unitId) {
+                    // Scoped to this exact unit - can only ever prune bookings
+                    // this unit's own feed already owns.
+                    deleteQuery.unitId = result.unitId
+                }
+                const deleted = await Booking.deleteMany(deleteQuery)
+
+                const label = result.unitId
+                    ? `unit ${result.unitId} of property ${result.propertyId}`
+                    : `property ${result.propertyId} (legacy property-level feed)`
+                console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, ${deleted.deletedCount ?? 0} removed`)
             }
         }
     } finally {

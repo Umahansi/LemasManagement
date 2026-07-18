@@ -1,0 +1,1 @@
+{"version":3,"file":"invoiceTemplates.d.ts","sourceRoot":"","sources":["invoiceTemplates.ts"],"names":[],"mappings":"AAAA,MAAM,MAAM,WAAW,GAAG,UAAU,GAAG,SAAS,CAAC;AACjD,MAAM,MAAM,sBAAsB,GAAG,KAAK,GAAG,KAAK,CAAC;AAEnD,wBAAgB,kBAAkB,CAAC,MAAM,EAAE,MAAM,GAAG,WAAW,CAE9D;AAED,wBAAgB,6BAA6B,CAAC,QAAQ,EAAE,MAAM,GAAG,sBAAsB,CAEtF"}

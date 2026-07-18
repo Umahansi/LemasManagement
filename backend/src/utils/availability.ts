@@ -102,3 +102,36 @@ export async function getFullyOccupiedDateRanges(
 
     return ranges;
 }
+
+/**
+ * A single unit's own occupied ranges within [rangeStart, rangeEnd) - just the
+ * union of that unit's own bookings, clamped to the window. Unlike
+ * getFullyOccupiedDateRanges there's no "N units all taken" threshold to walk
+ * day-by-day for - one unit's occupancy is exactly its own booking intervals,
+ * so overlapping/adjacent (touching) ones are merged directly instead.
+ */
+export async function getUnitOccupiedDateRanges(
+    unitId: string | mongoose.Types.ObjectId,
+    rangeStart: Date,
+    rangeEnd: Date
+): Promise<DateRange[]> {
+    const bookings = await Booking.find({
+        unitId,
+        checkIn: { $lt: rangeEnd },
+        checkOut: { $gt: rangeStart },
+    }).sort({ checkIn: 1 });
+
+    const ranges: DateRange[] = [];
+    for (const booking of bookings) {
+        const start = booking.checkIn < rangeStart ? rangeStart : booking.checkIn;
+        const end = booking.checkOut > rangeEnd ? rangeEnd : booking.checkOut;
+        const last = ranges[ranges.length - 1];
+        if (last && start <= last.end) {
+            if (end > last.end) last.end = end;
+        } else {
+            ranges.push({ start, end });
+        }
+    }
+
+    return ranges;
+}

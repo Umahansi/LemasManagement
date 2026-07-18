@@ -12,24 +12,17 @@ const TEMPLATE_SLOTS: { kind: InvoiceTemplateKind; currency: InvoiceTemplateCurr
     { kind: 'proforma', currency: 'USD', label: 'Proforma - USD' },
 ]
 
-// Villas/bungalows are always sold as one whole property - no separate units
-// to manage. Mirrors the backend's propertyTypeNeedsUnits in unitRoute.ts.
-const propertyTypeNeedsUnits = (type?: string): boolean => {
-    if (!type) return true
-    const lower = type.toLowerCase()
-    return !(lower.includes('villa') || lower.includes('bungalow'))
-}
-
 function PropertyOverviewPage() {
     const { property } = useOutletContext<PropertyDetailContext>()
     const navigate = useNavigate()
     const [copied, setCopied] = useState(false)
+    const [copiedUnitId, setCopiedUnitId] = useState<string | null>(null)
     const [units, setUnits] = useState<Unit[]>([])
     const [unitsLoading, setUnitsLoading] = useState(true)
     const [newUnitName, setNewUnitName] = useState('')
     const [bulkCount, setBulkCount] = useState('')
     const [unitsError, setUnitsError] = useState<string | null>(null)
-    const showUnits = Boolean(property) && propertyTypeNeedsUnits(property?.type)
+    const showUnits = Boolean(property)
 
     const [templates, setTemplates] = useState<InvoiceTemplate[]>([])
     const [templatesLoading, setTemplatesLoading] = useState(true)
@@ -75,6 +68,14 @@ function PropertyOverviewPage() {
         await navigator.clipboard.writeText(exportUrl)
         setCopied(true)
         setTimeout(() => setCopied(false), 2000)
+    }
+
+    const unitExportUrl = (unitId: string) => `${exportUrl}?unitId=${unitId}`
+
+    const handleCopyUnitUrl = async (unitId: string) => {
+        await navigator.clipboard.writeText(unitExportUrl(unitId))
+        setCopiedUnitId(unitId)
+        setTimeout(() => setCopiedUnitId((current) => (current === unitId ? null : current)), 2000)
     }
 
     const handleAddUnit = async () => {
@@ -171,21 +172,48 @@ function PropertyOverviewPage() {
                         {units.map((unit) => (
                             <li
                                 key={unit._id}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                                className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
                             >
-                                <span className="font-medium text-slate-800">{unit.name}</span>
-                                <button
-                                    type="button"
-                                    onClick={() => handleToggleStatus(unit)}
-                                    className={[
-                                        'rounded-full px-2.5 py-0.5 text-xs font-medium',
-                                        unit.status === 'Active'
-                                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                            : 'bg-slate-200 text-slate-600 hover:bg-slate-300',
-                                    ].join(' ')}
-                                >
-                                    {unit.status}
-                                </button>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="font-medium text-slate-800">
+                                        {unit.name}
+                                        {(unit.capacity || unit.pricePerNight) && (
+                                            <span className="ml-2 text-xs font-normal text-slate-500">
+                                                {unit.capacity ? `${unit.capacity} guests` : null}
+                                                {unit.capacity && unit.pricePerNight ? ' · ' : null}
+                                                {unit.pricePerNight ? `$${unit.pricePerNight}/night` : null}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleToggleStatus(unit)}
+                                        className={[
+                                            'rounded-full px-2.5 py-0.5 text-xs font-medium',
+                                            unit.status === 'Active'
+                                                ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                                : 'bg-slate-200 text-slate-600 hover:bg-slate-300',
+                                        ].join(' ')}
+                                    >
+                                        {unit.status}
+                                    </button>
+                                </div>
+                                <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                                    <input
+                                        readOnly
+                                        value={unitExportUrl(unit._id)}
+                                        onFocus={(e) => e.target.select()}
+                                        className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 outline-none"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => handleCopyUnitUrl(unit._id)}
+                                        className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                                    >
+                                        {copiedUnitId === unit._id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                                        {copiedUnitId === unit._id ? 'Copied' : 'Copy'}
+                                    </button>
+                                </div>
                             </li>
                         ))}
                     </ul>

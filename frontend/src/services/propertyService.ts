@@ -25,6 +25,9 @@ type NewPropertyInput = {
   status: string;
   icalUrl?: string;
   images: string[];
+  // Skips the backend's legacy auto-creation of generic "Unit N" records -
+  // the caller creates its own named units via POST /api/units right after.
+  manageUnitsManually?: boolean;
 };
 
 const createProperty = async (data: NewPropertyInput) => {

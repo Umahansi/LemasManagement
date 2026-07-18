@@ -9,6 +9,15 @@ export type Unit = {
   propertyId: string;
   name: string;
   status: string;
+  capacity?: number;
+  pricePerNight?: number;
+  icalUrl?: string;
+};
+
+export type CreateUnitDetails = {
+  capacity?: number;
+  pricePerNight?: number;
+  icalUrl?: string;
 };
 
 const getUnits = async (propertyId: string): Promise<Unit[]> => {
@@ -16,8 +25,8 @@ const getUnits = async (propertyId: string): Promise<Unit[]> => {
   return response.data;
 };
 
-const createUnit = async (propertyId: string, name: string): Promise<Unit> => {
-  const response = await API_URL.post("/units", { propertyId, name });
+const createUnit = async (propertyId: string, name: string, details?: CreateUnitDetails): Promise<Unit> => {
+  const response = await API_URL.post("/units", { propertyId, name, ...details });
   return response.data;
 };
 

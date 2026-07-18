@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(powershell -NoProfile -Command 'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '\\\\''ts-node|nodemon'\\\\'' } | Select-Object ProcessId, ParentProcessId, CommandLine | Format-Table -AutoSize')",
+      "Bash(powershell -NoProfile -Command \"Get-Process -Id 21824,29164,14548,29072,7852,13352 -ErrorAction SilentlyContinue | Select-Object Id, StartTime, ProcessName | Format-Table -AutoSize\")",
+      "Bash(powershell -NoProfile -Command \"Get-Process -Id 21824,29164,14548,29072,7852,13352 -ErrorAction SilentlyContinue | Select-Object Id, ProcessName | Format-Table -AutoSize\")",
+      "Bash(node \"C:\\\\Users\\\\LENOVO\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\d--LemasManagement\\\\a6b87283-4af5-498e-ba72-506cad35a583\\\\scratchpad\\\\cleanup.mjs\")",
+      "Bash(node _zztest_cleanup.mjs)",
+      "Bash(taskkill //PID 13820 //T //F)",
+      "Bash(powershell -NoProfile -Command \"Get-Process -Id 14548,29072,7852,13352 -ErrorAction SilentlyContinue | Select-Object Id, ProcessName\")",
+      "Bash(taskkill //PID 14548 //T //F)",
+      "Bash(echo \"exit: $?\")"
+    ]
+  }
+}

@@ -20,16 +20,6 @@ type Property = {
     images?: string[];
 };
 
-// Villas/bungalows are always sold as one whole property - no separate units
-// to pick, so the unit selector is only shown/required for other property
-// types (cabana, resort, hotel, room, etc.). Mirrors the backend's
-// propertyTypeNeedsUnits in unitRoute.ts.
-const propertyTypeNeedsUnits = (type?: string): boolean => {
-    if (!type) return true;
-    const lower = type.toLowerCase();
-    return !(lower.includes('villa') || lower.includes('bungalow'));
-};
-
 type Booking = {
     _id: string;
     propertyId: string;
@@ -161,7 +151,11 @@ function BookingFormPage() {
         [properties, form.propertyId]
     );
 
-    const unitsRequired = propertyTypeNeedsUnits(selectedProperty?.type);
+    // A dropdown is only needed when there's an actual choice to make - a
+    // single-unit property (including villas/bungalows, which now always get
+    // exactly one "Whole Property" unit) auto-selects silently via the effect
+    // above, and a legacy property with zero units simply has no unit to pick.
+    const unitsRequired = activeUnits.length > 1;
 
     useEffect(() => {
         if (selectedProperty && form.pricePerNight === '') {

@@ -90,6 +90,12 @@ router.get('/', async (req: Request, res: Response) => {
  *                type: string
  *              count:
  *                type: number
+ *              capacity:
+ *                type: number
+ *              pricePerNight:
+ *                type: number
+ *              icalUrl:
+ *                type: string
  *    responses:
  *      201:
  *        description: Unit(s) created successfully
@@ -100,7 +106,7 @@ router.get('/', async (req: Request, res: Response) => {
  */
 router.post('/', async (req: Request, res: Response) => {
     try {
-        const { propertyId, name, count } = req.body;
+        const { propertyId, name, count, capacity, pricePerNight, icalUrl } = req.body;
         if (!propertyId) {
             res.status(400).json({ message: 'propertyId is required' });
             return;
@@ -109,7 +115,7 @@ router.post('/', async (req: Request, res: Response) => {
         if (count) {
             // Bulk-create: name continues after however many units already exist,
             // so calling this repeatedly (e.g. "add 5 more") doesn't collide with
-            // existing "Unit N" names.
+            // existing "Unit N" names. Generic quick-add - no per-unit details.
             const existingCount = await Unit.countDocuments({ propertyId });
             const toCreate = Array.from({ length: Number(count) }, (_, i) => ({
                 propertyId,
@@ -125,7 +131,7 @@ router.post('/', async (req: Request, res: Response) => {
             return;
         }
 
-        const unit = await Unit.create({ propertyId, name });
+        const unit = await Unit.create({ propertyId, name, capacity, pricePerNight, icalUrl });
         res.status(201).json(unit);
     } catch (error) {
         res.status(500).json({ message: 'Error creating unit' });

@@ -61,8 +61,11 @@ function normalize(text: string): string {
 // left as the template's static text (e.g. a villa's baked-in room name),
 // so auto-detection can never overwrite content the template author intended
 // to keep.
+const BRACE_TAG_RE = /\{[^}]+\}/;
+const BRACE_TAG_RE_GLOBAL = /\{[^}]+\}/g;
+
 function hasBraceTag(raw: string): boolean {
-    return /\{[^}]+\}/.test(raw.trim());
+    return BRACE_TAG_RE.test(raw.trim());
 }
 
 function isPlaceholderText(raw: string): boolean {
@@ -155,8 +158,30 @@ async function extractLines(pdfBytes: Uint8Array): Promise<Cell[][]> {
                 cells.push({ text: item.str, x: item.x, y: item.y, width: item.width, height: item.height });
             }
         }
-        return cells;
+        return withSyntheticBlankValue(cells);
     });
+}
+
+// Some templates leave a value slot as genuinely empty space after a label's
+// colon ("Email :" with nothing typed after it) rather than a "{Tag}" or a
+// dash - there's no text there at all for pdfjs to report, so nothing to
+// detect unless we specifically recognize "line ends in a bare colon" as its
+// own blank-value marker and synthesize a placeholder cell to fill.
+const SYNTHETIC_BLANK_WIDTH = 140;
+
+function withSyntheticBlankValue(cells: Cell[]): Cell[] {
+    const last = cells[cells.length - 1];
+    if (!last || last.text.trim() !== ":") return cells;
+    return [
+        ...cells,
+        {
+            text: "-",
+            x: last.x + last.width + 6,
+            y: last.y,
+            width: SYNTHETIC_BLANK_WIDTH,
+            height: last.height,
+        },
+    ];
 }
 
 function nearestByX(cellCenter: number, pool: Cell[]): { cell: Cell; dist: number } | null {
@@ -219,6 +244,19 @@ export async function detectTemplateFields(pdfBytes: Uint8Array): Promise<Templa
             if (!isPlaceholderText(cell.text)) continue;
 
             let key: string | null = null;
+
+            // Strategy 0: the placeholder cell's own label. Some fields are
+            // one compound phrase where the resolver regenerates the whole
+            // thing, not just an isolated value - e.g. an entire
+            // "Advance Payment ({date}):" run is a single pdfjs text item,
+            // never split into separate cells, so its own text (stripped of
+            // the tag) can be its own label. Uses the cell's own full box.
+            if (hasBraceTag(cell.text)) {
+                const ownLabel = cell.text.replace(BRACE_TAG_RE_GLOBAL, " ");
+                if (normalize(ownLabel)) {
+                    key = resolveKeyForLabel(ownLabel, "line");
+                }
+            }
 
             // Strategy 1: nearest real label to the left on the same line -
             // skip placeholders and bare punctuation (e.g. a lone ":"), but

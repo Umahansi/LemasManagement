@@ -1,7 +1,8 @@
 import {Router} from 'express';
 import Property from '../models/property';
+import Unit from '../models/Unit';
 import { buildIcsFeed } from '../utils/icalExport';
-import { getFullyOccupiedDateRanges } from '../utils/availability';
+import { getFullyOccupiedDateRanges, getUnitOccupiedDateRanges } from '../utils/availability';
 import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
 
 const router = Router();
@@ -21,20 +22,22 @@ const EXPORT_WINDOW_MONTHS = 18;
  *        schema:
  *          type: string
  *        required: true
+ *      - in: query
+ *        name: unitId
+ *        schema:
+ *          type: string
+ *        required: false
+ *        description: If given, the feed covers only this unit's own bookings instead of the whole property's aggregate occupancy.
  *    responses:
  *      200:
  *        description: text/calendar feed
+ *      404:
+ *        description: unitId given but it doesn't belong to this property
  *      500:
  *        description: Error generating the feed
  */
 router.get('/:id/ical-export.ics', async (req, res) => {
     try {
-        // A date only counts as "closed" once every unit is taken - a single
-        // booking no longer closes a multi-unit property. Booking.com already
-        // has its own bookings blocked, so those are naturally still counted
-        // toward occupancy here (getFullyOccupiedDateRanges counts all
-        // sources) without needing to export them back to Booking.com itself.
-        //
         // Built with Date.UTC rather than setHours(0,0,0,0) - the latter zeroes
         // to the *server's local* midnight, which drifts from the UTC-midnight
         // boundaries bookings are stored at (e.g. Sri Lanka time is UTC+5:30),
@@ -43,7 +46,28 @@ router.get('/:id/ical-export.ics', async (req, res) => {
         const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
         const rangeEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + EXPORT_WINDOW_MONTHS, now.getUTCDate()));
 
-        const closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd);
+        let unitId = req.query.unitId;
+        if (Array.isArray(unitId)) unitId = unitId[0];
+
+        let closedRanges;
+        if (unitId) {
+            const unit = await Unit.findOne({ _id: unitId as string, propertyId: req.params.id });
+            if (!unit) {
+                res.status(404).json({ message: 'Unit not found for this property' });
+                return;
+            }
+            // Per-unit occupancy is just that one unit's own bookings - no
+            // "how many units are taken" threshold needed.
+            closedRanges = await getUnitOccupiedDateRanges(unit._id, rangeStart, rangeEnd);
+        } else {
+            // A date only counts as "closed" once every unit is taken - a single
+            // booking no longer closes a multi-unit property. Booking.com already
+            // has its own bookings blocked, so those are naturally still counted
+            // toward occupancy here (getFullyOccupiedDateRanges counts all
+            // sources) without needing to export them back to Booking.com itself.
+            closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd);
+        }
+
         const ics = buildIcsFeed(closedRanges.map((range) => ({
             _id: `closed-${range.start.getTime()}`,
             checkIn: range.start,
@@ -111,6 +135,9 @@ router.get('/', async (req, res) => {
  *                type: array
  *                items:
  *                  type: string
+ *              manageUnitsManually:
+ *                type: boolean
+ *                description: If true, skip auto-creating generic "Unit N" records - the caller will create its own units via POST /api/units right after.
  *    responses:
  *      201:
  *        description: Property created successfully
@@ -120,13 +147,15 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
     try {
-        const { title, location, description, rating, type, price, units, status,icalUrl, images } = req.body;
+        const { title, location, description, rating, type, price, units, status,icalUrl, images, manageUnitsManually } = req.body;
         const newProperty = new Property({ title, location, description, rating, type, price, units, status,icalUrl, images });
         await newProperty.save();
         // A new property should be immediately bookable without a separate
         // manual "add units" step - create its Unit records up front. Skipped
-        // for villas/bungalows, which are always sold as one whole property.
-        if (propertyTypeNeedsUnits(type)) {
+        // for villas/bungalows, which are always sold as one whole property,
+        // and skipped entirely when the caller is about to create its own
+        // named units via POST /api/units (manageUnitsManually).
+        if (!manageUnitsManually && propertyTypeNeedsUnits(type)) {
             await ensureUnitsForProperty(String(newProperty._id), units);
         }
         res.status(201).json(newProperty);
@@ -186,16 +215,17 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
     try {
-        const { id } = req.params;      
-        const { title, location, description, rating, type, price, units, status,icalUrl, images } = req.body;
+        const { id } = req.params;
+        const { title, location, description, rating, type, price, units, status,icalUrl, images, manageUnitsManually } = req.body;
         const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status,icalUrl, images }, { new: true });
         if (!updatedProperty) {
             return res.status(404).json({ message: 'Property not found' });
         }
         // If the unit count went up, top up with new "Unit N" records. Never
         // removes units on a decrease - an existing unit may have booking history.
-        // Skipped for villas/bungalows - see propertyTypeNeedsUnits.
-        if (units !== undefined && propertyTypeNeedsUnits(type)) {
+        // Skipped for villas/bungalows - see propertyTypeNeedsUnits - and
+        // skipped when the caller manages units itself (manageUnitsManually).
+        if (units !== undefined && !manageUnitsManually && propertyTypeNeedsUnits(type)) {
             await ensureUnitsForProperty(id, units);
         }
         res.json(updatedProperty);

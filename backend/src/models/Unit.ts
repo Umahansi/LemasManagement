@@ -4,6 +4,13 @@ const unit = new mongoose.Schema({
     propertyId: { type: mongoose.Schema.Types.ObjectId, required: true },
     name: { type: String, required: true },
     status: { type: String, default: "Active" },
+    capacity: { type: Number },
+    pricePerNight: { type: Number },
+    // This unit's own Booking.com iCal feed URL - lets sync assign reservations
+    // to the exact unit instead of guessing via findAvailableUnit. Optional so
+    // properties without per-room listings keep using the property-level
+    // Property.icalUrl fallback (see jobs/icalSync.ts).
+    icalUrl: { type: String },
 });
 
 unit.index({ propertyId: 1, name: 1 }, { unique: true });
