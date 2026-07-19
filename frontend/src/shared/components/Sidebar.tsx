@@ -1,16 +1,12 @@
 import { NavLink } from 'react-router-dom'
 import {
     BriefcaseBusiness,
-    CalendarDays,
     CircleHelp,
-    ClipboardList,
     Home,
     LayoutDashboard,
     Settings,
     ShieldCheck,
     Sparkles,
-    UserRound,
-    UsersRound,
     X,
 } from 'lucide-react'
 import { logo } from "../global"
