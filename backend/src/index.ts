@@ -1,18 +1,18 @@
 import express from 'express';
-import connectDB from './database';
+import connectDB from './config/database';
 import dotenv from 'dotenv';
 import cors from 'cors';
-import { swaggerUi, swaggerSpec, darkStyle } from './swagger'
-    
-import propertyRoutes from './routes/propertyRoute';
-import bookingRoutes from './routes/bookingRoute';
-import guestRoutes from './routes/guestRoute';
-import invoiceRoutes from './routes/invoiceRoute';
-import invoiceTemplateRoutes from './routes/invoiceTemplateRoute';
-import unitRoutes from './routes/unitRoute';
-import { startIcalSync, syncIcalBookings } from './jobs/icalSync'
-import aiRoutes from './routes/aiRoute'
-import authRoutes from './routes/authRoute'
+import { swaggerUi, swaggerSpec, darkStyle } from './config/swagger'
+
+import propertyRoutes from './features/properties/propertyRoute';
+import bookingRoutes from './features/bookings/bookingRoute';
+import guestRoutes from './features/guests/guestRoute';
+import invoiceRoutes from './features/invoices/invoiceRoute';
+import invoiceTemplateRoutes from './features/invoices/invoiceTemplateRoute';
+import unitRoutes from './features/properties/unitRoute';
+import { startIcalSync, syncIcalBookings } from './features/properties/icalSync'
+import aiRoutes from './features/ai/aiRoute'
+import authRoutes from './features/auth/authRoute'
 dotenv.config();
 const app = express();
 

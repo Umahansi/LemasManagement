@@ -1,0 +1,75 @@
+import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import Layout from '../shared/components/layout'
+import PropertyPage from '../features/properties/pages/propertyPage'
+import PropertyDetailLayout from '../features/properties/components/PropertyDetailLayout'
+import PropertyOverviewPage from '../features/properties/pages/PropertyOverviewPage'
+import CalendarPage from '../features/properties/pages/CalendarPage'
+import BookingPage from '../features/bookings/pages/BookingPage'
+import BookingFormPage from '../features/bookings/pages/BookingFormPage'
+import OverviewPage from '../features/dashboard/pages/OverviewPage'
+import GuestDetailsPage from '../features/guests/pages/GuestDetailsPage'
+import BookingLayout from '../features/bookings/components/BookingLayout'
+import BookingListPage from '../features/bookings/pages/BookingListPage'
+import InvoicePreviewPage from '../features/invoices/pages/InvoicePreviewPage'
+import WhatsAppPage from '../features/bookings/pages/WhatsAppPage.tsx'
+import InvoiceTemplateMapperPage from '../features/invoices/pages/InvoiceTemplateMapperPage'
+import NewPropertyPage from '../features/properties/pages/NewPropertyPage'
+import LoginPage from '../features/auth/LoginPage'
+import ProtectedRoute from '../features/auth/ProtectedRoute'
+
+function App() {
+    return (
+        <BrowserRouter>
+            <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route
+                    path="/*"
+                    element={
+                        <ProtectedRoute>
+                            <Layout>
+                                <Routes>
+                                    <Route path="/" element={<OverviewPage />} />
+                                    <Route path="/properties" element={<PropertyPage />} />
+                                    <Route
+                                        path="/properties/new"
+                                        element={
+                                            <ProtectedRoute adminOnly>
+                                                <NewPropertyPage />
+                                            </ProtectedRoute>
+                                        }
+                                    />
+                                    <Route
+                                        path="/properties/:id/invoice-templates/:templateId/map"
+                                        element={
+                                            <ProtectedRoute adminOnly>
+                                                <InvoiceTemplateMapperPage />
+                                            </ProtectedRoute>
+                                        }
+                                    />
+                                    <Route path="/properties/:id" element={<PropertyDetailLayout />}>
+                                        <Route index element={<PropertyOverviewPage />} />
+                                        <Route path="bookings" element={<BookingLayout />}>
+                                            <Route index element={<BookingListPage />} />
+                                        </Route>
+                                        <Route path="bookings/new" element={<BookingFormPage />} />
+                                        <Route path="bookings/:bookingId/invoice" element={<InvoicePreviewPage />} />
+                                        <Route path="whatsapp" element={<WhatsAppPage />} />
+                                        <Route path="calendar" element={<CalendarPage />} />
+                                        <Route path="guests" element={<GuestDetailsPage />} />
+                                    </Route>
+                                    <Route path="/booking" element={<BookingPage />} />
+                                    <Route path="/bookings/new" element={<BookingFormPage />} />
+                                    <Route path="/bookings/:bookingId/invoice" element={<InvoicePreviewPage />} />
+                                    <Route path="/whatsapp" element={<WhatsAppPage />} />
+                                    <Route path="/bookings" element={<BookingPage />} />
+                                </Routes>
+                            </Layout>
+                        </ProtectedRoute>
+                    }
+                />
+            </Routes>
+        </BrowserRouter>
+    )
+}
+
+export default App

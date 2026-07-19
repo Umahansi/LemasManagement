@@ -3,7 +3,7 @@ dotenv.config();
 import fs from "fs";
 import path from "path";
 import mongoose from "mongoose";
-import InvoiceTemplate from "../src/models/InvoiceTemplate";
+import InvoiceTemplate from "../src/features/invoices/InvoiceTemplate";
 
 const LEMAS_ID = "6a2520b0a7c43095b82a988e";
 const LEOPARD_EYE_ID = "6a25651d035c5e005f799516";

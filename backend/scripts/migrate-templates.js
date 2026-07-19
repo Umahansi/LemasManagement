@@ -17,7 +17,7 @@ dotenv_1.default.config();
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const mongoose_1 = __importDefault(require("mongoose"));
-const InvoiceTemplate_1 = __importDefault(require("../src/models/InvoiceTemplate"));
+const InvoiceTemplate_1 = __importDefault(require("../src/features/invoices/InvoiceTemplate"));
 const LEMAS_ID = "6a2520b0a7c43095b82a988e";
 const LEOPARD_EYE_ID = "6a25651d035c5e005f799516";
 // Lemas Holiday Bungalow - invoice-lkr.pdf (the original, already-live template)
