@@ -2,18 +2,12 @@ import { Router, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 import User from "./User";
+import AllowedEmail from "./AllowedEmail";
 import { authenticate } from "./auth";
 
 const router = Router();
 const MIN_PASSWORD_LENGTH = 8;
 const SALT_ROUNDS = 10;
-
-function parseEmailList(value: string | undefined): string[] {
-    return (value ?? "")
-        .split(",")
-        .map((email) => email.trim().toLowerCase())
-        .filter(Boolean);
-}
 
 function signToken(user: { _id: unknown; email: string; name: string; role: "admin" | "staff" }) {
     const authUser = { id: String(user._id), email: user.email, name: user.name, role: user.role };
@@ -64,8 +58,8 @@ router.post("/register", async (req: Request, res: Response) => {
             return;
         }
 
-        const allowedEmails = parseEmailList(process.env.ALLOWED_EMAILS);
-        if (!allowedEmails.includes(email)) {
+        const allowedEntry = await AllowedEmail.findOne({ email });
+        if (!allowedEntry) {
             res.status(403).json({ message: "Access denied. Contact Lemas Management admin." });
             return;
         }
@@ -76,8 +70,7 @@ router.post("/register", async (req: Request, res: Response) => {
             return;
         }
 
-        const adminEmails = parseEmailList(process.env.ADMIN_EMAILS);
-        const role: "admin" | "staff" = adminEmails.includes(email) ? "admin" : "staff";
+        const role = allowedEntry.role;
         const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
         const user = await User.create({ email, name, role, passwordHash });
@@ -122,11 +115,11 @@ router.post("/login", async (req: Request, res: Response) => {
         }
 
         // Re-checked on every login (not just at registration) so removing an
-        // email from ALLOWED_EMAILS actually locks that person out - same
+        // email from the allowlist actually locks that person out - same
         // generic response as a wrong password, so it doesn't leak whether the
         // email is registered or just no longer allowed.
-        const allowedEmails = parseEmailList(process.env.ALLOWED_EMAILS);
-        if (!allowedEmails.includes(email)) {
+        const allowedEntry = await AllowedEmail.findOne({ email });
+        if (!allowedEntry) {
             invalidCredentials();
             return;
         }
@@ -143,12 +136,10 @@ router.post("/login", async (req: Request, res: Response) => {
             return;
         }
 
-        // Re-sync role from ADMIN_EMAILS on every login, so a promotion or
+        // Re-sync role from the allowlist on every login, so a promotion or
         // demotion takes effect the next time this person signs in.
-        const adminEmails = parseEmailList(process.env.ADMIN_EMAILS);
-        const role: "admin" | "staff" = adminEmails.includes(email) ? "admin" : "staff";
-        if (user.role !== role) {
-            user.role = role;
+        if (user.role !== allowedEntry.role) {
+            user.role = allowedEntry.role;
             await user.save();
         }
 

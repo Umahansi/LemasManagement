@@ -13,6 +13,8 @@ import unitRoutes from './features/properties/unitRoute';
 import { startIcalSync, syncIcalBookings } from './features/properties/icalSync'
 import aiRoutes from './features/ai/aiRoute'
 import authRoutes from './features/auth/authRoute'
+import adminRoutes from './features/auth/adminRoute'
+import { seedAllowedEmails } from './features/auth/seedAllowedEmails'
 dotenv.config();
 const app = express();
 
@@ -31,6 +33,7 @@ app.use(express.urlencoded({ extended: true }));
 // must stay public (Booking.com's own servers fetch it directly), so auth is
 // applied per-router instead, after any route that needs to remain public.
 app.use('/api/auth', authRoutes);
+app.use('/api/admin', adminRoutes);
 app.use('/api/properties', propertyRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/guests', guestRoutes);
@@ -41,7 +44,7 @@ app.use('/api/ai', aiRoutes)
 
 //swagger
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
-connectDB();
+connectDB().then(seedAllowedEmails);
 syncIcalBookings()
 startIcalSync()
 

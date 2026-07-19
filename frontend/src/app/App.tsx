@@ -16,6 +16,7 @@ import InvoiceTemplateMapperPage from '../features/invoices/pages/InvoiceTemplat
 import NewPropertyPage from '../features/properties/pages/NewPropertyPage'
 import LoginPage from '../features/auth/LoginPage'
 import ProtectedRoute from '../features/auth/ProtectedRoute'
+import AdminUsersPage from '../features/admin/pages/AdminUsersPage'
 
 function App() {
     return (
@@ -35,6 +36,14 @@ function App() {
                                         element={
                                             <ProtectedRoute adminOnly>
                                                 <NewPropertyPage />
+                                            </ProtectedRoute>
+                                        }
+                                    />
+                                    <Route
+                                        path="/admin"
+                                        element={
+                                            <ProtectedRoute adminOnly>
+                                                <AdminUsersPage />
                                             </ProtectedRoute>
                                         }
                                     />

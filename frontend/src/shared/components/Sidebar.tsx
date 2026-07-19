@@ -7,12 +7,14 @@ import {
     Home,
     LayoutDashboard,
     Settings,
+    ShieldCheck,
     Sparkles,
     UserRound,
     UsersRound,
     X,
 } from 'lucide-react'
 import { logo } from "../global"
+import { useAuth } from "../../features/auth/AuthContext"
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
     [
@@ -27,6 +29,8 @@ type SidebarProps = {
 }
 
 function Sidebar({ onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
+    const { isAdmin } = useAuth()
+
     return (
         <>
             {isMobileOpen && (
@@ -80,6 +84,12 @@ function Sidebar({ onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
                             <BriefcaseBusiness className="h-4 w-4" />
                             <span className="flex-1">Booking</span>
                         </NavLink>
+                        {isAdmin() && (
+                            <NavLink to="/admin" className={navClass}>
+                                <ShieldCheck className="h-4 w-4" />
+                                <span className="flex-1">Admin</span>
+                            </NavLink>
+                        )}
                     </div>
                 </section>
 
