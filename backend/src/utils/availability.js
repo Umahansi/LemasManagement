@@ -22,13 +22,16 @@ function overlaps(aStart, aEnd, bStart, bEnd) {
     return aStart < bEnd && bStart < aEnd;
 }
 /**
- * True if no *other* booking on this exact unit overlaps the given date
- * range. Used for the hard-block check when creating a manual booking.
+ * True if no *other*, non-cancelled booking on this exact unit overlaps the
+ * given date range. Used for the hard-block check when creating a manual
+ * booking, and by findAvailableUnit/the availability-checker endpoint below -
+ * a cancelled booking shouldn't keep blocking a unit that's actually free.
  */
 function isUnitAvailable(unitId, checkIn, checkOut, excludeBookingId) {
     return __awaiter(this, void 0, void 0, function* () {
         const query = {
             unitId,
+            status: { $ne: 'Cancelled' },
             checkIn: { $lt: checkOut },
             checkOut: { $gt: checkIn },
         };

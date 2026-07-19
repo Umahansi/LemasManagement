@@ -4,8 +4,10 @@ export type DateRange = {
     end: Date;
 };
 /**
- * True if no *other* booking on this exact unit overlaps the given date
- * range. Used for the hard-block check when creating a manual booking.
+ * True if no *other*, non-cancelled booking on this exact unit overlaps the
+ * given date range. Used for the hard-block check when creating a manual
+ * booking, and by findAvailableUnit/the availability-checker endpoint below -
+ * a cancelled booking shouldn't keep blocking a unit that's actually free.
  */
 export declare function isUnitAvailable(unitId: string | mongoose.Types.ObjectId, checkIn: Date, checkOut: Date, excludeBookingId?: string): Promise<boolean>;
 /**
@@ -18,6 +20,7 @@ export declare function findAvailableUnit(propertyId: string | mongoose.Types.Ob
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -27,6 +30,7 @@ export declare function findAvailableUnit(propertyId: string | mongoose.Types.Ob
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;

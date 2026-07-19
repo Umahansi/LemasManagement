@@ -9,8 +9,10 @@ function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
 }
 
 /**
- * True if no *other* booking on this exact unit overlaps the given date
- * range. Used for the hard-block check when creating a manual booking.
+ * True if no *other*, non-cancelled booking on this exact unit overlaps the
+ * given date range. Used for the hard-block check when creating a manual
+ * booking, and by findAvailableUnit/the availability-checker endpoint below -
+ * a cancelled booking shouldn't keep blocking a unit that's actually free.
  */
 export async function isUnitAvailable(
     unitId: string | mongoose.Types.ObjectId,
@@ -20,6 +22,7 @@ export async function isUnitAvailable(
 ): Promise<boolean> {
     const query: Record<string, unknown> = {
         unitId,
+        status: { $ne: 'Cancelled' },
         checkIn: { $lt: checkOut },
         checkOut: { $gt: checkIn },
     };

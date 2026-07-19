@@ -3,6 +3,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -12,6 +13,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -21,6 +23,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -34,6 +37,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -41,6 +45,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -50,6 +55,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -63,6 +69,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -74,6 +81,7 @@ declare const Unit: mongoose.Model<{
     propertyId: mongoose.Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
