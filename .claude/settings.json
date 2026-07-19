@@ -44,7 +44,9 @@
       "Bash(python3 -)",
       "Bash(perl -pi -e ' *)",
       "Bash(echo \"EXIT:$?\")",
-      "Bash(awk 'NR==247' src/features/bookings/bookingRoute.ts)"
+      "Bash(awk 'NR==247' src/features/bookings/bookingRoute.ts)",
+      "Bash(curl -sL -o favicon.png \"https://res.cloudinary.com/dl8ox9uk5/image/upload/v1780603508/logo_saypjf.png\")",
+      "Bash(node -e \"console.log\\(require\\('sharp'\\)\\)\")"
     ],
     "additionalDirectories": [
       "\\tmp"
