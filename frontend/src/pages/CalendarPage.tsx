@@ -215,9 +215,22 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize 
 
     const closePopover = () => setPopover(null)
 
+    // Every day of the month is still rendered and scrollable (so past dates
+    // stay reachable) - but on first load of a month that contains today, the
+    // horizontal scroll position starts at today's column instead of the
+    // 1st, so already-passed days aren't what greets you by default.
+    const scrollRef = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        if (!scrollRef.current) return
+        const today = startOfDay(new Date())
+        const isCurrentMonth = date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()
+        scrollRef.current.scrollLeft = isCurrentMonth ? Math.max(0, dayOffset(today)) * columnWidth : 0
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [date.getFullYear(), date.getMonth()])
+
     return (
         <div className="relative">
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div ref={scrollRef} className="overflow-x-auto rounded-lg border border-slate-200">
             <div className="min-w-max">
                 <div className="flex items-center gap-4 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
                     <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-blue-500" /> Manual</span>
