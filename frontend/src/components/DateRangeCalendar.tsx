@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+    addMonths,
+    eachDayOfInterval,
+    endOfMonth,
+    endOfWeek,
+    format,
+    isAfter,
+    isBefore,
+    isSameDay,
+    parseISO,
+    startOfDay,
+    startOfMonth,
+    startOfWeek,
+} from 'date-fns'
+
+type DateRangeCalendarProps = {
+    checkIn: string
+    checkOut: string
+    onChange: (checkIn: string, checkOut: string) => void
+}
+
+const toValue = (d: Date) => format(d, 'yyyy-MM-dd')
+
+function MonthGrid({
+    month,
+    today,
+    start,
+    end,
+    onPick,
+}: {
+    month: Date
+    today: Date
+    start: Date | null
+    end: Date | null
+    onPick: (d: Date) => void
+}) {
+    const monthStart = startOfMonth(month)
+    const monthEnd = endOfMonth(month)
+    const gridStart = startOfWeek(monthStart, { weekStartsOn: 1 })
+    const gridEnd = endOfWeek(monthEnd, { weekStartsOn: 1 })
+    const days = eachDayOfInterval({ start: gridStart, end: gridEnd })
+
+    return (
+        <div className="w-full min-w-[248px]">
+            <p className="text-center text-sm font-semibold text-slate-800">{format(month, 'MMMM yyyy')}</p>
+            <div className="mt-2 grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-slate-400">
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+                    <span key={d}>{d}</span>
+                ))}
+            </div>
+            <div className="mt-1 grid grid-cols-7 gap-1 text-center text-sm">
+                {days.map((day) => {
+                    const inMonth = day.getMonth() === month.getMonth()
+                    const isPast = isBefore(day, today)
+                    const isStart = start !== null && isSameDay(day, start)
+                    const isEnd = end !== null && isSameDay(day, end)
+                    const inRange = start !== null && end !== null && isAfter(day, start) && isBefore(day, end)
+                    const disabled = isPast || !inMonth
+
+                    let dayClasses = 'text-slate-700 hover:bg-slate-100 rounded-full'
+                    if (disabled) {
+                        dayClasses = 'cursor-not-allowed text-slate-300'
+                    } else if (isStart || isEnd) {
+                        dayClasses = 'rounded-full bg-sky-600 text-white'
+                    } else if (inRange) {
+                        dayClasses = 'rounded-md bg-slate-100 text-slate-700'
+                    }
+
+                    return (
+                        <button
+                            type="button"
+                            key={day.toISOString()}
+                            disabled={disabled}
+                            onClick={() => onPick(day)}
+                            className={['flex aspect-square w-full items-center justify-center', !inMonth ? 'invisible' : '', dayClasses].join(' ')}
+                        >
+                            {format(day, 'd')}
+                        </button>
+                    )
+                })}
+            </div>
+        </div>
+    )
+}
+
+// A compact "Check-in -> Check-out" trigger that opens a booking.com-style
+// dual-month range calendar. Click a start day, then a later day to close
+// the range (or click before the current start to move it); no guest/room
+// count selector, per the property availability checker's scope.
+function DateRangeCalendar({ checkIn, checkOut, onChange }: DateRangeCalendarProps) {
+    const [open, setOpen] = useState(false)
+    const [visibleMonth, setVisibleMonth] = useState(() => startOfMonth(checkIn ? parseISO(checkIn) : new Date()))
+    const containerRef = useRef<HTMLDivElement>(null)
+
+    useEffect(() => {
+        const handleClickOutside = (e: MouseEvent) => {
+            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+                setOpen(false)
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside)
+        return () => document.removeEventListener('mousedown', handleClickOutside)
+    }, [])
+
+    const today = startOfDay(new Date())
+    const start = checkIn ? parseISO(checkIn) : null
+    const end = checkOut ? parseISO(checkOut) : null
+
+    const handlePick = (day: Date) => {
+        if (!start || (start && end)) {
+            onChange(toValue(day), '')
+            return
+        }
+        if (isBefore(day, start) || isSameDay(day, start)) {
+            onChange(toValue(day), '')
+            return
+        }
+        onChange(toValue(start), toValue(day))
+        setOpen(false)
+    }
+
+    return (
+        <div className="relative" ref={containerRef}>
+            <button
+                type="button"
+                onClick={() => setOpen((o) => !o)}
+                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm hover:border-slate-300"
+            >
+                <CalendarDays className="h-4 w-4 text-slate-400" />
+                <span>{start ? format(start, 'dd/MM/yyyy') : 'Check-in'}</span>
+                <span className="text-slate-300">&rarr;</span>
+                <span>{end ? format(end, 'dd/MM/yyyy') : 'Check-out'}</span>
+            </button>
+
+            {open && (
+                <div className="absolute right-0 top-full z-20 mt-2 w-[min(90vw,560px)] max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-lg">
+                    <div className="flex items-center justify-between">
+                        <button
+                            type="button"
+                            onClick={() => setVisibleMonth((m) => addMonths(m, -1))}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                        >
+                            <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setVisibleMonth((m) => addMonths(m, 1))}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                        >
+                            <ChevronRight className="h-4 w-4" />
+                        </button>
+                    </div>
+                    <div className="mt-1 flex flex-col gap-6 sm:flex-row">
+                        <MonthGrid month={visibleMonth} today={today} start={start} end={end} onPick={handlePick} />
+                        <MonthGrid month={addMonths(visibleMonth, 1)} today={today} start={start} end={end} onPick={handlePick} />
+                    </div>
+                </div>
+            )}
+        </div>
+    )
+}
+
+export default DateRangeCalendar
