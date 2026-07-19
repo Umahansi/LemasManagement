@@ -8,11 +8,11 @@
     <script>
       // Applied before React mounts so dark-mode users don't see a flash of
       // the light theme on first paint - kept in sync with ThemeContext's
-      // own localStorage key/logic.
+      // own localStorage key/logic. Light is the default; only an explicit
+      // stored "dark" choice turns this on.
       (function () {
         var stored = localStorage.getItem('theme');
-        var isDark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-        if (isDark) document.documentElement.classList.add('dark');
+        if (stored === 'dark') document.documentElement.classList.add('dark');
       })();
     </script>
   </head>

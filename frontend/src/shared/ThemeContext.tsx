@@ -11,8 +11,9 @@ const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 const getInitialTheme = (): Theme => {
     const stored = localStorage.getItem('theme')
-    if (stored === 'light' || stored === 'dark') return stored
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    // Light is the default regardless of OS/browser preference - only an
+    // explicit stored choice switches this to dark.
+    return stored === 'dark' ? 'dark' : 'light'
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
