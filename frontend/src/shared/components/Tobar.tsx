@@ -14,7 +14,7 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
 
     const segments = location.pathname.split('/').filter(Boolean);
 
-    const rawTitle = location.pathname === '/' ? 'Dashboard' : segments[0]
+    const rawTitle = location.pathname === '/' ? 'Overview' : segments[0]
     const title = rawTitle ? rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1) : rawTitle
 
     const initial = (user?.name || user?.email || 'U').charAt(0).toUpperCase()

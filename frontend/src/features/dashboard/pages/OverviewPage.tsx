@@ -1,43 +1,50 @@
 import { useEffect, useMemo, useState } from 'react';
+import { endOfMonth, format, isWithinInterval, startOfMonth, subMonths } from 'date-fns';
+import { motion } from 'framer-motion';
 import { getProperties } from '../../properties/services/propertyService';
-import { getBookings, deleteBooking } from '../../bookings/services/bookingService';
-import { Trash } from 'lucide-react';
-import Pagination from '../../../shared/components/Pagination';
+import { getBookings } from '../../bookings/services/bookingService';
+import { getGuests } from '../../guests/services/guestService';
+import { getTeam } from '../services/dashboardService';
+import { currencies, DEFAULT_CURRENCY_CODE } from '../../bookings/constants/currencies';
+import StatCard from '../components/StatCard';
+import RevenueTrendChart from '../components/RevenueTrendChart';
+import BookingsBySourceChart from '../components/BookingsBySourceChart';
+import RecentBookingsTable from '../components/RecentBookingsTable';
+import TeamMembersCard from '../components/TeamMembersCard';
+import type { DashboardBooking, DashboardGuest, TeamMember } from '../types';
 
-type Property = {
-    _id: string;
-    title: string;
-    location: string;
-    price?: number;
-};
+type Property = { _id: string; title: string; location: string; price?: number };
 
-type Booking = {
-    _id: string;
-    propertyId: string;
-    guestName: string;
-    checkIn: string;
-    checkOut: string;
-    source: string;
-    status: string;
+// Mirrors the source options offered on the booking form (BookingFormPage.tsx)
+// - not centralized anywhere in this codebase today, so kept local like every
+// other place that lists them.
+const BOOKING_SOURCES = ['Manual', 'Booking.com', 'Airbnb', 'Walk-in'];
+
+const pageVariants = {
+    hidden: {},
+    show: { transition: { staggerChildren: 0.08 } },
 };
 
 function OverviewPage() {
     const [properties, setProperties] = useState<Property[]>([]);
-    const [bookings, setBookings] = useState<Booking[]>([]);
+    const [bookings, setBookings] = useState<DashboardBooking[]>([]);
+    const [guests, setGuests] = useState<DashboardGuest[]>([]);
+    const [team, setTeam] = useState<TeamMember[]>([]);
     const [loading, setLoading] = useState(true);
-    const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-    const [itemsPerPage, setItemsPerPage] = useState(10);
-    const [currentPage, setCurrentPage] = useState(1);
 
     useEffect(() => {
         const load = async () => {
             setLoading(true);
-            const [propertyData, bookingData] = await Promise.all([
+            const [propertyData, bookingData, guestData, teamData] = await Promise.all([
                 getProperties(),
                 getBookings(),
+                getGuests(),
+                getTeam(),
             ]);
             setProperties(propertyData);
             setBookings(bookingData);
+            setGuests(guestData);
+            setTeam(teamData);
             setLoading(false);
         };
         load();
@@ -49,103 +56,135 @@ function OverviewPage() {
         return map;
     }, [properties]);
 
-    const totalItems = bookings.length;
-    const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
+    const currencySymbol = currencies.find((c) => c.code === DEFAULT_CURRENCY_CODE)?.symbol ?? DEFAULT_CURRENCY_CODE;
 
-    const paginatedBookings = useMemo(() => {
-        const startIndex = (currentPage - 1) * itemsPerPage;
-        return bookings.slice(startIndex, startIndex + itemsPerPage);
-    }, [bookings, currentPage, itemsPerPage]);
+    // "Now" is captured once per mount rather than recomputed per render, so
+    // the month boundaries below stay stable across re-renders.
+    const [now] = useState(() => new Date());
+    const thisMonthStart = useMemo(() => startOfMonth(now), [now]);
+    const thisMonthEnd = useMemo(() => endOfMonth(now), [now]);
+    const lastMonthStart = useMemo(() => startOfMonth(subMonths(now, 1)), [now]);
+    const lastMonthEnd = useMemo(() => endOfMonth(subMonths(now, 1)), [now]);
 
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [itemsPerPage]);
+    const inRange = (dateStr: string, start: Date, end: Date) =>
+        isWithinInterval(new Date(dateStr), { start, end });
 
-    useEffect(() => {
-        if (currentPage > totalPages) {
-            setCurrentPage(totalPages);
-        }
-    }, [currentPage, totalPages]);
+    const isLkr = (b: DashboardBooking) => !b.currency || b.currency === 'LKR';
+    const hasNonLkrBookings = useMemo(() => bookings.some((b) => b.currency && b.currency !== 'LKR'), [bookings]);
 
-    const handleDelete = async (id: string) => {
-        try {
-            await deleteBooking(id);
-            setBookings((prev) => prev.filter((b) => b._id !== id));
-        } catch (error) {
-            setMessage({ type: 'error', text: 'Error deleting booking.' });
-        }
-    };
+    const thisMonthBookings = useMemo(
+        () => bookings.filter((b) => inRange(b.checkIn, thisMonthStart, thisMonthEnd)),
+        [bookings, thisMonthStart, thisMonthEnd]
+    );
+    const lastMonthBookings = useMemo(
+        () => bookings.filter((b) => inRange(b.checkIn, lastMonthStart, lastMonthEnd)),
+        [bookings, lastMonthStart, lastMonthEnd]
+    );
 
-    if (loading) return <div className="p-4 text-muted-foreground">Loading bookings...</div>;
+    const trendPercent = (current: number, previous: number): number | null =>
+        previous === 0 ? null : ((current - previous) / previous) * 100;
+
+    // "Revenue" only counts Confirmed bookings - a Pending one isn't realized
+    // income yet, matching the chart's own "Confirmed bookings" caption below.
+    const sumRevenue = (list: DashboardBooking[]) =>
+        list.filter((b) => isLkr(b) && b.status === 'Confirmed').reduce((sum, b) => sum + (b.totalPrice ?? 0), 0);
+
+    const thisMonthRevenue = useMemo(() => sumRevenue(thisMonthBookings), [thisMonthBookings]);
+    const lastMonthRevenue = useMemo(() => sumRevenue(lastMonthBookings), [lastMonthBookings]);
+
+    const thisMonthGuests = useMemo(
+        () => guests.filter((g) => inRange(g.checkIn, thisMonthStart, thisMonthEnd)),
+        [guests, thisMonthStart, thisMonthEnd]
+    );
+    const lastMonthGuests = useMemo(
+        () => guests.filter((g) => inRange(g.checkIn, lastMonthStart, lastMonthEnd)),
+        [guests, lastMonthStart, lastMonthEnd]
+    );
+
+    // Last 6 calendar months (oldest -> newest), each bucketed by check-in date.
+    const monthlySeries = useMemo(() => {
+        return Array.from({ length: 6 }, (_, i) => {
+            const monthDate = subMonths(now, 5 - i);
+            const start = startOfMonth(monthDate);
+            const end = endOfMonth(monthDate);
+            const monthBookings = bookings.filter((b) => inRange(b.checkIn, start, end));
+            return {
+                month: format(monthDate, 'MMM'),
+                revenue: sumRevenue(monthBookings),
+                count: monthBookings.length,
+            };
+        });
+    }, [bookings, now]);
+
+    const bookingsBySource = useMemo(() => {
+        const counts = new Map<string, number>(BOOKING_SOURCES.map((s) => [s, 0]));
+        bookings.forEach((b) => {
+            const key = counts.has(b.source) ? b.source : 'Other';
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+        });
+        return Array.from(counts.entries()).map(([source, count]) => ({ source, count }));
+    }, [bookings]);
+
+    const recentBookings = useMemo(
+        () => [...bookings].sort((a, b) => new Date(b.checkIn).getTime() - new Date(a.checkIn).getTime()).slice(0, 6),
+        [bookings]
+    );
+
+    const formatCurrency = (value: number) => `${currencySymbol} ${value.toLocaleString()}`;
+
+    if (loading) return <div className="p-4 text-muted-foreground">Loading dashboard...</div>;
 
     return (
-        <div className="bg-card p-4 h-full flex flex-col space-y-4 sm:p-6">
-            <h2 className="text-base font-semibold text-foreground">Existing Bookings</h2>
-
-            {message && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                    {message.text}
-                </div>
-            )}
-
-            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-border">
-                <table className="w-full min-w-[720px] border-collapse">
-                    <thead className="sticky top-0">
-                        <tr className="bg-muted text-left text-sm text-muted-foreground">
-                            <th className="p-3 font-medium">Property</th>
-                            <th className="p-3 font-medium">Guest Name</th>
-                            <th className="p-3 font-medium">Check In</th>
-                            <th className="p-3 font-medium">Check Out</th>
-                            <th className="p-3 font-medium">Source</th>
-                            <th className="p-3 font-medium">Status</th>
-                            <th className="p-3 font-medium"></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {paginatedBookings.map((booking) => (
-                            <tr key={booking._id} className="border-b border-border hover:bg-muted">
-                                <td className="p-3 text-sm text-foreground">
-                                    {propertyMap[booking.propertyId]?.title ?? 'Unknown'}
-                                </td>
-                                <td className="p-3 text-sm text-foreground">{booking.guestName}</td>
-                                <td className="p-3 text-sm text-foreground">
-                                    {new Date(booking.checkIn).toLocaleDateString()}
-                                </td>
-                                <td className="p-3 text-sm text-foreground">
-                                    {new Date(booking.checkOut).toLocaleDateString()}
-                                </td>
-                                <td className="p-3 text-sm text-foreground">{booking.source}</td>
-                                <td className="p-3 text-sm text-foreground">{booking.status}</td>
-                                <td className="p-3">
-                                    <button
-                                        onClick={() => handleDelete(booking._id)}
-                                        className="text-destructive hover:text-destructive/80"
-                                    >
-                                        <Trash size={16} />
-                                    </button>
-                                </td>
-                            </tr>
-                        ))}
-                        {paginatedBookings.length === 0 && (
-                            <tr>
-                                <td colSpan={7} className="p-3 text-sm text-muted-foreground text-center">
-                                    No bookings yet.
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
+        <motion.div
+            variants={pageVariants}
+            initial="hidden"
+            animate="show"
+            className="flex flex-col gap-4 p-4 sm:p-6"
+        >
+            <div>
+                <p className="text-sm text-muted-foreground">Here's what's happening across Lemas Management.</p>
             </div>
 
-            <Pagination
-                currentPage={currentPage}
-                totalPages={totalPages}
-                totalItems={totalItems}
-                itemsPerPage={itemsPerPage}
-                onPageChange={setCurrentPage}
-                onItemsPerPageChange={setItemsPerPage}
-            />
-        </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <StatCard
+                    label="This Month's Bookings"
+                    value={thisMonthBookings.length}
+                    trendPercent={trendPercent(thisMonthBookings.length, lastMonthBookings.length)}
+                    accent="blue"
+                />
+                <StatCard
+                    label="New Guests"
+                    value={thisMonthGuests.length}
+                    trendPercent={trendPercent(thisMonthGuests.length, lastMonthGuests.length)}
+                    accent="blue"
+                />
+
+                <StatCard
+                    label="Total Revenue"
+                    //value={Math.round(thisMonthRevenue)}
+                    value={0}
+                    formatValue={formatCurrency}
+                    trendPercent={trendPercent(thisMonthRevenue, lastMonthRevenue)}
+                    caption={hasNonLkrBookings ? 'LKR only' : undefined}
+                    accent="amber"
+                    wide
+                />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <RevenueTrendChart
+                    data={monthlySeries.map((p) => ({ month: p.month, revenue: p.revenue }))}
+                    currencySymbol={currencySymbol}
+                    hasNonLkrBookings={hasNonLkrBookings}
+                />
+                <BookingsBySourceChart data={bookingsBySource} />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <RecentBookingsTable bookings={recentBookings} propertyMap={propertyMap} />
+                <TeamMembersCard team={team} />
+            </div>
+        </motion.div>
     );
 }
 

@@ -46,7 +46,22 @@
       "Bash(echo \"EXIT:$?\")",
       "Bash(awk 'NR==247' src/features/bookings/bookingRoute.ts)",
       "Bash(curl -sL -o favicon.png \"https://res.cloudinary.com/dl8ox9uk5/image/upload/v1780603508/logo_saypjf.png\")",
-      "Bash(node -e \"console.log\\(require\\('sharp'\\)\\)\")"
+      "Bash(node -e \"console.log\\(require\\('sharp'\\)\\)\")",
+      "Skill(dataviz)",
+      "Skill(dataviz:*)",
+      "Bash(node scripts/validate_palette.js \"#ffae04,#2d62ef\" --mode light --surface \"#ffffff\")",
+      "Bash(node scripts/validate_palette.js \"#ffae04,#2671f4\" --mode dark --surface \"#090909\")",
+      "Bash(node scripts/validate_palette.js \"#d38500,#2d62ef\" --mode light --surface \"#ffffff\")",
+      "Bash(node scripts/validate_palette.js \"#eb9b00,#2671f4\" --mode dark --surface \"#090909\")",
+      "Bash(node scripts/validate_palette.js \"#c97c00,#2671f4\" --mode dark --surface \"#090909\")",
+      "Bash(npm audit *)",
+      "Bash(node verify_dashboard.js /tmp/dev_token.txt)",
+      "Bash(grep -o 'eyJ[A-Za-z0-9_-]*\\\\.[A-Za-z0-9_-]*\\\\.[A-Za-z0-9_-]*' /tmp/dev_token.txt)",
+      "Bash(curl -s -o /tmp/me_response.json -w 'HTTP:%{http_code}\\\\n' -H 'Authorization: Bearer __TRACKED_VAR__' http://localhost:5000/api/auth/me)",
+      "Bash(node verify_dashboard.js /tmp/dev_token_clean.txt)",
+      "Bash(node debug_countup.js /tmp/dev_token_clean.txt)",
+      "Bash(curl -s -H 'Authorization: Bearer __CMDSUB_OUTPUT__' http://localhost:5000/api/bookings)",
+      "Bash(node -e \"console.log\\('Node now:', new Date\\(\\).toString\\(\\)\\)\")"
     ],
     "additionalDirectories": [
       "\\tmp"

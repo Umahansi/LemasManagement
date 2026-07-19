@@ -166,6 +166,26 @@ router.get("/me", authenticate, (req: Request, res: Response) => {
 
 /**
  * @swagger
+ * /api/auth/team:
+ *  get:
+ *    summary: List every registered staff account (name, email, role) for the Team Members dashboard widget. Open to any signed-in user, not admin-only - contrast with /api/admin/allowed-emails which manages access.
+ *    responses:
+ *      200:
+ *        description: The team roster
+ *      500:
+ *        description: Error fetching team
+ */
+router.get("/team", authenticate, async (_req: Request, res: Response) => {
+    try {
+        const team = await User.find().select("name email role createdAt").sort({ createdAt: 1 });
+        res.json(team);
+    } catch (error) {
+        res.status(500).json({ message: "Error fetching team" });
+    }
+});
+
+/**
+ * @swagger
  * /api/auth/logout:
  *  post:
  *    summary: Logout - JWTs are stateless, so this is a no-op; the client discards its own token.
