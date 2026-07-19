@@ -43,7 +43,7 @@ const initialForm = {
     pricePerNight: '',
     currency: DEFAULT_CURRENCY_CODE,
     source: 'Manual',
-    status: 'Pending',
+    status: 'Confirmed',
     advancePayment: '',
     advancePaymentDate: '',
     notes: '',
@@ -469,7 +469,6 @@ function BookingFormPage() {
                             >
                                 <option value="Confirmed">Confirmed</option>
                                 <option value="Pending">Pending</option>
-                                <option value="Cancelled">Cancelled</option>
                             </select>
                         </div>
 

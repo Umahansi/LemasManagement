@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { getBookings } from '../../bookings/services/bookingService'
 import { getProperties } from '../services/propertyService'
@@ -137,7 +137,10 @@ function CustomToolbar({ date, onNavigate, units, selectedTab, onTabChange }: Ca
             <button
                 type="button"
                 className="h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 sm:h-11 sm:px-4"
-                onClick={() => onNavigate('TODAY')}
+                onClick={(e) => {
+                    e.stopPropagation()
+                    onNavigate('TODAY')
+                }}
             >
                 Today
             </button>
@@ -176,6 +179,9 @@ type RoomsGridProps = {
     // approach as row height.
     columnWidth: number
     onColumnResize: (deltaX: number) => void
+    // True right after the "Today" button is clicked - highlights today's
+    // column until the user clicks anywhere else (cleared by CalendarPage).
+    highlightToday: boolean
 }
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
@@ -195,7 +201,7 @@ const ROOM_COLUMN_WIDTH = 170
  * as the rest of the codebase (e.g. availability.ts) - no per-source end-date
  * adjustment here, unlike the RBC-driven single-room views below.
  */
-function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize }: RoomsGridProps) {
+function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize, highlightToday }: RoomsGridProps) {
     const rangeStartDay = startOfDay(new Date(date.getFullYear(), date.getMonth(), 1))
     const totalDays = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
     const days = Array.from({ length: totalDays }, (_, i) => {
@@ -205,6 +211,8 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize 
     })
     const dayOffset = (d: Date) => Math.round((startOfDay(d).getTime() - rangeStartDay.getTime()) / MS_PER_DAY)
     const isWeekend = (d: Date) => [0, 6].includes(d.getDay())
+    const todayForHighlight = startOfDay(new Date())
+    const isHighlighted = (d: Date) => highlightToday && startOfDay(d).getTime() === todayForHighlight.getTime()
     const columns = `${ROOM_COLUMN_WIDTH}px repeat(${totalDays}, minmax(${columnWidth}px, 1fr))`
     const dayColumns = `repeat(${totalDays}, minmax(${columnWidth}px, 1fr))`
     const rowHeight = units.length > 0
@@ -219,8 +227,11 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize 
     // stay reachable) - but on first load of a month that contains today, the
     // horizontal scroll position starts at today's column instead of the
     // 1st, so already-passed days aren't what greets you by default.
+    // useLayoutEffect (not useEffect) so this runs before the browser paints
+    // the first frame - otherwise the user would briefly see day 1 and then
+    // visibly jump to today a frame later.
     const scrollRef = useRef<HTMLDivElement>(null)
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!scrollRef.current) return
         const today = startOfDay(new Date())
         const isCurrentMonth = date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth()
@@ -247,11 +258,11 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize 
                             key={d.getTime()}
                             className={[
                                 'border-l border-slate-100 py-1.5 text-center',
-                                isWeekend(d) ? 'bg-slate-100' : 'bg-white',
+                                isHighlighted(d) ? 'bg-sky-100 ring-1 ring-inset ring-sky-400' : isWeekend(d) ? 'bg-slate-100' : 'bg-white',
                             ].join(' ')}
                         >
                             <div className="text-[10px] uppercase tracking-wide text-slate-400">{format(d, 'EEE')}</div>
-                            <div className={['text-xs font-semibold', isWeekend(d) ? 'text-slate-700' : 'text-slate-600'].join(' ')}>
+                            <div className={['text-xs font-semibold', isHighlighted(d) ? 'text-sky-700' : isWeekend(d) ? 'text-slate-700' : 'text-slate-600'].join(' ')}>
                                 {format(d, 'd')}
                             </div>
                         </div>
@@ -274,7 +285,10 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize 
                                     <div
                                         key={`bg-${d.getTime()}`}
                                         style={{ gridColumn: i + 1, gridRow: 1 }}
-                                        className={`border-l border-slate-100 ${isWeekend(d) ? 'bg-emerald-50/60' : 'bg-emerald-50/30'}`}
+                                        className={[
+                                            'border-l border-slate-100',
+                                            isHighlighted(d) ? 'bg-sky-100' : isWeekend(d) ? 'bg-emerald-50/60' : 'bg-emerald-50/30',
+                                        ].join(' ')}
                                     />
                                 ))}
                                 {unitBookings.map((booking) => {
@@ -463,6 +477,9 @@ function CalendarPage() {
     const [currentDate, setCurrentDate] = useState(() => new Date())
     const [calendarHeight, setCalendarHeight] = useState(515)
     const [columnWidth, setColumnWidth] = useState(34)
+    // Highlights today's column in the All Rooms grid right after "Today" is
+    // clicked; cleared by the click-anywhere-else handler on the page wrapper.
+    const [highlightToday, setHighlightToday] = useState(false)
 
     const handleResize = (deltaY: number) => {
         setCalendarHeight((h) => Math.min(CALENDAR_MAX_HEIGHT, Math.max(CALENDAR_MIN_HEIGHT, h + deltaY)))
@@ -480,21 +497,25 @@ function CalendarPage() {
 
     const handleNavigate = (action: 'PREV' | 'NEXT' | 'TODAY' | 'DATE', newDate?: Date) => {
         if (action === 'PREV') {
+            setHighlightToday(false)
             setCurrentDate((date) => subMonths(date, 1))
             return
         }
 
         if (action === 'NEXT') {
+            setHighlightToday(false)
             setCurrentDate((date) => addMonths(date, 1))
             return
         }
 
         if (action === 'TODAY') {
             setCurrentDate(new Date())
+            setHighlightToday(true)
             return
         }
 
         if (newDate) {
+            setHighlightToday(false)
             setCurrentDate(newDate)
         }
     }
@@ -551,6 +572,7 @@ function CalendarPage() {
 
     return (
         <div
+            onClick={() => setHighlightToday(false)}
             className={[
                 'flex w-full flex-col gap-4 px-4 pb-4 text-slate-900',
                 showRoomsGrid ? '' : 'mx-auto max-w-[1700px] xl:h-full xl:min-h-0 xl:flex-row',
@@ -575,6 +597,7 @@ function CalendarPage() {
                                     height={calendarHeight}
                                     columnWidth={columnWidth}
                                     onColumnResize={handleColumnResize}
+                                    highlightToday={highlightToday}
                                 />
                             </div>
                             <ResizeHandle onDrag={handleResize} />
