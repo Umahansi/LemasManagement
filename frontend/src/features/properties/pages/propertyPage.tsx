@@ -1,14 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
-import { getProperties, type Property } from '../services/propertyService';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import axios from 'axios';
+import { getProperties, updateProperty, deleteProperty, type Property } from '../services/propertyService';
 import { Building2, Edit, Plus, Search, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../../../shared/components/Pagination';
+import PropertyTypeSelect from '../components/PropertyTypeSelect';
 import { useAuth } from '../../auth/AuthContext';
 import { formatAvailability, formatSyncStatus } from '../utils/propertyDisplay';
 
+const editInputClass =
+    'mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring';
+
+type EditForm = {
+    title: string;
+    location: string;
+    type: string;
+    description: string;
+    icalUrl: string;
+};
+
 function PropertyPage() {
     const [properties, setProperties] = useState<Property[]>([]);
-    const [, setEditingProperty] = useState<Property | null>(null);
+    const [editingProperty, setEditingProperty] = useState<Property | null>(null);
+    const [editForm, setEditForm] = useState<EditForm>({ title: '', location: '', type: '', description: '', icalUrl: '' });
+    const [editSaving, setEditSaving] = useState(false);
+    const [editError, setEditError] = useState<string | null>(null);
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+    const [deletingId, setDeletingId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('All');
@@ -64,6 +82,66 @@ function PropertyPage() {
         }
     }, [currentPage, totalPages]);
 
+    const openEdit = (property: Property) => {
+        setEditingProperty(property);
+        setEditForm({
+            title: property.title,
+            location: property.location,
+            type: property.type ?? '',
+            description: property.description ?? '',
+            icalUrl: property.icalUrl ?? '',
+        });
+        setEditError(null);
+    };
+
+    const closeEdit = () => setEditingProperty(null);
+
+    const handleEditSave = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!editingProperty) return;
+        if (!editForm.title.trim() || !editForm.location.trim()) {
+            setEditError('Name and location are required.');
+            return;
+        }
+
+        setEditSaving(true);
+        setEditError(null);
+        try {
+            const updated = await updateProperty(editingProperty._id, {
+                title: editForm.title.trim(),
+                location: editForm.location.trim(),
+                type: editForm.type,
+                description: editForm.description,
+                icalUrl: editForm.icalUrl,
+            });
+            setProperties((prev) => prev.map((p) => (p._id === updated._id ? { ...p, ...updated } : p)));
+            setEditingProperty(null);
+        } catch (err) {
+            setEditError(axios.isAxiosError(err) && err.response?.data?.message
+                ? err.response.data.message
+                : 'Could not save changes. Please try again.');
+        } finally {
+            setEditSaving(false);
+        }
+    };
+
+    const handleDelete = async (property: Property) => {
+        if (!window.confirm(`Delete "${property.title}"? This cannot be undone.`)) return;
+
+        setDeletingId(property._id);
+        setDeleteError(null);
+        try {
+            await deleteProperty(property._id);
+            setProperties((prev) => prev.filter((p) => p._id !== property._id));
+        } catch (err) {
+            setDeleteError(axios.isAxiosError(err) && err.response?.data?.message
+                ? err.response.data.message
+                : 'Could not delete that property. Please try again.');
+        } finally {
+            setDeletingId(null);
+        }
+    };
+
     if (loading) return <div className="p-4">Loading properties...</div>;
 
     return (
@@ -106,6 +184,12 @@ function PropertyPage() {
                     </button>
                 )}
             </div>
+
+            {deleteError && (
+                <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                    {deleteError}
+                </p>
+            )}
 
             <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-border">
                 <table className="w-full min-w-[920px] border-collapse">
@@ -156,7 +240,7 @@ function PropertyPage() {
                                                 className="text-muted-foreground hover:text-foreground"
                                                 onClick={(e) => {
                                                     e.stopPropagation()
-                                                    setEditingProperty(property)
+                                                    openEdit(property)
                                                 }}
                                             >
                                                 <Edit size={16} />
@@ -164,8 +248,12 @@ function PropertyPage() {
                                         )}
                                         {isAdmin() && (
                                             <button
-                                                className="text-destructive hover:text-destructive/80"
-                                                onClick={(e) => e.stopPropagation()}
+                                                className="text-destructive hover:text-destructive/80 disabled:cursor-not-allowed disabled:opacity-50"
+                                                disabled={deletingId === property._id}
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    handleDelete(property)
+                                                }}
                                             >
                                                 <Trash size={16} />
                                             </button>
@@ -193,6 +281,84 @@ function PropertyPage() {
                 onPageChange={setCurrentPage}
                 onItemsPerPageChange={setItemsPerPage}
             />
+
+            {editingProperty && (
+                <>
+                    <div className="fixed inset-0 z-40 bg-black/40" onClick={closeEdit} />
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                        <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-lg">
+                            <h2 className="text-lg font-semibold text-foreground">Edit Property</h2>
+
+                            <form onSubmit={handleEditSave} className="mt-4 space-y-4">
+                                <div>
+                                    <label className="text-sm font-medium text-foreground">Name</label>
+                                    <input
+                                        value={editForm.title}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, title: e.target.value }))}
+                                        className={editInputClass}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="text-sm font-medium text-foreground">Location</label>
+                                    <input
+                                        value={editForm.location}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, location: e.target.value }))}
+                                        className={editInputClass}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="text-sm font-medium text-foreground">Property Type</label>
+                                    <PropertyTypeSelect
+                                        value={editForm.type}
+                                        onChange={(value) => setEditForm((prev) => ({ ...prev, type: value }))}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="text-sm font-medium text-foreground">Description</label>
+                                    <textarea
+                                        value={editForm.description}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, description: e.target.value }))}
+                                        rows={3}
+                                        className={editInputClass}
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="text-sm font-medium text-foreground">Legacy property-wide iCal URL</label>
+                                    <input
+                                        value={editForm.icalUrl}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, icalUrl: e.target.value }))}
+                                        placeholder="Only needed if this property doesn't use per-unit iCal URLs"
+                                        className={editInputClass}
+                                    />
+                                </div>
+
+                                {editError && <p className="text-sm text-destructive">{editError}</p>}
+
+                                <div className="flex justify-end gap-3 pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={closeEdit}
+                                        className="rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold text-foreground hover:border-ring"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={editSaving}
+                                        className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                                    >
+                                        {editSaving ? 'Saving...' : 'Save Changes'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
 }

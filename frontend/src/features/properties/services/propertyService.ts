@@ -29,6 +29,11 @@ const updateProperty= async(id:string, data:any) =>{
 
 }
 
+const deleteProperty = async (id: string) => {
+  const response = await apiClient.delete(`/properties/${id}`);
+  return response.data;
+}
+
 type NewPropertyUnitInput = {
   name: string;
   type?: string;
@@ -80,4 +85,4 @@ const checkAvailability = async (propertyId: string, checkIn: string, checkOut: 
   return response.data;
 };
 
-export {getProperties,updateProperty,createProperty,uploadCoverImage,updateCoverImagePosition,checkAvailability};
+export {getProperties,updateProperty,deleteProperty,createProperty,uploadCoverImage,updateCoverImagePosition,checkAvailability};

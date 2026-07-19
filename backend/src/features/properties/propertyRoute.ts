@@ -608,17 +608,33 @@ router.put('/:id', requireAdmin, async (req, res) => {
  *    responses:
  *      200:
  *        description: Property deleted successfully
+ *      404:
+ *        description: Property not found
+ *      409:
+ *        description: The property still has bookings and can't be deleted
  *      500:
  *        description: Error deleting property
  */
 
 router.delete('/:id', requireAdmin, async (req, res) => {
     try {
-        const { id } = req.params;
+        const id = req.params.id as string;
+
+        // Refuse rather than silently orphaning booking history - a property
+        // with bookings has to have them cancelled/removed first.
+        const hasBookings = await Booking.exists({ propertyId: id });
+        if (hasBookings) {
+            res.status(409).json({ message: 'This property has bookings and can\'t be deleted. Remove its bookings first.' });
+            return;
+        }
+
         const deletedProperty = await Property.findByIdAndDelete(id);
         if (!deletedProperty) {
             return res.status(404).json({ message: 'Property not found' });
         }
+        // Safe to cascade now - we've just confirmed no booking references
+        // any of this property's units.
+        await Unit.deleteMany({ propertyId: id });
         res.json({ message: 'Property deleted successfully' });
     }
     catch (error) {
