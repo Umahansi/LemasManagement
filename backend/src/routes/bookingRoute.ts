@@ -2,8 +2,10 @@ import { Router, Request, Response } from "express"
 import Booking from "../models/Booking"
 import Guest from "../models/Guest"
 import { isUnitAvailable } from "../utils/availability"
+import { authenticate } from "../middleware/auth"
 
 const router = Router();
+router.use(authenticate);
 
 /**
  * @swagger

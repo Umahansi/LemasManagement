@@ -19,6 +19,7 @@ export declare function ensureUnitsForProperty(propertyId: string, desiredCount:
     propertyId: import("mongoose").Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;
@@ -28,6 +29,7 @@ export declare function ensureUnitsForProperty(propertyId: string, desiredCount:
     propertyId: import("mongoose").Types.ObjectId;
     name: string;
     status: string;
+    type?: string | null;
     pricePerNight?: number | null;
     icalUrl?: string | null;
     capacity?: number | null;

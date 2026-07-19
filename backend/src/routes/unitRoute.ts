@@ -1,7 +1,9 @@
 import { Router, Request, Response } from "express"
 import Unit from "../models/Unit"
+import { authenticate, requireAdmin } from "../middleware/auth"
 
 const router = Router();
+router.use(authenticate);
 
 /**
  * Villas and bungalows are always sold as one whole property - there's no
@@ -104,7 +106,7 @@ router.get('/', async (req: Request, res: Response) => {
  *      500:
  *        description: Error creating unit(s)
  */
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAdmin, async (req: Request, res: Response) => {
     try {
         const { propertyId, name, count, capacity, pricePerNight, icalUrl } = req.body;
         if (!propertyId) {
@@ -168,7 +170,7 @@ router.post('/', async (req: Request, res: Response) => {
  *      500:
  *        description: Error updating unit
  */
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
     try {
         const { name, status } = req.body;
         const update: Record<string, unknown> = {};

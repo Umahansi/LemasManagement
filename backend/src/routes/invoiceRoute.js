@@ -16,7 +16,9 @@ const express_1 = require("express");
 const InvoiceTemplate_1 = __importDefault(require("../models/InvoiceTemplate"));
 const invoiceTemplates_1 = require("../utils/invoiceTemplates");
 const invoicePdfRenderer_1 = require("../utils/invoicePdfRenderer");
+const auth_1 = require("../middleware/auth");
 const router = (0, express_1.Router)();
+router.use(auth_1.authenticate);
 const CURRENCY_SYMBOLS = {
     LKR: 'Rs',
     USD: '$',

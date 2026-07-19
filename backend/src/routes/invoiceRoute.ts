@@ -2,8 +2,10 @@ import { Router, Request, Response } from "express"
 import InvoiceTemplate from "../models/InvoiceTemplate"
 import { resolveInvoiceKind, resolveInvoiceCurrencyVariant } from "../utils/invoiceTemplates"
 import { renderInvoicePdf } from "../utils/invoicePdfRenderer"
+import { authenticate } from "../middleware/auth"
 
 const router = Router();
+router.use(authenticate);
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
     LKR: 'Rs',

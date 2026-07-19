@@ -18,7 +18,9 @@ const pdf_lib_1 = require("pdf-lib");
 const InvoiceTemplate_1 = __importDefault(require("../models/InvoiceTemplate"));
 const invoiceFieldCatalog_1 = require("../utils/invoiceFieldCatalog");
 const invoiceFieldAutoDetect_1 = require("../utils/invoiceFieldAutoDetect");
+const auth_1 = require("../middleware/auth");
 const router = (0, express_1.Router)();
+router.use(auth_1.authenticate);
 const upload = (0, multer_1.default)({ storage: multer_1.default.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 /**
  * @swagger
@@ -92,7 +94,7 @@ router.get("/", (req, res) => __awaiter(void 0, void 0, void 0, function* () {
  *      500:
  *        description: Error uploading template
  */
-router.post("/", upload.single("file"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+router.post("/", auth_1.requireAdmin, upload.single("file"), (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const { propertyId, kind, currency } = req.body;
         if (!propertyId || !kind || !currency || !req.file) {
@@ -202,7 +204,7 @@ router.get("/:id/file", (req, res) => __awaiter(void 0, void 0, void 0, function
  *      500:
  *        description: Error saving fields
  */
-router.put("/:id/fields", (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+router.put("/:id/fields", auth_1.requireAdmin, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const { fields } = req.body;
         const template = yield InvoiceTemplate_1.default.findByIdAndUpdate(req.params.id, { fields }, { new: true }).select("-fileData");
@@ -233,7 +235,7 @@ router.put("/:id/fields", (req, res) => __awaiter(void 0, void 0, void 0, functi
  *      500:
  *        description: Error deleting template
  */
-router.delete("/:id", (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+router.delete("/:id", auth_1.requireAdmin, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         yield InvoiceTemplate_1.default.findByIdAndDelete(req.params.id);
         res.json({ message: "Template deleted successfully" });

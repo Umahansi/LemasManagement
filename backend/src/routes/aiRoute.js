@@ -11,7 +11,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const aiService_1 = require("../aiService");
+const auth_1 = require("../middleware/auth");
 const router = (0, express_1.Router)();
+// Available to any logged-in user, staff included - the AI assistant isn't
+// admin-restricted.
+router.use(auth_1.authenticate);
 /**
  * @swagger
  * /api/ai/ask:

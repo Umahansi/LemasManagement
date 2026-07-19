@@ -12,6 +12,7 @@ import invoiceTemplateRoutes from './routes/invoiceTemplateRoute';
 import unitRoutes from './routes/unitRoute';
 import { startIcalSync, syncIcalBookings } from './jobs/icalSync'
 import aiRoutes from './routes/aiRoute'
+import authRoutes from './routes/authRoute'
 dotenv.config();
 const app = express();
 
@@ -26,6 +27,10 @@ app.use(cors({
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+// No blanket app.use(authenticate) here - GET /api/properties/:id/ical-export.ics
+// must stay public (Booking.com's own servers fetch it directly), so auth is
+// applied per-router instead, after any route that needs to remain public.
+app.use('/api/auth', authRoutes);
 app.use('/api/properties', propertyRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/guests', guestRoutes);

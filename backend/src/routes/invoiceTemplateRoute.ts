@@ -4,8 +4,10 @@ import { PDFDocument } from "pdf-lib";
 import InvoiceTemplate from "../models/InvoiceTemplate";
 import { INVOICE_FIELD_CATALOG } from "../utils/invoiceFieldCatalog";
 import { detectTemplateFields } from "../utils/invoiceFieldAutoDetect";
+import { authenticate, requireAdmin } from "../middleware/auth";
 
 const router = Router();
+router.use(authenticate);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 /**
@@ -80,7 +82,7 @@ router.get("/", async (req: Request, res: Response) => {
  *      500:
  *        description: Error uploading template
  */
-router.post("/", upload.single("file"), async (req: Request, res: Response) => {
+router.post("/", requireAdmin, upload.single("file"), async (req: Request, res: Response) => {
     try {
         const { propertyId, kind, currency } = req.body;
         if (!propertyId || !kind || !currency || !req.file) {
@@ -196,7 +198,7 @@ router.get("/:id/file", async (req: Request, res: Response) => {
  *      500:
  *        description: Error saving fields
  */
-router.put("/:id/fields", async (req: Request, res: Response) => {
+router.put("/:id/fields", requireAdmin, async (req: Request, res: Response) => {
     try {
         const { fields } = req.body;
         const template = await InvoiceTemplate.findByIdAndUpdate(
@@ -231,7 +233,7 @@ router.put("/:id/fields", async (req: Request, res: Response) => {
  *      500:
  *        description: Error deleting template
  */
-router.delete("/:id", async (req: Request, res: Response) => {
+router.delete("/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
         await InvoiceTemplate.findByIdAndDelete(req.params.id);
         res.json({ message: "Template deleted successfully" });

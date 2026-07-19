@@ -1,7 +1,9 @@
 import { Router, Request, Response } from "express"
 import Guest from "../models/Guest"
+import { authenticate } from "../middleware/auth"
 
 const router = Router();
+router.use(authenticate);
 
 /**
  * @swagger

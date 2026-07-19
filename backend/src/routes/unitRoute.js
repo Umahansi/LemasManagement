@@ -16,7 +16,9 @@ exports.propertyTypeNeedsUnits = propertyTypeNeedsUnits;
 exports.ensureUnitsForProperty = ensureUnitsForProperty;
 const express_1 = require("express");
 const Unit_1 = __importDefault(require("../models/Unit"));
+const auth_1 = require("../middleware/auth");
 const router = (0, express_1.Router)();
+router.use(auth_1.authenticate);
 /**
  * Villas and bungalows are always sold as one whole property - there's no
  * real "second unit" to sell, so forcing a "Unit 1" record and a unit
@@ -118,7 +120,7 @@ router.get('/', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
  *      500:
  *        description: Error creating unit(s)
  */
-router.post('/', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+router.post('/', auth_1.requireAdmin, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const { propertyId, name, count, capacity, pricePerNight, icalUrl } = req.body;
         if (!propertyId) {
@@ -179,7 +181,7 @@ router.post('/', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
  *      500:
  *        description: Error updating unit
  */
-router.put('/:id', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+router.put('/:id', auth_1.requireAdmin, (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const { name, status } = req.body;
         const update = {};

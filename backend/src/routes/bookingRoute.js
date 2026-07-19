@@ -16,7 +16,9 @@ const express_1 = require("express");
 const Booking_1 = __importDefault(require("../models/Booking"));
 const Guest_1 = __importDefault(require("../models/Guest"));
 const availability_1 = require("../utils/availability");
+const auth_1 = require("../middleware/auth");
 const router = (0, express_1.Router)();
+router.use(auth_1.authenticate);
 /**
  * @swagger
  * /api/bookings:
