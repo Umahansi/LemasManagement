@@ -9,7 +9,7 @@ type Property = {
     _id: string;
     title: string;
     location: string;
-    price: number;
+    price?: number;
     rating?: number;
     type?: string;
     images?: string[];

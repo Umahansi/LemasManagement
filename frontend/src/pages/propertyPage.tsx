@@ -1,21 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getProperties } from '../services/propertyService';
-import { Edit, Plus, Search, Trash } from 'lucide-react';
+import { getProperties, type Property } from '../services/propertyService';
+import { Building2, Edit, Plus, Search, Trash } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Pagination from '../components/Pagination';
-
-type Property = {
-    _id: string;
-    title: string;
-    location: string;
-    description: string;
-    rating: number;
-    type: string;
-    price: number;
-    units: number;
-    status: string;
-    images: string[];
-};
+import { useAuth } from '../context/AuthContext';
+import { formatAvailability, formatSyncStatus } from '../utils/propertyDisplay';
 
 function PropertyPage() {
     const [properties, setProperties] = useState<Property[]>([]);
@@ -26,6 +15,14 @@ function PropertyPage() {
     const [itemsPerPage, setItemsPerPage] = useState(10);
     const [currentPage, setCurrentPage] = useState(1);
     const navigate = useNavigate();
+    const { isAdmin } = useAuth();
+
+    // DD/MM/YYYY, matching the actual calendar day the "Availability" column
+    // reflects (see the Sri-Lanka-day-boundary fix in propertyRoute.ts).
+    const todayLabel = useMemo(
+        () => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date()),
+        []
+    );
 
     useEffect(() => {
         const fetchProperties = async () => {
@@ -98,25 +95,29 @@ function PropertyPage() {
                     </select>
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => navigate('/properties/new')}
-                    className="ml-auto flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700"
-                >
-                    <Plus className="h-4 w-4" />
-                    New Property
-                </button>
+                {isAdmin() && (
+                    <button
+                        type="button"
+                        onClick={() => navigate('/properties/new')}
+                        className="ml-auto flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700"
+                    >
+                        <Plus className="h-4 w-4" />
+                        New Property
+                    </button>
+                )}
             </div>
 
             <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
-                <table className="w-full min-w-[640px] border-collapse">
+                <table className="w-full min-w-[920px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-gray-100 text-left text-sm text-gray-500">
+                            <th className="p-3 font-medium"></th>
                             <th className="p-3 font-medium">Name</th>
                             <th className="p-3 font-medium">Location</th>
                             <th className="p-3 font-medium">Type</th>
-                            <th className="p-3 font-medium">Price</th>
-                            <th className="p-3 font-medium">Status</th>
+                            <th className="p-3 font-medium">Units</th>
+                            <th className="p-3 font-medium">Availability ({todayLabel})</th>
+                            <th className="p-3 font-medium">iCal Sync</th>
                             <th className="p-3 font-medium"></th>
                         </tr>
                     </thead>
@@ -124,30 +125,56 @@ function PropertyPage() {
                         {paginatedProperties.map((property) => (
                             <tr
                                 key={property._id}
-                                onDoubleClick={() => navigate(`/properties/${property._id}`)}
+                                onClick={() => navigate(`/properties/${property._id}`)}
                                 className="border-b border-gray-200 hover:bg-gray-50 cursor-pointer"
                             >
-                                <td className="p-3 text-sm text-gray-700">{property.title}</td>
+                                <td className="p-3">
+                                    {property.coverImage ? (
+                                        <img
+                                            src={property.coverImage}
+                                            alt=""
+                                            className="h-12 w-12 rounded-lg object-cover"
+                                        />
+                                    ) : (
+                                        <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                                            <Building2 className="h-5 w-5" />
+                                        </div>
+                                    )}
+                                </td>
+                                <td className="p-3 text-sm font-medium text-gray-700">{property.title}</td>
                                 <td className="p-3 text-sm text-gray-700">{property.location}</td>
                                 <td className="p-3 text-sm text-gray-700">{property.type}</td>
-                                <td className="p-3 text-sm text-gray-700">{property.price}</td>
-                                <td className="p-3 text-sm text-gray-700">{property.status}</td>
-                                <td className="p-3 flex gap-2">
-                                    <button
-                                        className="text-blue-500 hover:text-blue-700"
-                                        onClick={() => setEditingProperty(property)}
-                                    >
-                                        <Edit size={16} />
-                                    </button>
-                                    <button className="text-red-500 hover:text-red-700">
-                                        <Trash size={16} />
-                                    </button>
+                                <td className="p-3 text-sm text-gray-700">
+                                    {property.unitsSummary ? `${property.unitsSummary.count} units` : 'N/A'}
+                                </td>
+                                <td className="p-3 text-sm text-gray-700">{formatAvailability(property.unitsSummary)}</td>
+                                <td className="p-3 text-sm text-gray-700">{formatSyncStatus(property.unitsSummary)}</td>
+                                <td className="p-3">
+                                    <div className="flex gap-2">
+                                        <button
+                                            className="text-blue-500 hover:text-blue-700"
+                                            onClick={(e) => {
+                                                e.stopPropagation()
+                                                setEditingProperty(property)
+                                            }}
+                                        >
+                                            <Edit size={16} />
+                                        </button>
+                                        {isAdmin() && (
+                                            <button
+                                                className="text-red-500 hover:text-red-700"
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                <Trash size={16} />
+                                            </button>
+                                        )}
+                                    </div>
                                 </td>
                             </tr>
                         ))}
                         {filteredProperties.length === 0 && (
                             <tr>
-                                <td colSpan={6} className="p-3 text-center text-sm text-slate-400">
+                                <td colSpan={8} className="p-3 text-center text-sm text-slate-400">
                                     No properties found.
                                 </td>
                             </tr>

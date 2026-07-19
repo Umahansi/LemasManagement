@@ -1,13 +1,10 @@
-import axios from "axios";
-
-const API_URL = axios.create({
-  baseURL: import.meta.env.VITE_API_URL
-});
+import apiClient from "./apiClient";
 
 export type Unit = {
   _id: string;
   propertyId: string;
   name: string;
+  type?: string;
   status: string;
   capacity?: number;
   pricePerNight?: number;
@@ -15,28 +12,29 @@ export type Unit = {
 };
 
 export type CreateUnitDetails = {
+  type?: string;
   capacity?: number;
   pricePerNight?: number;
   icalUrl?: string;
 };
 
 const getUnits = async (propertyId: string): Promise<Unit[]> => {
-  const response = await API_URL.get("/units", { params: { propertyId } });
+  const response = await apiClient.get("/units", { params: { propertyId } });
   return response.data;
 };
 
 const createUnit = async (propertyId: string, name: string, details?: CreateUnitDetails): Promise<Unit> => {
-  const response = await API_URL.post("/units", { propertyId, name, ...details });
+  const response = await apiClient.post("/units", { propertyId, name, ...details });
   return response.data;
 };
 
 const createUnitsBulk = async (propertyId: string, count: number): Promise<Unit[]> => {
-  const response = await API_URL.post("/units", { propertyId, count });
+  const response = await apiClient.post("/units", { propertyId, count });
   return response.data;
 };
 
 const updateUnit = async (id: string, data: Partial<Pick<Unit, "name" | "status">>): Promise<Unit> => {
-  const response = await API_URL.put(`/units/${id}`, data);
+  const response = await apiClient.put(`/units/${id}`, data);
   return response.data;
 };
 

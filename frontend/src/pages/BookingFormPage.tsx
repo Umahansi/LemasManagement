@@ -14,7 +14,7 @@ type Property = {
     _id: string;
     title: string;
     location: string;
-    price: number;
+    price?: number;
     rating?: number;
     type?: string;
     images?: string[];
@@ -157,12 +157,30 @@ function BookingFormPage() {
     // above, and a legacy property with zero units simply has no unit to pick.
     const unitsRequired = activeUnits.length > 1;
 
+    // Price now lives per-unit, so this fires once a unit resolves rather
+    // than as soon as a property is picked. Derives the "effective" unit
+    // directly (form.unitId if chosen, else the sole active unit when there's
+    // only one) instead of waiting on the separate auto-select effect's
+    // setState to land first - the two effects can run in the same flush
+    // pass with form.unitId still stale, which would otherwise let this
+    // effect apply the property-level fallback before the per-unit price is
+    // ever considered, permanently blocking it via the pricePerNight==='' guard.
+    // Falls back to the property's own (legacy) price when the resolved unit
+    // has none of its own - every unit created before per-unit pricing
+    // existed has no pricePerNight, so without this fallback those properties
+    // would autofill to an empty price.
     useEffect(() => {
-        if (selectedProperty && form.pricePerNight === '') {
-            setForm((prev) => ({ ...prev, pricePerNight: String(selectedProperty.price) }));
+        if (unitsLoading || form.pricePerNight !== '') return;
+        if (unitsRequired && !form.unitId) return; // still waiting for the user to pick one
+        const effectiveUnit = form.unitId
+            ? units.find((u) => u._id === form.unitId)
+            : (activeUnits.length === 1 ? activeUnits[0] : undefined);
+        const fallbackPrice = effectiveUnit?.pricePerNight ?? selectedProperty?.price;
+        if (fallbackPrice !== undefined) {
+            setForm((prev) => ({ ...prev, pricePerNight: String(fallbackPrice) }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedProperty]);
+    }, [form.unitId, units, activeUnits, unitsLoading, selectedProperty, unitsRequired]);
 
     const nights = useMemo(() => {
         if (!form.checkIn || !form.checkOut) return 0;

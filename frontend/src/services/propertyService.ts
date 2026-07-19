@@ -1,38 +1,83 @@
-import axios from "axios";
+import apiClient from "./apiClient";
+import type { UnitsSummary } from "../utils/propertyDisplay";
 
-const API_URL = axios.create({
-  baseURL: import.meta.env.VITE_API_URL
-});
+export type Property = {
+  _id: string;
+  title: string;
+  location: string;
+  description?: string;
+  rating?: number;
+  type?: string;
+  price?: number;
+  units: number;
+  status?: string;
+  icalUrl?: string;
+  images?: string[];
+  coverImage?: string;
+  coverImagePosition?: string;
+  unitsSummary?: UnitsSummary;
+};
 
-const getProperties = async () => {
-    const response = await API_URL.get("/properties");
+const getProperties = async (): Promise<Property[]> => {
+    const response = await apiClient.get("/properties");
     return response.data;
 }
 
 const updateProperty= async(id:string, data:any) =>{
-  const response = await API_URL.put(`/properties/${id}`,data)
+  const response = await apiClient.put(`/properties/${id}`,data)
   return response.data;
 
 }
+
+type NewPropertyUnitInput = {
+  name: string;
+  type?: string;
+  pricePerNight: number;
+  icalUrl?: string;
+};
 
 type NewPropertyInput = {
   title: string;
   location: string;
-  description: string;
+  description?: string;
   type: string;
-  price: number;
-  units: number;
-  status: string;
+  price?: number;
+  status?: string;
   icalUrl?: string;
-  images: string[];
+  images?: string[];
   // Skips the backend's legacy auto-creation of generic "Unit N" records -
   // the caller creates its own named units via POST /api/units right after.
+  // Superseded by unitsList when present (atomic creation).
   manageUnitsManually?: boolean;
+  // Create the property and exactly these units together, atomically - if
+  // any unit fails, nothing is created.
+  unitsList?: NewPropertyUnitInput[];
 };
 
-const createProperty = async (data: NewPropertyInput) => {
-  const response = await API_URL.post("/properties", data);
+const createProperty = async (data: NewPropertyInput): Promise<Property> => {
+  const response = await apiClient.post("/properties", data);
   return response.data;
 }
 
-export {getProperties,updateProperty,createProperty};
+const uploadCoverImage = async (propertyId: string, file: File): Promise<Property> => {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await apiClient.post(`/properties/${propertyId}/cover-image`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
+const updateCoverImagePosition = async (propertyId: string, position: string): Promise<Property> => {
+  const response = await apiClient.put(`/properties/${propertyId}/cover-image-position`, { position });
+  return response.data;
+};
+
+export type UnitAvailability = { unitId: string; available: boolean };
+
+const checkAvailability = async (propertyId: string, checkIn: string, checkOut: string): Promise<UnitAvailability[]> => {
+  const response = await apiClient.get(`/properties/${propertyId}/availability`, { params: { checkIn, checkOut } });
+  return response.data;
+};
+
+export {getProperties,updateProperty,createProperty,uploadCoverImage,updateCoverImagePosition,checkAvailability};
