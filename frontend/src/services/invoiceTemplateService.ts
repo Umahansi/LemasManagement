@@ -1,8 +1,4 @@
-import axios from "axios";
-
-const API_URL = axios.create({
-  baseURL: import.meta.env.VITE_API_URL
-});
+import apiClient from "./apiClient";
 
 export type InvoiceTemplateKind = "invoice" | "proforma";
 export type InvoiceTemplateCurrency = "LKR" | "USD";
@@ -33,12 +29,12 @@ export type FieldCatalogEntry = {
 };
 
 const getTemplates = async (propertyId: string): Promise<InvoiceTemplate[]> => {
-  const response = await API_URL.get("/invoice-templates", { params: { propertyId } });
+  const response = await apiClient.get("/invoice-templates", { params: { propertyId } });
   return response.data;
 };
 
 const getFieldCatalog = async (): Promise<FieldCatalogEntry[]> => {
-  const response = await API_URL.get("/invoice-templates/field-catalog");
+  const response = await apiClient.get("/invoice-templates/field-catalog");
   return response.data;
 };
 
@@ -53,23 +49,27 @@ const uploadTemplate = async (
   formData.append("kind", kind);
   formData.append("currency", currency);
   formData.append("file", file);
-  const response = await API_URL.post("/invoice-templates", formData, {
+  const response = await apiClient.post("/invoice-templates", formData, {
     headers: { "Content-Type": "multipart/form-data" },
   });
   return response.data;
 };
 
 const saveFields = async (templateId: string, fields: TemplateField[]): Promise<InvoiceTemplate> => {
-  const response = await API_URL.put(`/invoice-templates/${templateId}/fields`, { fields });
+  const response = await apiClient.put(`/invoice-templates/${templateId}/fields`, { fields });
   return response.data;
 };
 
 const deleteTemplate = async (templateId: string): Promise<void> => {
-  await API_URL.delete(`/invoice-templates/${templateId}`);
+  await apiClient.delete(`/invoice-templates/${templateId}`);
 };
 
-const getTemplateFileUrl = (templateId: string): string => {
-  return `${import.meta.env.VITE_API_URL}/invoice-templates/${templateId}/file`;
+// Fetched via apiClient (not a bare URL passed to pdf.js) so the
+// Authorization header actually gets attached - pdf.js's own internal
+// fetch/XHR against a raw URL never goes through our interceptors.
+const getTemplateFile = async (templateId: string): Promise<ArrayBuffer> => {
+  const response = await apiClient.get(`/invoice-templates/${templateId}/file`, { responseType: "arraybuffer" });
+  return response.data;
 };
 
-export { getTemplates, getFieldCatalog, uploadTemplate, saveFields, deleteTemplate, getTemplateFileUrl };
+export { getTemplates, getFieldCatalog, uploadTemplate, saveFields, deleteTemplate, getTemplateFile };

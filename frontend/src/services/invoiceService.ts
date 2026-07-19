@@ -1,9 +1,6 @@
 import axios from "axios";
+import apiClient from "./apiClient";
 import type { InvoiceState } from "../types/invoice";
-
-const API_URL = axios.create({
-  baseURL: import.meta.env.VITE_API_URL
-});
 
 async function parseErrorBlob(data: unknown): Promise<string> {
   if (data instanceof Blob) {
@@ -20,7 +17,7 @@ async function parseErrorBlob(data: unknown): Promise<string> {
 
 const generateInvoicePdfBlob = async (invoice: InvoiceState): Promise<Blob> => {
   try {
-    const response = await API_URL.post("/invoices/generate", invoice, { responseType: 'blob' });
+    const response = await apiClient.post("/invoices/generate", invoice, { responseType: 'blob' });
     return response.data as Blob;
   } catch (error) {
     if (axios.isAxiosError(error)) {

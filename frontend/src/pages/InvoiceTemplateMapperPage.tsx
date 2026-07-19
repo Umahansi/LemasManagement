@@ -5,7 +5,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
     getTemplates,
     getFieldCatalog,
-    getTemplateFileUrl,
+    getTemplateFile,
     saveFields,
     type InvoiceTemplate,
     type FieldCatalogEntry,
@@ -85,7 +85,8 @@ function InvoiceTemplateMapperPage() {
         const renderPdf = async () => {
             setPdfRendering(true)
             try {
-                const doc = await pdfjsLib.getDocument({ url: getTemplateFileUrl(templateId) }).promise
+                const fileBytes = await getTemplateFile(templateId)
+                const doc = await pdfjsLib.getDocument({ data: new Uint8Array(fileBytes) }).promise
                 const page = await doc.getPage(1)
                 const viewport = page.getViewport({ scale: RENDER_SCALE })
                 const canvas = canvasRef.current

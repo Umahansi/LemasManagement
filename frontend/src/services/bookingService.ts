@@ -1,22 +1,18 @@
-import axios from "axios";
-
-const API_URL = axios.create({
-  baseURL: import.meta.env.VITE_API_URL
-});
+import apiClient from "./apiClient";
 
 const getBookings = async(propertyId?: string)  => {
-    const response = await API_URL.get(propertyId ? `/bookings?propertyId=${propertyId}` : "/bookings");
+    const response = await apiClient.get(propertyId ? `/bookings?propertyId=${propertyId}` : "/bookings");
     return response.data;
 }
 
 const createBooking= async(data: any) =>{
-  const response = await API_URL.post("/bookings",data)
+  const response = await apiClient.post("/bookings",data)
   return response.data;
 
 }
 
 const deleteBooking = async(id: string) => {
-  const response = await API_URL.delete(`/bookings/${id}`);
+  const response = await apiClient.delete(`/bookings/${id}`);
   return response.data;
 }
 
