@@ -109,15 +109,15 @@ function InvoicePreviewPage() {
 
     if (!invoice) {
         return (
-            <div className="bg-white p-4 space-y-6 sm:p-6">
+            <div className="bg-card p-4 space-y-6 sm:p-6">
                 <Timeline steps={timelineSteps} />
-                <div className="rounded-lg border border-slate-200 p-4 text-center text-sm text-slate-500 sm:p-6">
+                <div className="rounded-lg border border-border p-4 text-center text-sm text-muted-foreground sm:p-6">
                     No invoice data found for this booking. Please create the booking again.
                     <div className="mt-4">
                         <button
                             type="button"
                             onClick={() => navigate(id ? `/properties/${id}/bookings` : '/bookings')}
-                            className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600"
+                            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
                         >
                             Back to Bookings
                         </button>
@@ -128,20 +128,20 @@ function InvoicePreviewPage() {
     }
 
     return (
-        <div className="flex h-full flex-col bg-white p-4 space-y-6 w-full sm:p-6">
+        <div className="flex h-full flex-col bg-card p-4 space-y-6 w-full sm:p-6">
             <Timeline steps={timelineSteps} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h1 className="text-lg font-semibold text-slate-900">{invoiceLabel}</h1>
-                    <p className="text-sm text-slate-500 mt-1">Booking #{bookingId}</p>
+                    <h1 className="text-lg font-semibold text-foreground">{invoiceLabel}</h1>
+                    <p className="text-sm text-muted-foreground mt-1">Booking #{bookingId}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <button
                         type="button"
                         onClick={handleDownloadPdf}
                         disabled={isDownloading}
-                        className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold text-foreground shadow-sm hover:border-ring disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {isDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
                         Download PDF
@@ -150,7 +150,7 @@ function InvoicePreviewPage() {
                         <button
                             type="button"
                             onClick={handleSendWhatsapp}
-                            className="flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600"
+                            className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
                         >
                             <Send className="h-4 w-4" />
                             Send to WhatsApp
@@ -159,14 +159,14 @@ function InvoicePreviewPage() {
                 </div>
             </div>
 
-            <div className="flex-1 min-h-[400px] overflow-hidden rounded-lg border border-slate-200 sm:min-h-[600px]">
+            <div className="flex-1 min-h-[400px] overflow-hidden rounded-lg border border-border sm:min-h-[600px]">
                 {isLoadingPreview ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-slate-400">
+                    <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
                         <Loader2 className="h-5 w-5 animate-spin" />
                         Generating invoice preview...
                     </div>
                 ) : previewError ? (
-                    <div className="flex h-full items-center justify-center p-6 text-center text-sm text-red-600">
+                    <div className="flex h-full items-center justify-center p-6 text-center text-sm text-destructive">
                         {previewError}
                     </div>
                 ) : pdfUrl ? (

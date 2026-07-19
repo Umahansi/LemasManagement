@@ -7,7 +7,7 @@ type PropertyTypeSelectProps = {
 }
 
 const inputClass =
-    'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500 disabled:bg-slate-50 disabled:text-slate-400'
+    'mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring disabled:bg-muted disabled:text-muted-foreground'
 
 /**
  * A dropdown over the fixed PROPERTY_TYPES list, with a freeform text input

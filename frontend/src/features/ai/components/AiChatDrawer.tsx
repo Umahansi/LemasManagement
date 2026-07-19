@@ -85,26 +85,26 @@ function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
             />
 
             <aside
-                className={`fixed right-0 top-0 z-50 flex h-screen w-full max-w-md flex-col border-l border-slate-200 bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] shadow-2xl transition-transform duration-300 ${isOpen ? 'translate-x-0' : 'translate-x-full'}`}
+                className={`fixed right-0 top-0 z-50 flex h-screen w-full max-w-md flex-col border-l border-border bg-gradient-to-b from-card to-muted shadow-2xl transition-transform duration-300 ${isOpen ? 'translate-x-0' : 'translate-x-full'}`}
                 aria-hidden={!isOpen}
             >
-                <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                <header className="flex items-center justify-between border-b border-border px-5 py-4">
                     <div className="flex items-center gap-3">
-                    <img 
-                        src={aiChatbot} 
+                    <img
+                        src={aiChatbot}
                         className="h-15 w-15 rounded-2xl object-cover"
                         alt="AI Assistant"
                     />
                         <div >
-                            <p className="text-l font-semibold text-slate-900">AI Assistant</p>
-                            <p className="text-s text-slate-500">Your smart assistant</p>
+                            <p className="text-l font-semibold text-foreground">AI Assistant</p>
+                            <p className="text-s text-muted-foreground">Your smart assistant</p>
                         </div>
                     </div>
 
                     <button
                         type="button"
                         onClick={onClose}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border text-muted-foreground transition hover:bg-muted hover:text-foreground"
                         aria-label="Close AI chat"
                     >
                         <X className="h-4 w-4" />
@@ -120,8 +120,8 @@ function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                             >
                                 <div
                                     className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 shadow-sm ${message.role === 'user'
-                                        ? 'bg-emerald-500 text-white'
-                                        : 'border border-slate-200 bg-white text-slate-700'
+                                        ? 'bg-primary text-primary-foreground'
+                                        : 'border border-border bg-card text-foreground'
                                         }`}
                                 >
                                     {message.content}
@@ -131,7 +131,7 @@ function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
 
                         {loading && (
                             <div className="flex justify-start">
-                                <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-500 shadow-sm">
+                                <div className="flex items-center gap-2 rounded-2xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground shadow-sm">
                                     <Loader2 className="h-4 w-4 animate-spin" />
                                     Thinking...
                                 </div>
@@ -142,7 +142,7 @@ function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                     </div>
                 </div>
 
-                <div className="border-t border-slate-200 bg-white/90 p-4 backdrop-blur">
+                <div className="border-t border-border bg-card/90 p-4 backdrop-blur">
                     <form onSubmit={handleSubmit} className="flex items-end gap-2">
                         <textarea
                             value={input}
@@ -155,12 +155,12 @@ function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                             }}
                             placeholder="Ask about properties, bookings, revenue, or tasks..."
                             rows={3}
-                            className="min-h-14 flex-1 resize-none rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-400 focus:bg-white"
+                            className="min-h-14 flex-1 resize-none rounded-2xl border border-input bg-muted px-4 py-3 text-sm text-foreground outline-none transition focus:border-ring focus:bg-card"
                         />
                         <button
                             type="submit"
                             disabled={loading}
-                            className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500 text-white shadow-sm transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-60"
+                            className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
                             aria-label="Send message"
                         >
                             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}

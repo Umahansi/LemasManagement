@@ -102,21 +102,21 @@ function BookingPage() {
         }
     }, [currentPage, totalPages]);
 
-    if (loading) return <div className="p-4 text-slate-500">Loading bookings...</div>;
+    if (loading) return <div className="p-4 text-muted-foreground">Loading bookings...</div>;
 
     return (
-        <div className="bg-white h-full flex flex-col space-y-4">
+        <div className="bg-card h-full flex flex-col space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-4 px-4 pt-5 sm:px-5">
                 <div className="flex flex-wrap items-end gap-3">
                     <div className="w-full space-y-1 sm:w-auto">
-                        <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                            <Search className="h-4 w-4 shrink-0 text-slate-400" />
+                        <div className="flex h-10 items-center gap-2 bg-card px-3 shadow-sm focus-within:border-ring">
+                            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Search guest or property"
-                                className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
+                                className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground sm:w-64"
                             />
                         </div>
                     </div>
@@ -125,7 +125,7 @@ function BookingPage() {
                         <select
                             value={statusFilter}
                             onChange={(e) => setStatusFilter(e.target.value)}
-                            className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                            className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
                         >
                             <option value="All">All</option>
                             <option value="Confirmed">Confirmed</option>
@@ -138,7 +138,7 @@ function BookingPage() {
                         <select
                             value={sourceFilter}
                             onChange={(e) => setSourceFilter(e.target.value)}
-                            className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                            className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
                         >
                             <option value="All">All</option>
                             <option value="Manual">Manual</option>
@@ -151,16 +151,16 @@ function BookingPage() {
                 <button
                     type="button"
                     onClick={() => navigate(id ? `/properties/${id}/bookings/new` : '/bookings/new')}
-                    className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600"
+                    className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
                 >
                     Add New Booking
                 </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto border border-slate-200 mx-4 sm:mx-5">
+            <div className="flex-1 min-h-0 overflow-auto border border-border mx-4 sm:mx-5">
                 <table className="w-full min-w-[720px] border-collapse">
                     <thead className="sticky top-0">
-                        <tr className="bg-slate-200 text-left text-sm text-slate-500">
+                        <tr className="bg-muted text-left text-sm text-muted-foreground">
                             <th className="p-3 font-medium">Property</th>
                             <th className="p-3 font-medium">Guest Name</th>
                             <th className="p-3 font-medium">Check In</th>
@@ -172,23 +172,32 @@ function BookingPage() {
                     </thead>
                     <tbody>
                         {paginatedBookings.map((booking) => (
-                            <tr key={booking._id} className="border-b border-slate-200 hover:bg-slate-50">
-                                <td className="p-3 text-sm text-slate-700">
+                            <tr
+                                key={booking._id}
+                                onDoubleClick={() =>
+                                    navigate(id ? `/properties/${id}/bookings/${booking._id}/edit` : `/bookings/${booking._id}/edit`)
+                                }
+                                className="cursor-pointer border-b border-border hover:bg-muted"
+                            >
+                                <td className="p-3 text-sm text-foreground">
                                     {propertyMap[booking.propertyId]?.title ?? 'Unknown'}
                                 </td>
-                                <td className="p-3 text-sm text-slate-700">{booking.guestName}</td>
-                                <td className="p-3 text-sm text-slate-700">
+                                <td className="p-3 text-sm text-foreground">{booking.guestName}</td>
+                                <td className="p-3 text-sm text-foreground">
                                     {new Date(booking.checkIn).toLocaleDateString()}
                                 </td>
-                                <td className="p-3 text-sm text-slate-700">
+                                <td className="p-3 text-sm text-foreground">
                                     {new Date(booking.checkOut).toLocaleDateString()}
                                 </td>
-                                <td className="p-3 text-sm text-slate-700">{booking.source}</td>
-                                <td className="p-3 text-sm text-slate-700">{booking.status}</td>
+                                <td className="p-3 text-sm text-foreground">{booking.source}</td>
+                                <td className="p-3 text-sm text-foreground">{booking.status}</td>
                                 <td className="p-3">
                                     <button
-                                        onClick={() => handleDelete(booking._id)}
-                                        className="text-red-500 hover:text-red-700"
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            handleDelete(booking._id)
+                                        }}
+                                        className="text-destructive hover:text-destructive/80"
                                         type="button"
                                     >
                                         <Trash size={16} />
@@ -198,7 +207,7 @@ function BookingPage() {
                         ))}
                         {filteredBookings.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="p-3 text-sm text-slate-400 text-center">
+                                <td colSpan={7} className="p-3 text-sm text-muted-foreground text-center">
                                     No bookings yet.
                                 </td>
                             </tr>

@@ -76,11 +76,11 @@ function OverviewPage() {
         }
     };
 
-    if (loading) return <div className="p-4 text-slate-500">Loading bookings...</div>;
+    if (loading) return <div className="p-4 text-muted-foreground">Loading bookings...</div>;
 
     return (
-        <div className="bg-white p-4 h-full flex flex-col space-y-4 sm:p-6">
-            <h2 className="text-base font-semibold text-slate-900">Existing Bookings</h2>
+        <div className="bg-card p-4 h-full flex flex-col space-y-4 sm:p-6">
+            <h2 className="text-base font-semibold text-foreground">Existing Bookings</h2>
 
             {message && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -88,10 +88,10 @@ function OverviewPage() {
                 </div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
+            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-border">
                 <table className="w-full min-w-[720px] border-collapse">
                     <thead className="sticky top-0">
-                        <tr className="bg-slate-50 text-left text-sm text-slate-500">
+                        <tr className="bg-muted text-left text-sm text-muted-foreground">
                             <th className="p-3 font-medium">Property</th>
                             <th className="p-3 font-medium">Guest Name</th>
                             <th className="p-3 font-medium">Check In</th>
@@ -103,23 +103,23 @@ function OverviewPage() {
                     </thead>
                     <tbody>
                         {paginatedBookings.map((booking) => (
-                            <tr key={booking._id} className="border-b border-slate-200 hover:bg-slate-50">
-                                <td className="p-3 text-sm text-slate-700">
+                            <tr key={booking._id} className="border-b border-border hover:bg-muted">
+                                <td className="p-3 text-sm text-foreground">
                                     {propertyMap[booking.propertyId]?.title ?? 'Unknown'}
                                 </td>
-                                <td className="p-3 text-sm text-slate-700">{booking.guestName}</td>
-                                <td className="p-3 text-sm text-slate-700">
+                                <td className="p-3 text-sm text-foreground">{booking.guestName}</td>
+                                <td className="p-3 text-sm text-foreground">
                                     {new Date(booking.checkIn).toLocaleDateString()}
                                 </td>
-                                <td className="p-3 text-sm text-slate-700">
+                                <td className="p-3 text-sm text-foreground">
                                     {new Date(booking.checkOut).toLocaleDateString()}
                                 </td>
-                                <td className="p-3 text-sm text-slate-700">{booking.source}</td>
-                                <td className="p-3 text-sm text-slate-700">{booking.status}</td>
+                                <td className="p-3 text-sm text-foreground">{booking.source}</td>
+                                <td className="p-3 text-sm text-foreground">{booking.status}</td>
                                 <td className="p-3">
                                     <button
                                         onClick={() => handleDelete(booking._id)}
-                                        className="text-red-500 hover:text-red-700"
+                                        className="text-destructive hover:text-destructive/80"
                                     >
                                         <Trash size={16} />
                                     </button>
@@ -128,7 +128,7 @@ function OverviewPage() {
                         ))}
                         {paginatedBookings.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="p-3 text-sm text-slate-400 text-center">
+                                <td colSpan={7} className="p-3 text-sm text-muted-foreground text-center">
                                     No bookings yet.
                                 </td>
                             </tr>

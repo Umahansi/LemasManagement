@@ -67,17 +67,17 @@ function PropertyPage() {
     if (loading) return <div className="p-4">Loading properties...</div>;
 
     return (
-        <div className="bg-white text-black p-4 h-full flex flex-col space-y-4">
+        <div className="bg-card text-foreground p-4 h-full flex flex-col space-y-4">
             <div className="flex flex-wrap items-end gap-3">
                 <div className="w-full space-y-1 sm:w-auto">
-                    <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                        <Search className="h-4 w-4 shrink-0 text-slate-400" />
+                    <div className="flex h-10 items-center gap-2 bg-card px-3 shadow-sm focus-within:border-ring">
+                        <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
                         <input
                             type="text"
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             placeholder="Search guest or property"
-                            className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
+                            className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground sm:w-64"
                         />
                     </div>
                 </div>
@@ -86,7 +86,7 @@ function PropertyPage() {
                     <select
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
-                        className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                        className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
                     >
                         <option value="All">All</option>
                         <option value="Confirmed">Confirmed</option>
@@ -99,7 +99,7 @@ function PropertyPage() {
                     <button
                         type="button"
                         onClick={() => navigate('/properties/new')}
-                        className="ml-auto flex h-10 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-sm font-semibold text-white hover:bg-emerald-700"
+                        className="ml-auto flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
                     >
                         <Plus className="h-4 w-4" />
                         New Property
@@ -107,10 +107,10 @@ function PropertyPage() {
                 )}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
+            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-border">
                 <table className="w-full min-w-[920px] border-collapse">
                     <thead className="sticky top-0">
-                        <tr className="bg-gray-100 text-left text-sm text-gray-500">
+                        <tr className="bg-muted text-left text-sm text-muted-foreground">
                             <th className="p-3 font-medium"></th>
                             <th className="p-3 font-medium">Name</th>
                             <th className="p-3 font-medium">Location</th>
@@ -126,7 +126,7 @@ function PropertyPage() {
                             <tr
                                 key={property._id}
                                 onClick={() => navigate(`/properties/${property._id}`)}
-                                className="border-b border-gray-200 hover:bg-gray-50 cursor-pointer"
+                                className="border-b border-border hover:bg-muted cursor-pointer"
                             >
                                 <td className="p-3">
                                     {property.coverImage ? (
@@ -136,33 +136,35 @@ function PropertyPage() {
                                             className="h-12 w-12 rounded-lg object-cover"
                                         />
                                     ) : (
-                                        <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-400">
+                                        <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                                             <Building2 className="h-5 w-5" />
                                         </div>
                                     )}
                                 </td>
-                                <td className="p-3 text-sm font-medium text-gray-700">{property.title}</td>
-                                <td className="p-3 text-sm text-gray-700">{property.location}</td>
-                                <td className="p-3 text-sm text-gray-700">{property.type}</td>
-                                <td className="p-3 text-sm text-gray-700">
+                                <td className="p-3 text-sm font-medium text-foreground">{property.title}</td>
+                                <td className="p-3 text-sm text-foreground">{property.location}</td>
+                                <td className="p-3 text-sm text-foreground">{property.type}</td>
+                                <td className="p-3 text-sm text-foreground">
                                     {property.unitsSummary ? `${property.unitsSummary.count} units` : 'N/A'}
                                 </td>
-                                <td className="p-3 text-sm text-gray-700">{formatAvailability(property.unitsSummary)}</td>
-                                <td className="p-3 text-sm text-gray-700">{formatSyncStatus(property.unitsSummary)}</td>
+                                <td className="p-3 text-sm text-foreground">{formatAvailability(property.unitsSummary)}</td>
+                                <td className="p-3 text-sm text-foreground">{formatSyncStatus(property.unitsSummary)}</td>
                                 <td className="p-3">
                                     <div className="flex gap-2">
-                                        <button
-                                            className="text-blue-500 hover:text-blue-700"
-                                            onClick={(e) => {
-                                                e.stopPropagation()
-                                                setEditingProperty(property)
-                                            }}
-                                        >
-                                            <Edit size={16} />
-                                        </button>
                                         {isAdmin() && (
                                             <button
-                                                className="text-red-500 hover:text-red-700"
+                                                className="text-muted-foreground hover:text-foreground"
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    setEditingProperty(property)
+                                                }}
+                                            >
+                                                <Edit size={16} />
+                                            </button>
+                                        )}
+                                        {isAdmin() && (
+                                            <button
+                                                className="text-destructive hover:text-destructive/80"
                                                 onClick={(e) => e.stopPropagation()}
                                             >
                                                 <Trash size={16} />
@@ -174,7 +176,7 @@ function PropertyPage() {
                         ))}
                         {filteredProperties.length === 0 && (
                             <tr>
-                                <td colSpan={8} className="p-3 text-center text-sm text-slate-400">
+                                <td colSpan={8} className="p-3 text-center text-sm text-muted-foreground">
                                     No properties found.
                                 </td>
                             </tr>

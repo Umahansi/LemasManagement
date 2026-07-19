@@ -51,7 +51,7 @@ function CountryPhoneField({ countryCode, phone, onCountryChange, onPhoneChange 
     return (
         <>
             <div className="space-y-1">
-                <label className="text-sm font-medium text-slate-700">Country</label>
+                <label className="text-sm font-medium text-foreground">Country</label>
                 <div className="relative" ref={containerRef}>
                     <input
                         type="text"
@@ -62,24 +62,24 @@ function CountryPhoneField({ countryCode, phone, onCountryChange, onPhoneChange 
                             setIsOpen(true);
                         }}
                         placeholder="Search country"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-8 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-full rounded-lg border border-input px-3 py-2 pr-8 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                     />
-                    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 
                     {isOpen && (
-                        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-border bg-popover py-1 shadow-lg">
                             {filteredCountries.length === 0 ? (
-                                <li className="px-3 py-1.5 text-sm text-slate-400">No countries found</li>
+                                <li className="px-3 py-1.5 text-sm text-muted-foreground">No countries found</li>
                             ) : (
                                 filteredCountries.map((country) => (
                                     <li key={country.code}>
                                         <button
                                             type="button"
                                             onClick={() => handleSelect(country)}
-                                            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-emerald-50"
+                                            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
                                         >
                                             <span>{country.name}</span>
-                                            <span className="text-xs text-slate-400">{country.dialCode}</span>
+                                            <span className="text-xs text-muted-foreground">{country.dialCode}</span>
                                         </button>
                                     </li>
                                 ))
@@ -90,16 +90,16 @@ function CountryPhoneField({ countryCode, phone, onCountryChange, onPhoneChange 
             </div>
 
             <div className="space-y-1">
-                <label className="text-sm font-medium text-slate-700">Guest Phone</label>
-                <div className="flex rounded-lg border border-slate-300 focus-within:ring-2 focus-within:ring-emerald-500">
-                    <span className="flex items-center rounded-l-lg border-r border-slate-300 bg-slate-50 px-3 text-sm text-slate-500">
+                <label className="text-sm font-medium text-foreground">Guest Phone</label>
+                <div className="flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
+                    <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-3 text-sm text-muted-foreground">
                         {selectedCountry.dialCode}
                     </span>
                     <input
                         type="tel"
                         value={phone}
                         onChange={(e) => onPhoneChange(e.target.value)}
-                        className="w-full rounded-r-lg px-3 py-2 text-sm text-slate-700 outline-none"
+                        className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
                     />
                 </div>
             </div>

@@ -113,24 +113,24 @@ function BookingLayout() {
     }, [currentPage, totalPages])
 
     if (!id) {
-        return <div className="p-4 text-slate-500">No property selected.</div>
+        return <div className="p-4 text-muted-foreground">No property selected.</div>
     }
 
     return (
-    <div className="flex h-full flex-col bg-white">
+    <div className="flex h-full flex-col bg-card">
 
         <div className="shrink-0 flex flex-wrap items-end justify-between gap-4 p-4 sm:p-5">
 
             <div className="flex flex-wrap items-end gap-3">
                     <div className="w-full space-y-1 sm:w-auto">
-                        <div className="flex h-10 items-center gap-2 bg-white px-3 shadow-sm focus-within:border-emerald-500">
-                            <Search className="h-4 w-4 shrink-0 text-slate-400" />
+                        <div className="flex h-10 items-center gap-2 bg-card px-3 shadow-sm focus-within:border-ring">
+                            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Search..."
-                                className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400 sm:w-64"
+                                className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground sm:w-64"
                             />
                         </div>
                     </div>
@@ -139,7 +139,7 @@ function BookingLayout() {
                         <select
                             value={statusFilter}
                             onChange={(e) => setStatusFilter(e.target.value)}
-                            className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                            className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
                         >
                             <option value="All">All</option>
                             <option value="Confirmed">Confirmed</option>
@@ -152,7 +152,7 @@ function BookingLayout() {
                         <select
                             value={sourceFilter}
                             onChange={(e) => setSourceFilter(e.target.value)}
-                            className="h-10 bg-white px-5 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                            className="h-10 bg-card px-5 text-sm text-foreground shadow-sm outline-none focus:border-ring"
                         >
                             <option value="All">All</option>
                             <option value="Manual">Manual</option>
@@ -165,14 +165,14 @@ function BookingLayout() {
                 <button
                     type="button"
                     onClick={() => navigate(`/properties/${id}/bookings/new`)}
-                    className=" bg-emerald-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600"
+                    className=" bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
                 >
                     + New Booking
                 </button>
 
         </div>
 
-        <div className="flex-1 min-h-0 overflow-hidden border border-slate-200 bg-white shadow-sm">
+        <div className="flex-1 min-h-0 overflow-hidden border border-border bg-card shadow-sm">
             <Outlet
                 context={{
                     loading,

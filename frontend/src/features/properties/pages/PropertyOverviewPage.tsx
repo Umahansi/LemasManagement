@@ -92,7 +92,7 @@ function PropertyOverviewPage() {
     }, [property])
 
     if (!property) {
-        return <div className="p-6 text-sm text-slate-500">Property not found.</div>
+        return <div className="p-6 text-sm text-muted-foreground">Property not found.</div>
     }
 
     const coverImage = coverImageOverride ?? property.coverImage
@@ -237,7 +237,7 @@ function PropertyOverviewPage() {
             {/* Hero - height controlled here (h-[380px]/sm:h-[480px] below). No overflow-hidden:
                 the availability card's date-range popover is absolutely positioned and needs to
                 escape the hero's bounds to render below it uncropped. */}
-            <div className="relative h-[380px] w-full bg-slate-900 sm:h-[480px]">
+            <div className="relative h-[380px] w-full bg-foreground sm:h-[480px]">
                 {coverImage ? (
                     <img
                         src={coverImage}
@@ -247,8 +247,8 @@ function PropertyOverviewPage() {
                         className={['h-full w-full object-cover', admin ? 'cursor-crosshair' : ''].join(' ')}
                     />
                 ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200">
-                        <Building2 className="h-12 w-12 text-slate-300" />
+                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-muted to-border">
+                        <Building2 className="h-12 w-12 text-muted-foreground" />
                     </div>
                 )}
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
@@ -263,8 +263,8 @@ function PropertyOverviewPage() {
                         </p>
                     </div>
                     <div className="w-full sm:w-auto">
-                        <div className="rounded-xl border border-white/30 bg-white/95 p-4 shadow-lg backdrop-blur-sm">
-                            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Check availability</p>
+                        <div className="rounded-xl border border-border/30 bg-card/95 p-4 shadow-lg backdrop-blur-sm">
+                            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Check availability</p>
                             <div className="mt-3 flex flex-wrap items-center gap-3">
                                 <DateRangeCalendar
                                     checkIn={checkInDate}
@@ -279,7 +279,7 @@ function PropertyOverviewPage() {
                                     type="button"
                                     onClick={handleCheckAvailability}
                                     disabled={checkingAvailability}
-                                    className="flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                                    className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
                                 >
                                     <CalendarCheck className="h-4 w-4" />
                                     {checkingAvailability ? 'Checking...' : 'Check Now'}
@@ -288,15 +288,15 @@ function PropertyOverviewPage() {
                                     <button
                                         type="button"
                                         onClick={handleClearAvailability}
-                                        className="text-sm font-medium text-slate-500 hover:text-slate-700"
+                                        className="text-sm font-medium text-muted-foreground hover:text-foreground"
                                     >
                                         Clear
                                     </button>
                                 )}
                             </div>
-                            {availabilityError && <p className="mt-2 text-sm text-red-600">{availabilityError}</p>}
+                            {availabilityError && <p className="mt-2 text-sm text-destructive">{availabilityError}</p>}
                             {availability && !availabilityError && (
-                                <p className="mt-2 text-sm text-slate-600">
+                                <p className="mt-2 text-sm text-muted-foreground">
                                     {displayedUnits.length} of {units.length} units available for the selected dates.
                                 </p>
                             )}
@@ -310,7 +310,7 @@ function PropertyOverviewPage() {
                     </p>
                 )}
                 {admin && (
-                    <label className="absolute right-4 top-4 flex cursor-pointer items-center gap-1.5 rounded-lg bg-white/90 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-white">
+                    <label className="absolute right-4 top-4 flex cursor-pointer items-center gap-1.5 rounded-lg bg-card/90 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm hover:bg-card">
                         <Camera className="h-3.5 w-3.5" />
                         {coverImageUploading ? 'Uploading...' : 'Change cover image'}
                         <input
@@ -323,44 +323,44 @@ function PropertyOverviewPage() {
                     </label>
                 )}
             </div>
-            {coverImageError && <p className="mx-4 mt-2 text-sm text-red-600">{coverImageError}</p>}
+            {coverImageError && <p className="mx-4 mt-2 text-sm text-destructive">{coverImageError}</p>}
 
             <div className="p-6">
 
                 {property.description && (
-                    <div className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
-                        <p className="text-sm font-semibold text-slate-900">Description</p>
-                        <p className="mt-2 text-sm leading-6 text-slate-600">{property.description}</p>
+                    <div className="mt-6 rounded-xl border border-border bg-card p-5">
+                        <p className="text-sm font-semibold text-foreground">Description</p>
+                        <p className="mt-2 text-sm leading-6 text-muted-foreground">{property.description}</p>
                     </div>
                 )}
 
                 {/* Units - always visible; admin gets management controls, staff sees read-only */}
-                <div className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
-                    <p className="text-sm font-semibold text-slate-900">Available Units</p>
+                <div className="mt-6 rounded-xl border border-border bg-card p-5">
+                    <p className="text-sm font-semibold text-foreground">Available Units</p>
 
                     {unitsLoading ? (
-                        <p className="mt-3 text-sm text-slate-400">Loading units...</p>
+                        <p className="mt-3 text-sm text-muted-foreground">Loading units...</p>
                     ) : checkingAvailability ? (
-                        <p className="mt-3 flex items-center gap-2 text-sm text-slate-400">
-                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-500" />
+                        <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-muted border-t-primary" />
                             Checking availability...
                         </p>
                     ) : units.length === 0 ? (
-                        <p className="mt-3 text-sm text-slate-400">No units yet{admin ? ' - add one below.' : '.'}</p>
+                        <p className="mt-3 text-sm text-muted-foreground">No units yet{admin ? ' - add one below.' : '.'}</p>
                     ) : displayedUnits.length === 0 ? (
-                        <p className="mt-3 text-sm text-slate-400">No units available for the selected dates.</p>
+                        <p className="mt-3 text-sm text-muted-foreground">No units available for the selected dates.</p>
                     ) : (
                         <ul className="mt-3 space-y-2">
                             {displayedUnits.map((unit) => (
                                 <li
                                     key={unit._id}
-                                    className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                                    className="flex flex-col gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm"
                                 >
                                     <div className="flex items-center justify-between gap-2">
-                                        <span className="font-medium text-slate-800">
+                                        <span className="font-medium text-foreground">
                                             {unit.name}
                                             {(unit.type || unit.capacity || unit.pricePerNight) && (
-                                                <span className="ml-2 text-xs font-normal text-slate-500">
+                                                <span className="ml-2 text-xs font-normal text-muted-foreground">
                                                     {unit.type ?? null}
                                                     {unit.type && unit.capacity ? ' · ' : null}
                                                     {unit.capacity ? `${unit.capacity} guests` : null}
@@ -402,12 +402,12 @@ function PropertyOverviewPage() {
                                                 readOnly
                                                 value={unitExportUrl(unit._id)}
                                                 onFocus={(e) => e.target.select()}
-                                                className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 outline-none"
+                                                className="w-full min-w-0 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground outline-none"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => handleCopyUnitUrl(unit._id)}
-                                                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                                                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground shadow-sm hover:border-ring"
                                             >
                                                 {copiedUnitId === unit._id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                                                 {copiedUnitId === unit._id ? 'Copied' : 'Copy'}
@@ -420,7 +420,7 @@ function PropertyOverviewPage() {
                     )}
 
                     {unitsError && (
-                        <p className="mt-3 text-sm text-red-600">{unitsError}</p>
+                        <p className="mt-3 text-sm text-destructive">{unitsError}</p>
                     )}
 
                     {admin && (
@@ -430,12 +430,12 @@ function PropertyOverviewPage() {
                                     value={newUnitName}
                                     onChange={(e) => setNewUnitName(e.target.value)}
                                     placeholder="Unit name (e.g. Cabana 3)"
-                                    className="w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500"
+                                    className="w-full min-w-0 rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                                 />
                                 <button
                                     type="button"
                                     onClick={handleAddUnit}
-                                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground shadow-sm hover:border-ring"
                                 >
                                     <Plus className="h-4 w-4" />
                                     Add
@@ -448,12 +448,12 @@ function PropertyOverviewPage() {
                                     value={bulkCount}
                                     onChange={(e) => setBulkCount(e.target.value)}
                                     placeholder="Count"
-                                    className="w-24 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500"
+                                    className="w-24 rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                                 />
                                 <button
                                     type="button"
                                     onClick={handleAddBulk}
-                                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground shadow-sm hover:border-ring"
                                 >
                                     Add Multiple
                                 </button>
@@ -463,9 +463,9 @@ function PropertyOverviewPage() {
                 </div>
 
                 {admin && (
-                <div className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
-                    <p className="text-sm font-semibold text-slate-900">Booking.com Calendar Sync</p>
-                    <p className="mt-2 text-sm leading-6 text-slate-600">
+                <div className="mt-6 rounded-xl border border-border bg-card p-5">
+                    <p className="text-sm font-semibold text-foreground">Booking.com Calendar Sync</p>
+                    <p className="mt-2 text-sm leading-6 text-muted-foreground">
                         Paste this link into Booking.com's Extranet under <span className="font-medium">Rates &amp; Availability → Sync Calendars → Import calendar</span> so
                         manual bookings made here automatically block those dates on Booking.com. Booking.com re-checks this link every few hours, so updates aren't instant.
                     </p>
@@ -474,12 +474,12 @@ function PropertyOverviewPage() {
                             readOnly
                             value={exportUrl}
                             onFocus={(e) => e.target.select()}
-                            className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 outline-none"
+                            className="w-full min-w-0 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-foreground outline-none"
                         />
                         <button
                             type="button"
                             onClick={handleCopy}
-                            className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                            className="flex shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground shadow-sm hover:border-ring"
                         >
                             {copied ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
                             {copied ? 'Copied' : 'Copy'}
@@ -489,18 +489,18 @@ function PropertyOverviewPage() {
                 )}
 
                 {admin && (
-                <div className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
-                    <p className="text-sm font-semibold text-slate-900">Invoice Templates</p>
-                    <p className="mt-2 text-sm leading-6 text-slate-600">
+                <div className="mt-6 rounded-xl border border-border bg-card p-5">
+                    <p className="text-sm font-semibold text-foreground">Invoice Templates</p>
+                    <p className="mt-2 text-sm leading-6 text-muted-foreground">
                         Upload this property's own invoice/proforma PDF template for each currency it uses, then click on the
                         preview to mark where each field (guest name, dates, totals, etc.) goes. Invoices generate straight
                         from that mapping - no code changes needed for a new property or a new template layout.
                     </p>
 
-                    {templatesError && <p className="mt-3 text-sm text-red-600">{templatesError}</p>}
+                    {templatesError && <p className="mt-3 text-sm text-destructive">{templatesError}</p>}
 
                     {templatesLoading ? (
-                        <p className="mt-3 text-sm text-slate-400">Loading templates...</p>
+                        <p className="mt-3 text-sm text-muted-foreground">Loading templates...</p>
                     ) : (
                         <ul className="mt-4 space-y-2">
                             {TEMPLATE_SLOTS.map((slot) => {
@@ -512,12 +512,12 @@ function PropertyOverviewPage() {
                                 return (
                                     <li
                                         key={key}
-                                        className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between"
+                                        className="flex flex-col gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between"
                                     >
                                         <div>
-                                            <span className="font-medium text-slate-800">{slot.label}</span>
+                                            <span className="font-medium text-foreground">{slot.label}</span>
                                             {existing && (
-                                                <span className="ml-2 text-xs text-slate-500">
+                                                <span className="ml-2 text-xs text-muted-foreground">
                                                     {existing.fileName} &middot; {isMapped ? `${existing.fields.length} fields mapped` : 'not mapped yet'}
                                                 </span>
                                             )}
@@ -552,7 +552,7 @@ function PropertyOverviewPage() {
                                                 type="button"
                                                 disabled={isUploading}
                                                 onClick={() => fileInputRefs.current[key]?.click()}
-                                                className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:border-slate-400 disabled:opacity-50"
+                                                className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm hover:border-ring disabled:opacity-50"
                                             >
                                                 <Upload className="h-3.5 w-3.5" />
                                                 {isUploading ? 'Uploading...' : existing ? 'Replace' : 'Upload'}

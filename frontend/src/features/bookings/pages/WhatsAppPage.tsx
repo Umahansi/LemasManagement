@@ -105,15 +105,15 @@ function WhatsAppPage() {
 
     if (!invoice) {
         return (
-            <div className="bg-white p-4 space-y-6 sm:p-6">
+            <div className="bg-card p-4 space-y-6 sm:p-6">
                 <Timeline steps={timelineSteps} />
-                <div className="rounded-lg border border-slate-200 p-4 text-center text-sm text-slate-500 sm:p-6">
+                <div className="rounded-lg border border-border p-4 text-center text-sm text-muted-foreground sm:p-6">
                     No booking data found for WhatsApp handoff.
                     <div className="mt-4">
                         <button
                             type="button"
                             onClick={() => navigate(id ? `/properties/${id}/bookings` : '/bookings')}
-                            className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600"
+                            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
                         >
                             Back to Bookings
                         </button>
@@ -124,32 +124,32 @@ function WhatsAppPage() {
     }
 
     return (
-        <div className="flex h-full flex-col bg-white p-4 space-y-6 w-full sm:p-6">
+        <div className="flex h-full flex-col bg-card p-4 space-y-6 w-full sm:p-6">
             <Timeline steps={timelineSteps} />
 
             <div className="flex min-h-[60vh] items-center justify-center">
-                <div className="w-full max-w-xl rounded-2xl border border-emerald-100 bg-white p-6 text-center shadow-[0_20px_60px_rgba(15,23,42,0.08)] sm:p-8">
-                    <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                <div className="w-full max-w-xl rounded-2xl border border-border bg-card p-6 text-center shadow-[0_20px_60px_rgba(15,23,42,0.08)] sm:p-8">
+                    <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-accent text-accent-foreground">
                         <CheckCircle2 className="h-8 w-8" />
                     </div>
 
-                    <h1 className="mt-5 text-2xl font-semibold text-slate-900">
+                    <h1 className="mt-5 text-2xl font-semibold text-foreground">
                         {hasOpenedGuestChat ? 'Invoice sent to guest via WhatsApp' : 'Opening WhatsApp'}
                     </h1>
-                    <p className="mt-3 text-sm leading-6 text-slate-600">
+                    <p className="mt-3 text-sm leading-6 text-muted-foreground">
                         {hasOpenedGuestChat
                             ? 'Want to inform the internal operations team about this upcoming booking?'
                             : 'Please wait while the guest message opens in a new tab.'}
                     </p>
 
                     {messageError && (
-                        <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                        <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                             {messageError}
                         </div>
                     )}
 
                     {hasCopiedMessage && (
-                        <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+                        <div className="mt-4 rounded-lg border border-accent bg-accent px-4 py-3 text-sm text-accent-foreground">
                             Message copied! Paste it into your WhatsApp group.
                         </div>
                     )}
@@ -161,7 +161,7 @@ function WhatsAppPage() {
                             type="button"
                             onClick={() => void copyInternalMessage('copy')}
                             disabled={!hasOpenedGuestChat}
-                            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-5 py-3 text-sm font-semibold text-foreground shadow-sm hover:border-ring disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <Send className="h-4 w-4" />
                             {copiedButton === 'copy' ? 'Copied' : 'Copy Message'}

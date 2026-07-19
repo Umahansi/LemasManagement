@@ -22,11 +22,11 @@ function Pagination({
     return (
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-5">
             <div className="flex items-center gap-3">
-                <span className="text-sm text-slate-600">Items per page</span>
+                <span className="text-sm text-muted-foreground">Items per page</span>
                 <select
                     value={itemsPerPage}
                     onChange={(e) => onItemsPerPageChange(Number(e.target.value))}
-                    className="h-10 bg-white px-3 text-sm text-slate-700 shadow-sm outline-none focus:border-emerald-500"
+                    className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
                 >
                     {itemsPerPageOptions.map((option) => (
                         <option key={option} value={option}>{option}</option>
@@ -39,7 +39,7 @@ function Pagination({
                     type="button"
                     onClick={() => onPageChange(Math.max(1, currentPage - 1))}
                     disabled={currentPage === 1}
-                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground shadow-sm hover:border-ring disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     <ChevronLeft className="h-4 w-4" />
                     <span className="hidden sm:inline">Previous</span>
@@ -54,8 +54,8 @@ function Pagination({
                             className={[
                                 'h-10 min-w-10 shrink-0 rounded-lg px-3 text-sm font-medium shadow-sm',
                                 page === currentPage
-                                    ? 'bg-emerald-500 text-white'
-                                    : 'border border-slate-300 bg-white text-slate-700 hover:border-slate-400',
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'border border-border bg-card text-foreground hover:border-ring',
                             ].join(' ')}
                         >
                             {page}
@@ -67,14 +67,14 @@ function Pagination({
                     type="button"
                     onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
                     disabled={currentPage === totalPages}
-                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground shadow-sm hover:border-ring disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     <span className="hidden sm:inline">Next</span>
                     <ChevronRight className="h-4 w-4" />
                 </button>
             </div>
 
-            <div className="text-sm text-slate-600">
+            <div className="text-sm text-muted-foreground">
                 {totalItems === 0
                     ? '0-0 of 0 items'
                     : `${(currentPage - 1) * itemsPerPage + 1}-${Math.min(currentPage * itemsPerPage, totalItems)} of ${totalItems} items`}

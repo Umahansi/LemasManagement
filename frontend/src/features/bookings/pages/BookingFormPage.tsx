@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
-import { CalendarClock, Users, CalendarDays, Lock } from 'lucide-react';
-import { createBooking, getBookings } from '../services/bookingService';
+import { CalendarClock, Users, CalendarDays, Lock, Trash2 } from 'lucide-react';
+import { createBooking, deleteBooking, getBooking, getBookings, updateBooking } from '../services/bookingService';
 import { getProperties } from '../../properties/services/propertyService';
 import { getUnits, type Unit } from '../../properties/services/unitService';
 import CountryPhoneField from '../components/CountryPhoneField';
@@ -69,8 +69,16 @@ function BookingFormPage() {
     const [units, setUnits] = useState<Unit[]>([]);
     const [unitsLoading, setUnitsLoading] = useState(false);
     const navigate = useNavigate();
-    const { id } = useParams();
+    const { id, bookingId } = useParams();
     const isPropertyLocked = Boolean(id);
+    const isEditMode = Boolean(bookingId);
+    // While an existing booking's unitId is being restored, holds that value
+    // (possibly '') until the property's units have finished loading and it
+    // can actually be applied - otherwise the "clear unit on property change"
+    // and "auto-select the sole unit" effects below would stomp it first.
+    const [pendingUnitId, setPendingUnitId] = useState<string | null>(null);
+    const [bookingLoading, setBookingLoading] = useState(isEditMode);
+    const [deleting, setDeleting] = useState(false);
 
     useEffect(() => {
         const load = async () => {
@@ -90,11 +98,60 @@ function BookingFormPage() {
     }, [id]);
 
     useEffect(() => {
+        if (!bookingId) return;
+        let cancelled = false;
+
+        const loadBooking = async () => {
+            setBookingLoading(true);
+            const booking = await getBooking(bookingId);
+            if (cancelled) return;
+
+            const country = countries.find((c) => c.code === booking.guestCountry)
+                ?? countries.find((c) => c.code === DEFAULT_COUNTRY_CODE)!;
+            const rawPhone: string = booking.guestPhone ?? '';
+            const localPhone = rawPhone.startsWith(country.dialCode)
+                ? rawPhone.slice(country.dialCode.length).trim()
+                : rawPhone;
+
+            setForm({
+                propertyId: booking.propertyId ?? '',
+                unitId: '',
+                guestName: booking.guestName ?? '',
+                guestEmail: booking.guestEmail ?? '',
+                guestCountry: booking.guestCountry || DEFAULT_COUNTRY_CODE,
+                guestPhone: localPhone,
+                guests: booking.guests !== undefined && booking.guests !== null ? String(booking.guests) : '',
+                checkIn: booking.checkIn ? String(booking.checkIn).slice(0, 10) : '',
+                checkOut: booking.checkOut ? String(booking.checkOut).slice(0, 10) : '',
+                pricePerNight: booking.pricePerNight !== undefined && booking.pricePerNight !== null ? String(booking.pricePerNight) : '',
+                currency: booking.currency || DEFAULT_CURRENCY_CODE,
+                source: booking.source || 'Manual',
+                status: booking.status || 'Confirmed',
+                advancePayment: booking.advancePayment !== undefined && booking.advancePayment !== null ? String(booking.advancePayment) : '',
+                advancePaymentDate: booking.advancePaymentDate ? String(booking.advancePaymentDate).slice(0, 10) : '',
+                notes: booking.notes || '',
+            });
+            // Applied once the relevant property's units have loaded - see the
+            // pendingUnitId effect below.
+            setPendingUnitId(booking.unitId ?? '');
+            setBookingLoading(false);
+        };
+
+        loadBooking();
+        return () => {
+            cancelled = true;
+        };
+    }, [bookingId]);
+
+    useEffect(() => {
+        // Don't clobber the booking's saved currency while it's still being
+        // restored (pendingUnitId is non-null until that finishes).
+        if (pendingUnitId !== null) return;
         setForm((prev) => ({
             ...prev,
             currency: prev.guestCountry === DEFAULT_COUNTRY_CODE ? DEFAULT_CURRENCY_CODE : 'USD',
         }));
-    }, [form.guestCountry]);
+    }, [form.guestCountry, pendingUnitId]);
 
     const relevantPropertyId = id ?? form.propertyId;
 
@@ -135,11 +192,21 @@ function BookingFormPage() {
     const activeUnits = useMemo(() => units.filter((u) => u.status === 'Active'), [units]);
 
     useEffect(() => {
+        if (pendingUnitId !== null) return; // let the edit-mode restore below win instead
         if (activeUnits.length === 1 && !form.unitId) {
             setForm((prev) => ({ ...prev, unitId: activeUnits[0]._id }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeUnits]);
+    }, [activeUnits, pendingUnitId]);
+
+    // Restores the booking's original unit once its property's units have
+    // actually finished loading - runs after the effects above so it wins if
+    // they also touched form.unitId in the same flush.
+    useEffect(() => {
+        if (pendingUnitId === null || unitsLoading) return;
+        setForm((prev) => ({ ...prev, unitId: pendingUnitId }));
+        setPendingUnitId(null);
+    }, [pendingUnitId, unitsLoading]);
 
     const sortedBookings = useMemo(
         () => [...existingBookings].sort((a, b) => new Date(a.checkIn).getTime() - new Date(b.checkIn).getTime()),
@@ -213,7 +280,7 @@ function BookingFormPage() {
     const isAdvanceUnlocked = form.status === 'Confirmed';
 
     const timelineSteps: TimelineStep[] = [
-        { label: 'Create Booking', subLabel: 'In Progress', state: 'current' },
+        { label: isEditMode ? 'Edit Booking' : 'Create Booking', subLabel: 'In Progress', state: 'current' },
         { label: form.status === 'Confirmed' ? 'Create Invoice' : 'Create Proforma Invoice', state: 'upcoming' },
         { label: 'Send to WhatsApp', state: 'upcoming' },
     ];
@@ -238,26 +305,34 @@ function BookingFormPage() {
         const advancePaymentDateValue = isAdvanceUnlocked && form.advancePaymentDate ? form.advancePaymentDate : undefined;
         const selectedUnitName = units.find((u) => u._id === form.unitId)?.name ?? '';
 
+        const payload = {
+            propertyId: form.propertyId,
+            unitId: form.unitId || undefined,
+            guestName: form.guestName,
+            guestEmail: form.guestEmail,
+            guestCountry: form.guestCountry,
+            guestPhone: fullGuestPhone,
+            guests: form.guests ? Number(form.guests) : undefined,
+            checkIn: form.checkIn,
+            checkOut: form.checkOut,
+            pricePerNight: form.pricePerNight ? Number(form.pricePerNight) : undefined,
+            currency: form.currency,
+            source: form.source,
+            status: form.status,
+            advancePayment: advancePaymentValue,
+            advancePaymentDate: advancePaymentDateValue,
+            notes: form.notes,
+            totalPrice: subtotal,
+        };
+
         try {
-            const createdBooking = await createBooking({
-                propertyId: form.propertyId,
-                unitId: form.unitId || undefined,
-                guestName: form.guestName,
-                guestEmail: form.guestEmail,
-                guestCountry: form.guestCountry,
-                guestPhone: fullGuestPhone,
-                guests: form.guests ? Number(form.guests) : undefined,
-                checkIn: form.checkIn,
-                checkOut: form.checkOut,
-                pricePerNight: form.pricePerNight ? Number(form.pricePerNight) : undefined,
-                currency: form.currency,
-                source: form.source,
-                status: form.status,
-                advancePayment: advancePaymentValue,
-                advancePaymentDate: advancePaymentDateValue,
-                notes: form.notes,
-                totalPrice: subtotal,
-            });
+            if (isEditMode && bookingId) {
+                await updateBooking(bookingId, payload);
+                navigate(id ? `/properties/${id}/bookings` : '/bookings');
+                return;
+            }
+
+            const createdBooking = await createBooking(payload);
 
             const invoicePath = id
                 ? `/properties/${id}/bookings/${createdBooking._id}/invoice`
@@ -291,17 +366,31 @@ function BookingFormPage() {
             if (axios.isAxiosError(error) && error.response?.status === 409) {
                 setMessage({ type: 'error', text: error.response.data?.message ?? 'This unit is already booked for those dates.' });
             } else {
-                setMessage({ type: 'error', text: 'Error creating booking. Please try again.' });
+                setMessage({ type: 'error', text: `Error ${isEditMode ? 'updating' : 'creating'} booking. Please try again.` });
             }
         } finally {
             setSubmitting(false);
         }
     };
 
-    if (loading) return <div className="p-4 text-slate-500">Loading bookings...</div>;
+    const handleDelete = async () => {
+        if (!bookingId) return;
+        if (!window.confirm('Delete this booking? This cannot be undone.')) return;
+
+        setDeleting(true);
+        try {
+            await deleteBooking(bookingId);
+            navigate(id ? `/properties/${id}/bookings` : '/bookings');
+        } catch (error) {
+            setMessage({ type: 'error', text: 'Error deleting booking. Please try again.' });
+            setDeleting(false);
+        }
+    };
+
+    if (loading || bookingLoading) return <div className="p-4 text-muted-foreground">Loading bookings...</div>;
 
     return (
-        <div className="bg-white px-4 py-3 space-y-6 w-full sm:px-6">
+        <div className="bg-card px-4 py-3 space-y-6 w-full sm:px-6">
             <Timeline steps={timelineSteps} />
 
             {message && (
@@ -318,12 +407,12 @@ function BookingFormPage() {
             )}
 
             <div className="flex flex-col xl:flex-row gap-6 w-full">
-                <form onSubmit={handleSubmit} className="flex-1 min-w-0 border border-slate-200 p-6 space-y-4">
+                <form onSubmit={handleSubmit} className="flex-1 min-w-0 border border-border p-6 space-y-4">
                     <div className="space-y-1">
-                        <label className="text-sm font-medium text-slate-700">Property</label>
+                        <label className="text-sm font-medium text-foreground">Property</label>
                         {isPropertyLocked ? (
-                            <div className="flex items-center gap-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                                <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                            <div className="flex items-center gap-2 w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
+                                <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                                 {selectedProperty?.title ?? 'Loading property...'}
                             </div>
                         ) : (
@@ -331,7 +420,7 @@ function BookingFormPage() {
                                 value={form.propertyId}
                                 onChange={(e) => handleChange('propertyId', e.target.value)}
                                 required
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             >
                                 <option value="">Select a property</option>
                                 {properties.map((p) => (
@@ -344,13 +433,13 @@ function BookingFormPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         {unitsRequired && (
                             <div className="space-y-1">
-                                <label className="text-sm font-medium text-slate-700">Unit *</label>
+                                <label className="text-sm font-medium text-foreground">Unit *</label>
                                 <select
                                     value={form.unitId}
                                     onChange={(e) => handleChange('unitId', e.target.value)}
                                     required
                                     disabled={!relevantPropertyId || unitsLoading}
-                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                                    className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                                 >
                                     <option value="">
                                         {!relevantPropertyId ? 'Select a property first' : unitsLoading ? 'Loading units...' : activeUnits.length === 0 ? 'No units available' : 'Select a unit'}
@@ -363,23 +452,23 @@ function BookingFormPage() {
                         )}
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Guest Name *</label>
+                            <label className="text-sm font-medium text-foreground">Guest Name *</label>
                             <input
                                 type="text"
                                 value={form.guestName}
                                 onChange={(e) => handleChange('guestName', e.target.value)}
                                 required
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Guest Email</label>
+                            <label className="text-sm font-medium text-foreground">Guest Email</label>
                             <input
                                 type="email"
                                 value={form.guestEmail}
                                 onChange={(e) => handleChange('guestEmail', e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
 
@@ -391,45 +480,45 @@ function BookingFormPage() {
                         />
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Number of Guests</label>
+                            <label className="text-sm font-medium text-foreground">Number of Guests</label>
                             <input
                                 type="number"
                                 min={1}
                                 value={form.guests}
                                 onChange={(e) => handleChange('guests', e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Check In *</label>
+                            <label className="text-sm font-medium text-foreground">Check In *</label>
                             <input
                                 type="date"
                                 value={form.checkIn}
                                 onChange={(e) => handleChange('checkIn', e.target.value)}
                                 required
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Check Out *</label>
+                            <label className="text-sm font-medium text-foreground">Check Out *</label>
                             <input
                                 type="date"
                                 value={form.checkOut}
                                 onChange={(e) => handleChange('checkOut', e.target.value)}
                                 required
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Price per Night</label>
-                            <div className="flex rounded-lg border border-slate-300 focus-within:ring-2 focus-within:ring-emerald-500">
+                            <label className="text-sm font-medium text-foreground">Price per Night</label>
+                            <div className="flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
                                 <select
                                     value={form.currency}
                                     onChange={(e) => handleChange('currency', e.target.value)}
-                                    className="rounded-l-lg border-r border-slate-300 bg-slate-50 px-2 text-sm text-slate-600 outline-none"
+                                    className="rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground outline-none"
                                 >
                                     {currencies.map((c) => (
                                         <option key={c.code} value={c.code}>{c.code}</option>
@@ -441,17 +530,17 @@ function BookingFormPage() {
                                     step="0.01"
                                     value={form.pricePerNight}
                                     onChange={(e) => handleChange('pricePerNight', e.target.value)}
-                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-slate-700 outline-none"
+                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
                                 />
                             </div>
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Source</label>
+                            <label className="text-sm font-medium text-foreground">Source</label>
                             <select
                                 value={form.source}
                                 onChange={(e) => handleChange('source', e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             >
                                 <option value="Manual">Manual</option>
                                 <option value="Booking.com">Booking.com</option>
@@ -461,11 +550,11 @@ function BookingFormPage() {
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Status</label>
+                            <label className="text-sm font-medium text-foreground">Status</label>
                             <select
                                 value={form.status}
                                 onChange={(e) => handleChange('status', e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             >
                                 <option value="Confirmed">Confirmed</option>
                                 <option value="Pending">Pending</option>
@@ -473,14 +562,14 @@ function BookingFormPage() {
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Advance Payment</label>
+                            <label className="text-sm font-medium text-foreground">Advance Payment</label>
                             <div
                                 className={[
-                                    'flex rounded-lg border border-slate-300 focus-within:ring-2 focus-within:ring-emerald-500',
-                                    !isAdvanceUnlocked ? 'bg-slate-100' : '',
+                                    'flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring',
+                                    !isAdvanceUnlocked ? "bg-muted" : "",
                                 ].join(' ')}
                             >
-                                <span className="flex items-center rounded-l-lg border-r border-slate-300 bg-slate-50 px-2 text-sm text-slate-600">
+                                <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground">
                                     {form.currency}
                                 </span>
                                 <input
@@ -490,71 +579,82 @@ function BookingFormPage() {
                                     disabled={!isAdvanceUnlocked}
                                     value={form.advancePayment}
                                     onChange={(e) => handleChange('advancePayment', e.target.value)}
-                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-slate-700 outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                                 />
                             </div>
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-slate-700">Advance Payment Date</label>
+                            <label className="text-sm font-medium text-foreground">Advance Payment Date</label>
                             <input
                                 type="date"
                                 disabled={!isAdvanceUnlocked}
                                 value={form.advancePaymentDate}
                                 onChange={(e) => handleChange('advancePaymentDate', e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                             />
                         </div>
                     </div>
 
                     <div className="space-y-1">
-                        <label className="text-sm font-medium text-slate-700">Special Notes</label>
+                        <label className="text-sm font-medium text-foreground">Special Notes</label>
                         <textarea
                             value={form.notes}
                             onChange={(e) => handleChange('notes', e.target.value)}
                             rows={2}
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                         />
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex items-center justify-end gap-3">
+                        {isEditMode && (
+                            <button
+                                type="button"
+                                onClick={handleDelete}
+                                disabled={deleting || submitting}
+                                className="flex items-center gap-1.5 rounded-lg border border-destructive px-4 py-2 text-sm font-semibold text-destructive shadow-sm hover:bg-destructive/10 disabled:opacity-50"
+                            >
+                                <Trash2 className="h-4 w-4" />
+                                {deleting ? 'Deleting...' : 'Delete Booking'}
+                            </button>
+                        )}
                         <button
                             type="submit"
-                            disabled={submitting}
-                            className="rounded-lg bg-emerald-500 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-600 disabled:opacity-50"
+                            disabled={submitting || deleting}
+                            className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
                         >
-                            {submitting ? 'Creating...' : 'Create Booking'}
+                            {submitting ? (isEditMode ? 'Saving...' : 'Creating...') : isEditMode ? 'Save Changes' : 'Create Booking'}
                         </button>
                     </div>
                 </form>
 
                 <aside className="w-full xl:w-72 shrink-0 space-y-4">
-                    <div className=" border border-slate-200 p-4 space-y-3">
-                        <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                            <CalendarClock className="h-4 w-4 text-slate-400" />
+                    <div className=" border border-border p-4 space-y-3">
+                        <p className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                            <CalendarClock className="h-4 w-4 text-muted-foreground" />
                             Upcoming Bookings
                         </p>
 
                         {!relevantPropertyId ? (
-                            <p className="text-xs text-slate-400">Select a property to see its bookings.</p>
+                            <p className="text-xs text-muted-foreground">Select a property to see its bookings.</p>
                         ) : bookingsLoading ? (
-                            <p className="text-xs text-slate-400">Loading...</p>
+                            <p className="text-xs text-muted-foreground">Loading...</p>
                         ) : sortedBookings.length === 0 ? (
-                            <p className="text-xs text-slate-400">No bookings yet for this property.</p>
+                            <p className="text-xs text-muted-foreground">No bookings yet for this property.</p>
                         ) : (
                             <ul className="space-y-2 max-h-64 overflow-y-auto pr-1">
                                 {sortedBookings.slice(0, 5).map((booking) => (
                                     <li key={booking._id} className="flex items-center justify-between gap-2 text-xs">
                                         <div className="min-w-0">
-                                            <p className="truncate font-medium text-slate-700">{booking.guestName}</p>
-                                            <p className="text-slate-400">
+                                            <p className="truncate font-medium text-foreground">{booking.guestName}</p>
+                                            <p className="text-muted-foreground">
                                                 {formatDate(booking.checkIn)} - {formatDate(booking.checkOut)}
                                             </p>
                                         </div>
                                         <span
                                             className={[
                                                 'shrink-0 rounded-full px-2 py-0.5 font-medium',
-                                                statusStyles[booking.status] ?? 'bg-slate-100 text-slate-600',
+                                                statusStyles[booking.status] ?? 'bg-muted text-muted-foreground',
                                             ].join(' ')}
                                         >
                                             {booking.status}
@@ -564,32 +664,32 @@ function BookingFormPage() {
                             </ul>
                         )}
                         {sortedBookings.length > 6 && (
-                            <p className="text-xs text-slate-400">+{sortedBookings.length - 6} more</p>
+                            <p className="text-xs text-muted-foreground">+{sortedBookings.length - 6} more</p>
                         )}
                     </div>
 
-                    <div className="rounded-lg border border-slate-200 p-4 space-y-3">
-                        <p className="text-sm font-semibold text-slate-900">Booking Summary</p>
+                    <div className="rounded-lg border border-border p-4 space-y-3">
+                        <p className="text-sm font-semibold text-foreground">Booking Summary</p>
 
-                        <div className="flex items-center justify-between text-sm text-slate-600">
-                            <span className="flex items-center gap-1.5"><CalendarDays className="h-4 w-4 text-slate-400" /> Nights</span>
+                        <div className="flex items-center justify-between text-sm text-muted-foreground">
+                            <span className="flex items-center gap-1.5"><CalendarDays className="h-4 w-4 text-muted-foreground" /> Nights</span>
                             <span>{nights || '-'}</span>
                         </div>
-                        <div className="flex items-center justify-between text-sm text-slate-600">
-                            <span className="flex items-center gap-1.5"><Users className="h-4 w-4 text-slate-400" /> Guests</span>
+                        <div className="flex items-center justify-between text-sm text-muted-foreground">
+                            <span className="flex items-center gap-1.5"><Users className="h-4 w-4 text-muted-foreground" /> Guests</span>
                             <span>{form.guests || '-'}</span>
                         </div>
 
-                        <div className="border-t border-slate-100 pt-3 space-y-1.5">
-                            <div className="flex items-center justify-between text-xs text-slate-400">
+                        <div className="border-t border-border pt-3 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
                                 <span>Subtotal ({form.pricePerNight} x {nights})</span>
                                 <span>{currencySymbol} {subtotal.toFixed(2)}</span>
                             </div>
-                            <div className="flex items-center justify-between text-xs text-slate-400">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
                                 <span>Advance Payment</span>
                                 <span>{advancePaymentAmount > 0 ? `- ${currencySymbol} ${advancePaymentAmount.toFixed(2)}` : '-'}</span>
                             </div>
-                            <div className="flex items-center justify-between text-sm font-semibold text-slate-900">
+                            <div className="flex items-center justify-between text-sm font-semibold text-foreground">
                                 <span>Balance Due</span>
                                 <span className="text-emerald-600">{currencySymbol} {balanceDue.toFixed(2)}</span>
                             </div>

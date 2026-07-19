@@ -15,7 +15,7 @@ type UnitRow = {
 const emptyRow = (name = '', type = ''): UnitRow => ({ name, type, pricePerNight: '', icalUrl: '' })
 
 const inputClass =
-    'mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500 disabled:bg-slate-50 disabled:text-slate-400'
+    'mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring disabled:bg-muted disabled:text-muted-foreground'
 
 function NewPropertyPage() {
     const navigate = useNavigate()
@@ -167,33 +167,33 @@ function NewPropertyPage() {
 
     return (
         <div className="mx-auto max-w-5xl p-6">
-            <h1 className="text-xl font-semibold text-slate-900">New Property</h1>
-            <p className="mt-1 text-sm text-slate-500">
+            <h1 className="text-xl font-semibold text-foreground">New Property</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
                 After creating the property, you'll be able to upload its invoice/proforma template PDFs and map their
                 fields from the property's overview page.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-                    <p className="text-sm font-semibold text-slate-900">Property Details</p>
+                <div className="space-y-4 rounded-xl border border-border bg-card p-5">
+                    <p className="text-sm font-semibold text-foreground">Property Details</p>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Name</label>
+                        <label className="text-sm font-medium text-foreground">Name</label>
                         <input value={name} onChange={(e) => setName(e.target.value)} className={inputClass} />
                     </div>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Location</label>
+                        <label className="text-sm font-medium text-foreground">Location</label>
                         <input value={location} onChange={(e) => setLocation(e.target.value)} className={inputClass} />
                     </div>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Property Type</label>
+                        <label className="text-sm font-medium text-foreground">Property Type</label>
                         <PropertyTypeSelect value={type} onChange={setType} />
                     </div>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Number of Units</label>
+                        <label className="text-sm font-medium text-foreground">Number of Units</label>
                         <input
                             type="number"
                             min={1}
@@ -204,26 +204,26 @@ function NewPropertyPage() {
                     </div>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Cover Image</label>
+                        <label className="text-sm font-medium text-foreground">Cover Image</label>
                         {coverPreviewUrl ? (
                             <div className="mt-1 flex items-center gap-3">
                                 <img src={coverPreviewUrl} alt="Cover preview" className="h-20 w-28 rounded-lg object-cover" />
                                 <div className="flex flex-col gap-1.5">
-                                    <label className="cursor-pointer text-xs font-semibold text-emerald-600 hover:text-emerald-700">
+                                    <label className="cursor-pointer text-xs font-semibold text-primary hover:text-primary/80">
                                         Replace
                                         <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleCoverFileChange} />
                                     </label>
                                     <button
                                         type="button"
                                         onClick={handleRemoveCoverFile}
-                                        className="flex items-center gap-1 text-xs font-semibold text-red-500 hover:text-red-600"
+                                        className="flex items-center gap-1 text-xs font-semibold text-destructive hover:text-destructive/80"
                                     >
                                         <Trash2 className="h-3.5 w-3.5" /> Remove
                                     </button>
                                 </div>
                             </div>
                         ) : (
-                            <label className="mt-1 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-6 text-sm text-slate-500 hover:border-emerald-400 hover:text-emerald-600">
+                            <label className="mt-1 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted px-3 py-6 text-sm text-muted-foreground hover:border-primary hover:text-primary">
                                 <ImagePlus className="h-4 w-4" />
                                 Upload a cover photo (JPG, PNG, or WEBP)
                                 <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleCoverFileChange} />
@@ -232,7 +232,7 @@ function NewPropertyPage() {
                     </div>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Legacy property-wide iCal URL (optional)</label>
+                        <label className="text-sm font-medium text-foreground">Legacy property-wide iCal URL (optional)</label>
                         <input
                             value={icalUrl}
                             onChange={(e) => setIcalUrl(e.target.value)}
@@ -241,30 +241,30 @@ function NewPropertyPage() {
                         />
                     </div>
 
-                    {error && <p className="text-sm text-red-600">{error}</p>}
+                    {error && <p className="text-sm text-destructive">{error}</p>}
 
                     <div className="flex justify-end gap-3 pt-2">
                         <button
                             type="button"
                             onClick={() => navigate('/properties')}
-                            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-slate-400"
+                            className="rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold text-foreground hover:border-ring"
                         >
                             Cancel
                         </button>
                         <button
                             type="submit"
                             disabled={saving}
-                            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                         >
                             {saving ? 'Creating...' : 'Create Property'}
                         </button>
                     </div>
                 </div>
 
-                <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+                <div className="space-y-4 rounded-xl border border-border bg-card p-5">
                     <div>
-                        <p className="text-sm font-semibold text-slate-900">Units</p>
-                        <p className="mt-1 text-sm text-slate-500">
+                        <p className="text-sm font-semibold text-foreground">Units</p>
+                        <p className="mt-1 text-sm text-muted-foreground">
                             {isSingleUnit
                                 ? 'This property has one unit - its name and type are auto-filled from the property details.'
                                 : 'Add each independently-bookable room/unit, with its own Booking.com iCal URL if it has one.'}
@@ -273,10 +273,10 @@ function NewPropertyPage() {
 
                     <div className="space-y-3">
                         {unitRows.map((row, index) => (
-                            <div key={index} className="rounded-lg border border-slate-200 p-3">
+                            <div key={index} className="rounded-lg border border-border p-3">
                                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                     <div>
-                                        <label className="text-xs font-medium text-slate-600">Unit Name</label>
+                                        <label className="text-xs font-medium text-muted-foreground">Unit Name</label>
                                         <input
                                             value={row.name}
                                             onChange={(e) => updateRow(index, 'name', e.target.value)}
@@ -284,13 +284,13 @@ function NewPropertyPage() {
                                             className={inputClass}
                                         />
                                         {isSingleUnit && (
-                                            <p className="mt-1 text-[11px] text-slate-400">
+                                            <p className="mt-1 text-[11px] text-muted-foreground">
                                                 Auto-filled from property details - this property has one unit.
                                             </p>
                                         )}
                                     </div>
                                     <div>
-                                        <label className="text-xs font-medium text-slate-600">Unit Type</label>
+                                        <label className="text-xs font-medium text-muted-foreground">Unit Type</label>
                                         <PropertyTypeSelect
                                             value={row.type}
                                             onChange={(value) => updateRow(index, 'type', value)}
@@ -298,7 +298,7 @@ function NewPropertyPage() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-xs font-medium text-slate-600">Price Per Night</label>
+                                        <label className="text-xs font-medium text-muted-foreground">Price Per Night</label>
                                         <input
                                             type="number"
                                             min={0}
@@ -308,7 +308,7 @@ function NewPropertyPage() {
                                         />
                                     </div>
                                     <div>
-                                        <label className="text-xs font-medium text-slate-600">Booking.com iCal URL</label>
+                                        <label className="text-xs font-medium text-muted-foreground">Booking.com iCal URL</label>
                                         <input
                                             value={row.icalUrl}
                                             onChange={(e) => updateRow(index, 'icalUrl', e.target.value)}
@@ -323,7 +323,7 @@ function NewPropertyPage() {
                                         <button
                                             type="button"
                                             onClick={() => removeRow(index)}
-                                            className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-500 hover:border-slate-400"
+                                            className="rounded-lg border border-border bg-card p-1.5 text-muted-foreground hover:border-ring"
                                         >
                                             <X className="h-3.5 w-3.5" />
                                         </button>
@@ -337,7 +337,7 @@ function NewPropertyPage() {
                         <button
                             type="button"
                             onClick={addRow}
-                            className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-slate-400"
+                            className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground shadow-sm hover:border-ring"
                         >
                             <Plus className="h-4 w-4" />
                             Add Unit

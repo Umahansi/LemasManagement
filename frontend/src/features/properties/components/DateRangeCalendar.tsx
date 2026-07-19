@@ -44,8 +44,8 @@ function MonthGrid({
 
     return (
         <div className="w-full min-w-[248px]">
-            <p className="text-center text-sm font-semibold text-slate-800">{format(month, 'MMMM yyyy')}</p>
-            <div className="mt-2 grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-slate-400">
+            <p className="text-center text-sm font-semibold text-foreground">{format(month, 'MMMM yyyy')}</p>
+            <div className="mt-2 grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted-foreground">
                 {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
                     <span key={d}>{d}</span>
                 ))}
@@ -59,13 +59,13 @@ function MonthGrid({
                     const inRange = start !== null && end !== null && isAfter(day, start) && isBefore(day, end)
                     const disabled = isPast || !inMonth
 
-                    let dayClasses = 'text-slate-700 hover:bg-slate-100 rounded-full'
+                    let dayClasses = 'text-foreground hover:bg-muted rounded-full'
                     if (disabled) {
-                        dayClasses = 'cursor-not-allowed text-slate-300'
+                        dayClasses = 'cursor-not-allowed text-muted-foreground/50'
                     } else if (isStart || isEnd) {
-                        dayClasses = 'rounded-full bg-sky-600 text-white'
+                        dayClasses = 'rounded-full bg-primary text-primary-foreground'
                     } else if (inRange) {
-                        dayClasses = 'rounded-md bg-slate-100 text-slate-700'
+                        dayClasses = 'rounded-md bg-accent text-accent-foreground'
                     }
 
                     return (
@@ -126,28 +126,28 @@ function DateRangeCalendar({ checkIn, checkOut, onChange }: DateRangeCalendarPro
             <button
                 type="button"
                 onClick={() => setOpen((o) => !o)}
-                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm hover:border-slate-300"
+                className="flex items-center gap-2 rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm hover:border-ring"
             >
-                <CalendarDays className="h-4 w-4 text-slate-400" />
+                <CalendarDays className="h-4 w-4 text-muted-foreground" />
                 <span>{start ? format(start, 'dd/MM/yyyy') : 'Check-in'}</span>
-                <span className="text-slate-300">&rarr;</span>
+                <span className="text-muted-foreground">&rarr;</span>
                 <span>{end ? format(end, 'dd/MM/yyyy') : 'Check-out'}</span>
             </button>
 
             {open && (
-                <div className="absolute right-0 top-full z-20 mt-2 w-[min(90vw,560px)] max-h-[80vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-lg">
+                <div className="absolute right-0 top-full z-20 mt-2 w-[min(90vw,560px)] max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-popover p-4 shadow-lg">
                     <div className="flex items-center justify-between">
                         <button
                             type="button"
                             onClick={() => setVisibleMonth((m) => addMonths(m, -1))}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
                         >
                             <ChevronLeft className="h-4 w-4" />
                         </button>
                         <button
                             type="button"
                             onClick={() => setVisibleMonth((m) => addMonths(m, 1))}
-                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
                         >
                             <ChevronRight className="h-4 w-4" />
                         </button>

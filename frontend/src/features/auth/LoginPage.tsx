@@ -53,12 +53,12 @@ function LoginPage() {
     }
 
     return (
-        <div className="flex min-h-screen w-full items-center justify-center bg-slate-50 px-4">
-            <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+        <div className="flex min-h-screen w-full items-center justify-center bg-muted px-4">
+            <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-8 shadow-sm">
                 <div className="flex flex-col items-center text-center">
                     <img src={logo} alt="Lemas Management" className="h-20 w-auto object-contain" />
-                    <h1 className="mt-4 text-lg font-semibold text-slate-900">Lemas Management</h1>
-                    <p className="mt-1 text-sm text-slate-500">
+                    <h1 className="mt-4 text-lg font-semibold text-foreground">Lemas Management</h1>
+                    <p className="mt-1 text-sm text-muted-foreground">
                         {mode === 'login' ? 'Sign in to continue.' : 'Create your account to continue.'}
                     </p>
                 </div>
@@ -66,44 +66,44 @@ function LoginPage() {
                 <form onSubmit={handleSubmit} className="mt-8 space-y-4">
                     {mode === 'register' && (
                         <div>
-                            <label className="text-sm font-medium text-slate-700">Name</label>
+                            <label className="text-sm font-medium text-foreground">Name</label>
                             <input
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
                                 required
-                                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500"
+                                className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                             />
                         </div>
                     )}
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Email</label>
+                        <label className="text-sm font-medium text-foreground">Email</label>
                         <input
                             type="email"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             required
-                            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500"
+                            className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                         />
                     </div>
 
                     <div>
-                        <label className="text-sm font-medium text-slate-700">Password</label>
+                        <label className="text-sm font-medium text-foreground">Password</label>
                         <input
                             type="password"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             required
                             minLength={mode === 'register' ? MIN_PASSWORD_LENGTH : undefined}
-                            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 outline-none focus:border-emerald-500"
+                            className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                         />
                         {mode === 'register' && (
-                            <p className="mt-1 text-xs text-slate-400">At least {MIN_PASSWORD_LENGTH} characters.</p>
+                            <p className="mt-1 text-xs text-muted-foreground">At least {MIN_PASSWORD_LENGTH} characters.</p>
                         )}
                     </div>
 
                     {error && (
-                        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-center text-sm text-red-600">
+                        <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-center text-sm text-destructive">
                             {error}
                         </p>
                     )}
@@ -111,17 +111,17 @@ function LoginPage() {
                     <button
                         type="submit"
                         disabled={submitting}
-                        className="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                     >
                         {submitting ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
                     </button>
                 </form>
 
-                <p className="mt-4 text-center text-sm text-slate-500">
+                <p className="mt-4 text-center text-sm text-muted-foreground">
                     {mode === 'login' ? (
-                        <>Need an account? <button type="button" onClick={() => switchMode('register')} className="font-semibold text-emerald-600 hover:text-emerald-700">Register</button></>
+                        <>Need an account? <button type="button" onClick={() => switchMode('register')} className="font-semibold text-primary hover:text-primary/80">Register</button></>
                     ) : (
-                        <>Already have an account? <button type="button" onClick={() => switchMode('login')} className="font-semibold text-emerald-600 hover:text-emerald-700">Sign in</button></>
+                        <>Already have an account? <button type="button" onClick={() => switchMode('login')} className="font-semibold text-primary hover:text-primary/80">Sign in</button></>
                     )}
                 </p>
             </div>

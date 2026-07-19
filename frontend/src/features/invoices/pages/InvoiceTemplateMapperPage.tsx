@@ -187,27 +187,27 @@ function InvoiceTemplateMapperPage() {
         }
     }
 
-    if (loading) return <div className="p-6 text-sm text-slate-500">Loading template...</div>
-    if (error && !template) return <div className="p-6 text-sm text-red-600">{error}</div>
+    if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading template...</div>
+    if (error && !template) return <div className="p-6 text-sm text-destructive">{error}</div>
     if (!template) return null
 
     const mappedKeys = new Set(fields.map((f) => f.key))
 
     return (
-        <div className="flex h-full min-h-screen flex-col bg-slate-50 text-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
+        <div className="flex h-full min-h-screen flex-col bg-muted text-foreground">
+            <div className="flex items-center justify-between border-b border-border bg-card px-6 py-4">
                 <div>
                     <h1 className="text-lg font-semibold">Map invoice fields</h1>
-                    <p className="text-sm text-slate-500">
+                    <p className="text-sm text-muted-foreground">
                         {template.fileName} &middot; {template.kind} &middot; {template.currency}
                     </p>
                 </div>
                 <div className="flex items-center gap-3">
-                    {error && <span className="text-sm text-red-600">{error}</span>}
+                    {error && <span className="text-sm text-destructive">{error}</span>}
                     <button
                         type="button"
                         onClick={() => navigate(`/properties/${propertyId}`)}
-                        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-slate-400"
+                        className="rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold text-foreground hover:border-ring"
                     >
                         Cancel
                     </button>
@@ -215,7 +215,7 @@ function InvoiceTemplateMapperPage() {
                         type="button"
                         onClick={handleSave}
                         disabled={saving}
-                        className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                     >
                         {saving ? 'Saving...' : 'Save mapping'}
                     </button>
@@ -223,8 +223,8 @@ function InvoiceTemplateMapperPage() {
             </div>
 
             <div className="flex flex-1 min-h-0">
-                <div className="w-72 shrink-0 overflow-y-auto border-r border-slate-200 bg-white p-4">
-                    <p className="mb-3 text-xs font-medium uppercase tracking-wide text-slate-500">
+                <div className="w-72 shrink-0 overflow-y-auto border-r border-border bg-card p-4">
+                    <p className="mb-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         Fields ({mappedKeys.size}/{catalog.length} mapped)
                     </p>
                     <ul className="space-y-1">
@@ -239,10 +239,10 @@ function InvoiceTemplateMapperPage() {
                                         className={[
                                             'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm',
                                             isSelected
-                                                ? 'bg-emerald-100 text-emerald-800'
+                                                ? 'bg-accent text-accent-foreground'
                                                 : isMapped
-                                                ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                                : 'text-slate-600 hover:bg-slate-50',
+                                                ? 'bg-muted text-foreground hover:bg-border'
+                                                : 'text-muted-foreground hover:bg-muted',
                                         ].join(' ')}
                                     >
                                         <span>{entry.label}</span>
@@ -252,7 +252,7 @@ function InvoiceTemplateMapperPage() {
                                                     e.stopPropagation()
                                                     handleRemoveField(entry.key)
                                                 }}
-                                                className="text-xs font-medium text-slate-400 hover:text-red-600"
+                                                className="text-xs font-medium text-muted-foreground hover:text-destructive"
                                             >
                                                 clear
                                             </span>
@@ -262,7 +262,7 @@ function InvoiceTemplateMapperPage() {
                             )
                         })}
                     </ul>
-                    <p className="mt-4 text-xs leading-5 text-slate-400">
+                    <p className="mt-4 text-xs leading-5 text-muted-foreground">
                         Pick a field, then click-and-drag on the PDF to draw its box. Drawing again replaces it.
                     </p>
                 </div>
@@ -270,7 +270,7 @@ function InvoiceTemplateMapperPage() {
                 <div className="flex-1 overflow-auto p-6">
                     <div className="relative inline-block shadow-sm">
                         {pdfRendering && (
-                            <p className="mb-2 text-sm text-slate-400">Rendering preview...</p>
+                            <p className="mb-2 text-sm text-muted-foreground">Rendering preview...</p>
                         )}
                         <canvas
                             ref={canvasRef}

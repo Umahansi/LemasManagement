@@ -52,6 +52,7 @@ function App() {
                                             <Route index element={<BookingListPage />} />
                                         </Route>
                                         <Route path="bookings/new" element={<BookingFormPage />} />
+                                        <Route path="bookings/:bookingId/edit" element={<BookingFormPage />} />
                                         <Route path="bookings/:bookingId/invoice" element={<InvoicePreviewPage />} />
                                         <Route path="whatsapp" element={<WhatsAppPage />} />
                                         <Route path="calendar" element={<CalendarPage />} />
@@ -59,6 +60,7 @@ function App() {
                                     </Route>
                                     <Route path="/booking" element={<BookingPage />} />
                                     <Route path="/bookings/new" element={<BookingFormPage />} />
+                                    <Route path="/bookings/:bookingId/edit" element={<BookingFormPage />} />
                                     <Route path="/bookings/:bookingId/invoice" element={<InvoicePreviewPage />} />
                                     <Route path="/whatsapp" element={<WhatsAppPage />} />
                                     <Route path="/bookings" element={<BookingPage />} />

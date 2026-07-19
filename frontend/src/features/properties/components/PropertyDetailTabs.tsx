@@ -15,7 +15,7 @@ function PropertyDetailTabs() {
     return (
         <div className="space-y-2">
             <div className="overflow-x-auto">
-                <div className="flex min-w-max items-center gap-3 border border-slate-200 bg-slate-50 p-2">
+                <div className="flex min-w-max items-center gap-3 border border-border bg-muted p-2">
                     {tabs.map((tab) => (
                         <NavLink
                             key={tab.label}
@@ -24,8 +24,8 @@ function PropertyDetailTabs() {
                             className={({ isActive }) => [
                                 'rounded-full px-4 py-2 text-sm font-medium transition-colors',
                                 isActive
-                                    ? 'bg-emerald-500 text-white shadow-sm'
-                                    : 'bg-white text-slate-600 hover:bg-slate-100',
+                                    ? 'bg-primary text-primary-foreground shadow-sm'
+                                    : 'bg-card text-muted-foreground hover:bg-muted',
                             ].join(' ')}
                         >
                             {tab.label}

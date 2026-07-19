@@ -51,8 +51,8 @@ function RoomTabs({ units, selectedTab, onTabChange }: RoomTabsProps) {
                 className={[
                     'h-10 shrink-0 rounded-lg border px-3 text-sm font-medium shadow-sm transition sm:h-11 sm:px-4',
                     selectedTab === 'all'
-                        ? 'border-sky-500 bg-sky-50 text-sky-700'
-                        : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400',
+                        ? 'border-ring bg-accent text-accent-foreground'
+                        : 'border-border bg-card text-foreground hover:border-ring',
                 ].join(' ')}
             >
                 All Rooms
@@ -65,8 +65,8 @@ function RoomTabs({ units, selectedTab, onTabChange }: RoomTabsProps) {
                     className={[
                         'h-10 shrink-0 rounded-lg border px-3 text-sm font-medium shadow-sm transition sm:h-11 sm:px-4',
                         selectedTab === unit._id
-                            ? 'border-sky-500 bg-sky-50 text-sky-700'
-                            : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400',
+                            ? 'border-ring bg-accent text-accent-foreground'
+                            : 'border-border bg-card text-foreground hover:border-ring',
                     ].join(' ')}
                 >
                     {unit.name}
@@ -97,7 +97,7 @@ function CustomToolbar({ date, onNavigate, units, selectedTab, onTabChange }: Ca
         <div className="mb-4 flex flex-wrap items-center gap-2 sm:gap-3">
             <label className="relative inline-flex min-w-[130px] flex-1 items-center sm:min-w-[150px] sm:flex-none">
                 <select
-                    className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-slate-300 bg-white px-3 pr-10 text-sm shadow-sm outline-none ring-0 transition focus:border-sky-500 sm:h-11"
+                    className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-border bg-card px-3 pr-10 text-sm shadow-sm outline-none ring-0 transition focus:border-ring sm:h-11"
                     value={`${selectedMonth}-${selectedYear}`}
                     onChange={(event) => {
                         const [monthValue, yearValue] = event.target.value.split('-')
@@ -115,10 +115,10 @@ function CustomToolbar({ date, onNavigate, units, selectedTab, onTabChange }: Ca
                 </select>
             </label>
 
-            <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-sky-500 bg-white shadow-sm">
+            <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-border bg-card shadow-sm">
                 <button
                     type="button"
-                    className="flex h-10 w-10 items-center justify-center text-sky-600 transition hover:bg-sky-50 sm:h-11 sm:w-12"
+                    className="flex h-10 w-10 items-center justify-center text-foreground transition hover:bg-muted sm:h-11 sm:w-12"
                     onClick={() => onNavigate('PREV')}
                     aria-label="Previous month"
                 >
@@ -126,7 +126,7 @@ function CustomToolbar({ date, onNavigate, units, selectedTab, onTabChange }: Ca
                 </button>
                 <button
                     type="button"
-                    className="flex h-10 w-10 items-center justify-center border-l border-sky-500 text-sky-600 transition hover:bg-sky-50 sm:h-11 sm:w-12"
+                    className="flex h-10 w-10 items-center justify-center border-l border-border text-foreground transition hover:bg-muted sm:h-11 sm:w-12"
                     onClick={() => onNavigate('NEXT')}
                     aria-label="Next month"
                 >
@@ -136,7 +136,7 @@ function CustomToolbar({ date, onNavigate, units, selectedTab, onTabChange }: Ca
 
             <button
                 type="button"
-                className="h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 sm:h-11 sm:px-4"
+                className="h-10 shrink-0 rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground shadow-sm transition hover:border-ring hover:bg-muted sm:h-11 sm:px-4"
                 onClick={(e) => {
                     e.stopPropagation()
                     onNavigate('TODAY')
@@ -190,6 +190,10 @@ const LEGEND_HEIGHT = 36
 const HEADER_ROW_HEIGHT = 40
 const MIN_ROW_HEIGHT = 36
 const ROOM_COLUMN_WIDTH = 170
+// The scrollable grid wrapper has a 2px border on top and bottom (border-2) -
+// left out of the row-height math, the grid's content ends up a few px
+// taller than the container, leaving a tiny sliver of vertical scrollbar.
+const GRID_BORDER_HEIGHT = 4
 
 /**
  * A custom month-timeline grid (not react-big-calendar's resource view, which
@@ -216,7 +220,7 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
     const columns = `${ROOM_COLUMN_WIDTH}px repeat(${totalDays}, minmax(${columnWidth}px, 1fr))`
     const dayColumns = `repeat(${totalDays}, minmax(${columnWidth}px, 1fr))`
     const rowHeight = units.length > 0
-        ? Math.max(MIN_ROW_HEIGHT, (height - LEGEND_HEIGHT - HEADER_ROW_HEIGHT) / units.length)
+        ? Math.max(MIN_ROW_HEIGHT, (height - LEGEND_HEIGHT - HEADER_ROW_HEIGHT - GRID_BORDER_HEIGHT) / units.length)
         : MIN_ROW_HEIGHT
 
     const [popover, setPopover] = useState<{ booking: BookingRecord; top: number; left: number } | null>(null)
@@ -241,9 +245,9 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
 
     return (
         <div className="relative">
-            <div ref={scrollRef} className="overflow-x-auto rounded-lg border border-slate-200">
+            <div ref={scrollRef} className="overflow-x-auto rounded-lg border-2 border-border">
             <div className="min-w-max">
-                <div className="flex items-center gap-4 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                <div className="flex items-center gap-4 border-b-2 border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
                     <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-blue-500" /> Manual</span>
                     <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-red-500" /> Booking.com</span>
                     <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-orange-500" /> Airbnb</span>
@@ -252,17 +256,17 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
                 </div>
 
                 <div className="grid" style={{ gridTemplateColumns: columns }}>
-                    <div className="sticky left-0 z-20 flex items-end bg-white p-2 text-xs font-medium text-slate-500">Room</div>
+                    <div className="sticky left-0 z-20 flex items-end bg-card p-2 text-xs font-medium text-muted-foreground">Room</div>
                     {days.map((d) => (
                         <div
                             key={d.getTime()}
                             className={[
-                                'border-l border-slate-100 py-1.5 text-center',
-                                isHighlighted(d) ? 'bg-sky-100 ring-1 ring-inset ring-sky-400' : isWeekend(d) ? 'bg-slate-100' : 'bg-white',
+                                'border-l-2 border-border py-1.5 text-center',
+                                isHighlighted(d) ? 'bg-accent ring-1 ring-inset ring-ring' : isWeekend(d) ? 'bg-muted' : 'bg-card',
                             ].join(' ')}
                         >
-                            <div className="text-[10px] uppercase tracking-wide text-slate-400">{format(d, 'EEE')}</div>
-                            <div className={['text-xs font-semibold', isHighlighted(d) ? 'text-sky-700' : isWeekend(d) ? 'text-slate-700' : 'text-slate-600'].join(' ')}>
+                            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{format(d, 'EEE')}</div>
+                            <div className={['text-xs font-semibold', isHighlighted(d) ? 'text-accent-foreground' : isWeekend(d) ? 'text-foreground' : 'text-muted-foreground'].join(' ')}>
                                 {format(d, 'd')}
                             </div>
                         </div>
@@ -272,8 +276,8 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
                 {units.map((unit) => {
                     const unitBookings = bookings.filter((b) => b.unitId === unit._id)
                     return (
-                        <div key={unit._id} className="grid border-t border-slate-100" style={{ gridTemplateColumns: columns, height: rowHeight }}>
-                            <div className="sticky left-0 z-20 flex h-full items-center bg-white p-2 text-sm font-medium text-slate-800">
+                        <div key={unit._id} className="grid border-t-2 border-border" style={{ gridTemplateColumns: columns, height: rowHeight }}>
+                            <div className="sticky left-0 z-20 flex h-full items-center bg-card p-2 text-sm font-medium text-foreground">
                                 {unit.name}
                             </div>
                             <div
@@ -286,8 +290,8 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
                                         key={`bg-${d.getTime()}`}
                                         style={{ gridColumn: i + 1, gridRow: 1 }}
                                         className={[
-                                            'border-l border-slate-100',
-                                            isHighlighted(d) ? 'bg-sky-100' : isWeekend(d) ? 'bg-emerald-50/60' : 'bg-emerald-50/30',
+                                            'border-l-2 border-border',
+                                            isHighlighted(d) ? 'bg-accent' : isWeekend(d) ? 'bg-emerald-50/60' : 'bg-emerald-50/30',
                                         ].join(' ')}
                                     />
                                 ))}
@@ -327,21 +331,21 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
                 <>
                     <div className="fixed inset-0 z-30" onClick={closePopover} />
                     <div
-                        className="fixed z-40 w-56 rounded-lg border border-slate-200 bg-white p-3 text-xs shadow-lg"
+                        className="fixed z-40 w-56 rounded-lg border border-border bg-popover p-3 text-xs shadow-lg"
                         style={{ top: popover.top, left: popover.left }}
                     >
                         <div className="flex items-start justify-between gap-2">
-                            <p className="font-semibold text-slate-900">{popover.booking.guestName}</p>
-                            <button type="button" onClick={closePopover} className="text-slate-400 hover:text-slate-600">✕</button>
+                            <p className="font-semibold text-popover-foreground">{popover.booking.guestName}</p>
+                            <button type="button" onClick={closePopover} className="text-muted-foreground hover:text-foreground">✕</button>
                         </div>
-                        <p className="mt-1 text-slate-500">
+                        <p className="mt-1 text-muted-foreground">
                             {new Date(popover.booking.checkIn).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                             {' – '}
                             {new Date(popover.booking.checkOut).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </p>
                         <div className="mt-2 flex items-center gap-2">
                             <span className={[sourceColor(popover.booking), 'h-2 w-2 rounded-full'].join(' ')} />
-                            <span className="text-slate-600">{popover.booking.source ?? 'Manual'}{popover.booking.status ? ` · ${popover.booking.status}` : ''}</span>
+                            <span className="text-muted-foreground">{popover.booking.source ?? 'Manual'}{popover.booking.status ? ` · ${popover.booking.status}` : ''}</span>
                         </div>
                     </div>
                 </>
@@ -405,7 +409,7 @@ function ColumnResizeHandle({ onDrag }: { onDrag: (deltaX: number) => void }) {
             className="group absolute right-0 z-30 flex w-4 cursor-col-resize touch-none items-center justify-center"
             style={{ top: LEGEND_HEIGHT, bottom: 0 }}
         >
-            <div className="h-12 w-1 rounded-full bg-slate-300 transition group-hover:bg-sky-400" />
+            <div className="h-12 w-1 rounded-full bg-border transition group-hover:bg-primary" />
         </div>
     )
 }
@@ -454,7 +458,7 @@ function ResizeHandle({ onDrag }: { onDrag: (deltaY: number) => void }) {
             aria-label="Drag to resize the calendar"
             className="group flex h-4 w-full shrink-0 cursor-row-resize touch-none items-center justify-center"
         >
-            <div className="h-1 w-12 rounded-full bg-slate-300 transition group-hover:bg-sky-400" />
+            <div className="h-1 w-12 rounded-full bg-border transition group-hover:bg-primary" />
         </div>
     )
 }
@@ -475,7 +479,7 @@ function CalendarPage() {
     const [propertyPrice, setPropertyPrice] = useState<number | null>(null)
     const [selectedEvent, setSelectedEvent] = useState<BookingRecord | null>(null)
     const [currentDate, setCurrentDate] = useState(() => new Date())
-    const [calendarHeight, setCalendarHeight] = useState(515)
+    const [calendarHeight, setCalendarHeight] = useState(560)
     const [columnWidth, setColumnWidth] = useState(34)
     // Highlights today's column in the All Rooms grid right after "Today" is
     // clicked; cleared by the click-anywhere-else handler on the page wrapper.
@@ -574,11 +578,11 @@ function CalendarPage() {
         <div
             onClick={() => setHighlightToday(false)}
             className={[
-                'flex w-full flex-col gap-4 px-4 pb-4 text-slate-900',
+                'flex w-full flex-col gap-4 px-4 pb-4 text-foreground',
                 showRoomsGrid ? '' : 'mx-auto max-w-[1700px] xl:h-full xl:min-h-0 xl:flex-row',
             ].join(' ')}
         >
-            <div className="flex min-w-0 flex-col bg-white p-4 sm:p-3 xl:flex-1 xl:min-h-0">
+            <div className="flex min-w-0 flex-col bg-card p-4 sm:p-3 xl:flex-1 xl:min-h-0">
                 <div className="flex min-h-[400px] flex-col xl:flex-1">
                     <CustomToolbar
                         date={currentDate}
@@ -622,21 +626,21 @@ function CalendarPage() {
             </div>
 
             {!showRoomsGrid && (
-            <aside className="w-full space-y-4 bg-white p-4 sm:p-5 xl:sticky xl:top-4 xl:w-[520px]">
-                <div className=" border border-slate-200 bg-slate-50 p-4">
-                    <label className="mb-2 block text-sm font-medium text-slate-700">
+            <aside className="w-full space-y-4 bg-card p-4 sm:p-5 xl:sticky xl:top-4 xl:w-[520px]">
+                <div className=" border border-border bg-muted p-4">
+                    <label className="mb-2 block text-sm font-medium text-foreground">
                         Guest name
                     </label>
-                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                    <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
                         {selectedEvent?.guestName ?? 'No booking selected'}
                     </div>
 
                     {units.length > 0 && (
                         <>
-                            <label className="mb-2 mt-4 block text-sm font-medium text-slate-700">
+                            <label className="mb-2 mt-4 block text-sm font-medium text-foreground">
                                 Unit
                             </label>
-                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
                                 {selectedEvent?.unitId ? (unitNameById[selectedEvent.unitId] ?? 'Unassigned') : selectedEvent ? 'Unassigned' : 'Select a booking'}
                             </div>
                         </>
@@ -644,35 +648,35 @@ function CalendarPage() {
 
                     <div className="mt-4 grid gap-3">
                         <div>
-                            <label className="mb-2 block text-sm font-medium text-slate-700">
+                            <label className="mb-2 block text-sm font-medium text-foreground">
                                 Check in
                             </label>
-                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
                                 {selectedEvent ? formatDate(selectedEvent.checkIn) : 'Select a booking'}
                             </div>
                         </div>
                         <div>
-                            <label className="mb-2 block text-sm font-medium text-slate-700">
+                            <label className="mb-2 block text-sm font-medium text-foreground">
                                 Check out
                             </label>
-                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
                                 {selectedEvent ? formatDate(selectedEvent.checkOut) : 'Select a booking'}
                             </div>
                         </div>
                         <div>
-                            <label className="mb-2 block text-sm font-medium text-slate-700">
+                            <label className="mb-2 block text-sm font-medium text-foreground">
                                 Price
                             </label>
-                            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900">
+                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground">
                                 {propertyPrice !== null ? `$${propertyPrice}` : 'N/A'}
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <div className=" border border-slate-200 p-4 space-y-4 text-sm text-slate-700">
+                <div className=" border border-border p-4 space-y-4 text-sm text-foreground">
                     <div>
-                        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+                        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                             Open or close for bookings
                         </p>
                         <div className="flex items-center gap-4">
@@ -688,19 +692,19 @@ function CalendarPage() {
                     </div>
 
                     <div>
-                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
+                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                             Minimum length of stay
                         </label>
-                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
+                        <div className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
                             1 night
                         </div>
                     </div>
 
                     <div>
-                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-slate-500">
+                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                             Minimum advance reservation
                         </label>
-                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-500">
+                        <div className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
                             None
                         </div>
                     </div>
