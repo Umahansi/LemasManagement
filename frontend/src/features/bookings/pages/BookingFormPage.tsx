@@ -144,15 +144,35 @@ function BookingFormPage() {
         };
     }, [bookingId]);
 
+    // True for the entire window an existing booking's own data is being
+    // fetched and applied - from the moment edit mode mounts (bookingLoading
+    // starts true) through the unit-restore finishing (pendingUnitId back to
+    // null). pendingUnitId alone isn't enough: it's also null before the
+    // booking fetch has even started, so relying on it alone left a gap right
+    // at mount where the property's units (which can finish loading first,
+    // independently of the booking fetch) could still fill in the *unit's*
+    // default price/currency before the booking's own saved values ever
+    // arrived - clobbering them once the two setForm calls landed in the
+    // "wrong" order.
+    const isRestoringExistingBooking = isEditMode && (bookingLoading || pendingUnitId !== null);
+
     useEffect(() => {
         // Don't clobber the booking's saved currency while it's still being
-        // restored (pendingUnitId is non-null until that finishes).
-        if (pendingUnitId !== null) return;
+        // restored. Deliberately NOT keyed on isRestoringExistingBooking (only
+        // read here, not listed as a dep) - unlike the price/unit effects
+        // below, this one has no "already has a value" secondary guard, so if
+        // it were also re-triggered by isRestoringExistingBooking flipping
+        // false at the end of a restore, it would immediately re-derive from
+        // guestCountry and stomp a manually-picked, non-default currency the
+        // booking was actually saved with (e.g. LKR for an Italy-based guest).
+        // Only a genuine change to guestCountry itself should ever re-derive.
+        if (isRestoringExistingBooking) return;
         setForm((prev) => ({
             ...prev,
             currency: prev.guestCountry === DEFAULT_COUNTRY_CODE ? DEFAULT_CURRENCY_CODE : 'USD',
         }));
-    }, [form.guestCountry, pendingUnitId]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [form.guestCountry]);
 
     const relevantPropertyId = id ?? form.propertyId;
 
@@ -193,12 +213,12 @@ function BookingFormPage() {
     const activeUnits = useMemo(() => units.filter((u) => u.status === 'Active'), [units]);
 
     useEffect(() => {
-        if (pendingUnitId !== null) return; // let the edit-mode restore below win instead
+        if (isRestoringExistingBooking) return; // let the edit-mode restore below win instead
         if (activeUnits.length === 1 && !form.unitId) {
             setForm((prev) => ({ ...prev, unitId: activeUnits[0]._id }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeUnits, pendingUnitId]);
+    }, [activeUnits, isRestoringExistingBooking]);
 
     // Restores the booking's original unit once its property's units have
     // actually finished loading - runs after the effects above so it wins if
@@ -238,7 +258,11 @@ function BookingFormPage() {
     // existed has no pricePerNight, so without this fallback those properties
     // would autofill to an empty price.
     useEffect(() => {
-        if (unitsLoading || form.pricePerNight !== '') return;
+        // Also skip while restoring an existing booking - its own saved price
+        // (however it compares to the unit's current default) always wins;
+        // see isRestoringExistingBooking above for why pendingUnitId alone
+        // isn't a wide enough guard for this.
+        if (isRestoringExistingBooking || unitsLoading || form.pricePerNight !== '') return;
         if (unitsRequired && !form.unitId) return; // still waiting for the user to pick one
         const effectiveUnit = form.unitId
             ? units.find((u) => u._id === form.unitId)
@@ -248,7 +272,7 @@ function BookingFormPage() {
             setForm((prev) => ({ ...prev, pricePerNight: String(fallbackPrice) }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [form.unitId, units, activeUnits, unitsLoading, selectedProperty, unitsRequired]);
+    }, [form.unitId, units, activeUnits, unitsLoading, selectedProperty, unitsRequired, isRestoringExistingBooking]);
 
     const nights = useMemo(() => {
         if (!form.checkIn || !form.checkOut) return 0;
