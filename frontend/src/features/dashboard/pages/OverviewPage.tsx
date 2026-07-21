@@ -119,7 +119,12 @@ function OverviewPage() {
     const bookingsBySource = useMemo(() => {
         const counts = new Map<string, number>(BOOKING_SOURCES.map((s) => [s, 0]));
         bookings.forEach((b) => {
-            const key = counts.has(b.source) ? b.source : 'Other';
+            // Case-insensitive match - the iCal sync always writes source as
+            // lowercase 'booking.com' (see icalSync.ts), which never equals
+            // the canonical 'Booking.com' label under a strict comparison and
+            // was silently falling into "Other" instead.
+            const canonical = BOOKING_SOURCES.find((s) => s.toLowerCase() === (b.source ?? '').toLowerCase());
+            const key = canonical ?? 'Other';
             counts.set(key, (counts.get(key) ?? 0) + 1);
         });
         return Array.from(counts.entries()).map(([source, count]) => ({ source, count }));
@@ -161,8 +166,7 @@ function OverviewPage() {
 
                 <StatCard
                     label="Total Revenue"
-                    //value={Math.round(thisMonthRevenue)}
-                    value={0}
+                    value={Math.round(thisMonthRevenue)}
                     formatValue={formatCurrency}
                     trendPercent={trendPercent(thisMonthRevenue, lastMonthRevenue)}
                     caption={hasNonLkrBookings ? 'LKR only' : undefined}

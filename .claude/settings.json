@@ -72,7 +72,15 @@
       "Bash(lsof -ti:5000 -sTCP:LISTEN)",
       "Bash(xargs -r kill)",
       "Bash(taskkill //PID 27420 //F)",
-      "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" \"https://lemasmanagement.onrender.com/api/properties/sync-ical?secret=b89e11772c187f9e024a7f1060d29d99d599b789c15b2b25\")"
+      "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" \"https://lemasmanagement.onrender.com/api/properties/sync-ical?secret=b89e11772c187f9e024a7f1060d29d99d599b789c15b2b25\")",
+      "Bash(curl -s -w '\\\\nHTTP:%{http_code}\\\\n' -H 'Authorization: Bearer __CMDSUB_OUTPUT__' https://lemasmanagement.onrender.com/api/auth/me)",
+      "Bash(node verify_currency_bug.js \"C:\\\\Users\\\\LENOVO\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\d--LemasManagement\\\\21eaf5a9-d215-470a-9fc2-dc2e10f17026\\\\scratchpad\\\\dev_token2.txt\" \"https://lemas-management-sth8.vercel.app\")",
+      "Bash(node verify_dashboard2.js dev_token2.txt)",
+      "Bash(taskkill //PID 20496 //F)",
+      "Bash(taskkill //PID 10704 //F)",
+      "Bash(taskkill //PID 10424 //F)",
+      "Bash(taskkill //PID 2636 //F)",
+      "Bash(git status *)"
     ],
     "additionalDirectories": [
       "\\tmp"
