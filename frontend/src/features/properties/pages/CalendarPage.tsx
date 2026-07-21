@@ -531,10 +531,12 @@ function CalendarPage() {
             bookings
                 .filter((booking) => selectedTab === 'all' || booking.unitId === selectedTab)
                 .map((booking) => {
+                    // checkOut is always an exclusive boundary (the guest leaves that
+                    // morning, doesn't occupy that night) regardless of source -
+                    // Booking.com's own iCal DTEND uses the same convention, so this
+                    // shift back to the last occupied night applies uniformly.
                     const endDate = new Date(booking.checkOut)
-                    if (booking.source !== 'booking.com') {
-                        endDate.setDate(endDate.getDate() - 1)
-                    }
+                    endDate.setDate(endDate.getDate() - 1)
                     const unitName = booking.unitId ? unitNameById[booking.unitId] : undefined
                     return {
                         title: unitName ? `${unitName} - ${booking.guestName}` : booking.guestName,

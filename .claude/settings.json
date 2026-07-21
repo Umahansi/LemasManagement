@@ -71,7 +71,8 @@
       "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" \"http://localhost:5000/api/properties/sync-ical?secret=b89e11772c187f9e024a7f1060d29d99d599b789c15b2b25\")",
       "Bash(lsof -ti:5000 -sTCP:LISTEN)",
       "Bash(xargs -r kill)",
-      "Bash(taskkill //PID 27420 //F)"
+      "Bash(taskkill //PID 27420 //F)",
+      "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" \"https://lemasmanagement.onrender.com/api/properties/sync-ical?secret=b89e11772c187f9e024a7f1060d29d99d599b789c15b2b25\")"
     ],
     "additionalDirectories": [
       "\\tmp"
