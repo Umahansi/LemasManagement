@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import Pagination from '../../../shared/components/Pagination';
 import PropertyTypeSelect from '../components/PropertyTypeSelect';
 import { useAuth } from '../../auth/AuthContext';
-import { formatAvailability, formatSyncStatus } from '../utils/propertyDisplay';
+import { formatAvailability, formatSyncStatus, isFullyBookedToday } from '../utils/propertyDisplay';
 
 const editInputClass =
     'mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring';
@@ -231,7 +231,14 @@ function PropertyPage() {
                                 <td className="p-3 text-sm text-foreground">
                                     {property.unitsSummary ? `${property.unitsSummary.count} units` : 'N/A'}
                                 </td>
-                                <td className="p-3 text-sm text-foreground">{formatAvailability(property.unitsSummary)}</td>
+                                <td
+                                    className={[
+                                        'p-3 text-sm',
+                                        isFullyBookedToday(property.unitsSummary) ? 'font-medium text-destructive' : 'text-foreground',
+                                    ].join(' ')}
+                                >
+                                    {formatAvailability(property.unitsSummary)}
+                                </td>
                                 <td className="p-3 text-sm text-foreground">{formatSyncStatus(property.unitsSummary)}</td>
                                 <td className="p-3">
                                     <div className="flex gap-2">

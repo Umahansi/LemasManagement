@@ -30,10 +30,22 @@ export function formatPriceRange(summary?: UnitsSummary | null): string {
 /**
  * "2/2 available" for today - how many of a property's Active units have no
  * booking covering today. "N/A" when there are no active units to report on.
+ * "Not available" when every Active unit is booked today - paired with
+ * isFullyBookedToday so callers can style that case (e.g. in red).
  */
 export function formatAvailability(summary?: UnitsSummary | null): string {
     if (!summary || summary.availableToday === null) return 'N/A'
+    if (summary.availableToday === 0) return 'Not available'
     return `${summary.availableToday}/${summary.activeCount} available`
+}
+
+/**
+ * True when a property has at least one Active unit and every one of them
+ * is booked today (availableToday === 0) - the "fully booked" case
+ * formatAvailability renders as "Not available".
+ */
+export function isFullyBookedToday(summary?: UnitsSummary | null): boolean {
+    return summary?.availableToday === 0
 }
 
 /**
