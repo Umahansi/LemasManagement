@@ -15,9 +15,13 @@ async function parseErrorBlob(data: unknown): Promise<string> {
   return 'Request failed';
 }
 
-const generateInvoicePdfBlob = async (invoice: InvoiceState): Promise<Blob> => {
+const generateInvoicePdfBlob = async (invoice: InvoiceState, bookingId?: string): Promise<Blob> => {
   try {
-    const response = await apiClient.post("/invoices/generate", invoice, { responseType: 'blob' });
+    const response = await apiClient.post(
+      "/invoices/generate",
+      bookingId ? { ...invoice, bookingId } : invoice,
+      { responseType: 'blob' }
+    );
     return response.data as Blob;
   } catch (error) {
     if (axios.isAxiosError(error)) {
@@ -27,4 +31,29 @@ const generateInvoicePdfBlob = async (invoice: InvoiceState): Promise<Blob> => {
   }
 }
 
-export { generateInvoicePdfBlob };
+export type InvoiceRecord = {
+  _id: string;
+  bookingId: string;
+  propertyId: string;
+  kind: 'invoice' | 'proforma';
+  currency: string;
+  fileName: string;
+  guestName: string;
+  checkIn?: string;
+  checkOut?: string;
+  subtotal?: number;
+  generatedBy?: string;
+  createdAt: string;
+};
+
+const getInvoiceRecords = async (bookingId: string): Promise<InvoiceRecord[]> => {
+  const response = await apiClient.get("/invoices", { params: { bookingId } });
+  return response.data;
+}
+
+const downloadInvoiceRecordBlob = async (id: string): Promise<Blob> => {
+  const response = await apiClient.get(`/invoices/${id}/file`, { responseType: 'blob' });
+  return response.data as Blob;
+}
+
+export { generateInvoicePdfBlob, getInvoiceRecords, downloadInvoiceRecordBlob };

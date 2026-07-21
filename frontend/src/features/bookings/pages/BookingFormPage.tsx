@@ -9,6 +9,7 @@ import CountryPhoneField from '../components/CountryPhoneField';
 import { countries, DEFAULT_COUNTRY_CODE } from '../../../shared/constants/countries';
 import { currencies, DEFAULT_CURRENCY_CODE } from '../constants/currencies';
 import Timeline, { type TimelineStep } from '../../../shared/components/Timeline';
+import InvoiceHistoryCard from '../../invoices/components/InvoiceHistoryCard';
 
 type Property = {
     _id: string;
@@ -325,10 +326,44 @@ function BookingFormPage() {
             totalPrice: subtotal,
         };
 
+        const invoiceState = {
+            propertyId: form.propertyId,
+            unitId: form.unitId,
+            unitName: selectedUnitName,
+            guestName: form.guestName,
+            guestEmail: form.guestEmail,
+            guestPhone: fullGuestPhone,
+            guests: form.guests ? Number(form.guests) : 0,
+            propertyTitle: selectedProperty?.title ?? '',
+            checkIn: form.checkIn,
+            checkOut: form.checkOut,
+            nights,
+            pricePerNight: Number(form.pricePerNight) || 0,
+            currency: form.currency,
+            currencySymbol,
+            subtotal,
+            advancePayment: advancePaymentValue ?? 0,
+            advancePaymentDate: advancePaymentDateValue ?? '',
+            balanceDue,
+            status: form.status,
+            notes: form.notes,
+        };
+
         try {
             if (isEditMode && bookingId) {
                 await updateBooking(bookingId, payload);
-                navigate(id ? `/properties/${id}/bookings` : '/bookings');
+
+                const wantsNewInvoice = window.confirm(
+                    'Booking updated. Create a new invoice reflecting these changes?'
+                );
+                if (wantsNewInvoice) {
+                    const invoicePath = id
+                        ? `/properties/${id}/bookings/${bookingId}/invoice`
+                        : `/bookings/${bookingId}/invoice`;
+                    navigate(invoicePath, { state: invoiceState });
+                } else {
+                    navigate(id ? `/properties/${id}/bookings` : '/bookings');
+                }
                 return;
             }
 
@@ -338,30 +373,7 @@ function BookingFormPage() {
                 ? `/properties/${id}/bookings/${createdBooking._id}/invoice`
                 : `/bookings/${createdBooking._id}/invoice`;
 
-            navigate(invoicePath, {
-                state: {
-                    propertyId: form.propertyId,
-                    unitId: form.unitId,
-                    unitName: selectedUnitName,
-                    guestName: form.guestName,
-                    guestEmail: form.guestEmail,
-                    guestPhone: fullGuestPhone,
-                    guests: form.guests ? Number(form.guests) : 0,
-                    propertyTitle: selectedProperty?.title ?? '',
-                    checkIn: form.checkIn,
-                    checkOut: form.checkOut,
-                    nights,
-                    pricePerNight: Number(form.pricePerNight) || 0,
-                    currency: form.currency,
-                    currencySymbol,
-                    subtotal,
-                    advancePayment: advancePaymentValue ?? 0,
-                    advancePaymentDate: advancePaymentDateValue ?? '',
-                    balanceDue,
-                    status: form.status,
-                    notes: form.notes,
-                },
-            });
+            navigate(invoicePath, { state: invoiceState });
         } catch (error) {
             if (axios.isAxiosError(error) && error.response?.status === 409) {
                 setMessage({ type: 'error', text: error.response.data?.message ?? 'This unit is already booked for those dates.' });
@@ -667,6 +679,8 @@ function BookingFormPage() {
                             <p className="text-xs text-muted-foreground">+{sortedBookings.length - 6} more</p>
                         )}
                     </div>
+
+                    {isEditMode && bookingId && <InvoiceHistoryCard bookingId={bookingId} />}
 
                     <div className="rounded-lg border border-border p-4 space-y-3">
                         <p className="text-sm font-semibold text-foreground">Booking Summary</p>

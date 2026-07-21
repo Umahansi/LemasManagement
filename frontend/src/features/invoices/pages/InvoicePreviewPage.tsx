@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Send, FileDown, Loader2 } from 'lucide-react';
 import Timeline, { type TimelineStep } from '../../../shared/components/Timeline';
@@ -25,20 +25,30 @@ function InvoicePreviewPage() {
         { label: 'Send to WhatsApp', state: 'upcoming' },
     ];
 
+    // /invoices/generate also saves a permanent Invoice History record, so
+    // the underlying POST must only ever actually go out once per booking.
+    // StrictMode double-invokes this effect in dev (mount -> cleanup -> mount
+    // again); rather than trying to skip the second run outright (its own
+    // cleanup would then suppress the first run's result before it ever
+    // renders), both runs share one in-flight request via this ref, so only
+    // one real network call happens no matter which run's promise resolves.
+    const inFlightRef = useRef<{ bookingId: string | undefined; promise: Promise<Blob> } | null>(null);
+
     useEffect(() => {
         if (!invoice) return;
         let cancelled = false;
-        let objectUrl: string | null = null;
 
         const loadPreview = async () => {
             setIsLoadingPreview(true);
             setPreviewError(null);
             try {
-                const blob = await generateInvoicePdfBlob(invoice);
+                if (!inFlightRef.current || inFlightRef.current.bookingId !== bookingId) {
+                    inFlightRef.current = { bookingId, promise: generateInvoicePdfBlob(invoice, bookingId) };
+                }
+                const blob = await inFlightRef.current.promise;
                 if (cancelled) return;
-                objectUrl = URL.createObjectURL(blob);
                 setPdfBlob(blob);
-                setPdfUrl(objectUrl);
+                setPdfUrl(URL.createObjectURL(blob));
             } catch (error) {
                 if (!cancelled) {
                     setPreviewError(error instanceof Error ? error.message : 'Could not generate the invoice preview.');
@@ -51,10 +61,18 @@ function InvoicePreviewPage() {
         loadPreview();
         return () => {
             cancelled = true;
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [invoice]);
+    }, [invoice, bookingId]);
+
+    // Decoupled from the generate effect above so it revokes exactly when
+    // pdfUrl itself changes or the page unmounts, regardless of how many
+    // times the effect above ran.
+    useEffect(() => {
+        return () => {
+            if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+        };
+    }, [pdfUrl]);
 
     const getOrdinal = (day: number) => {
         if (day > 3 && day < 21) return `${day}th`;
@@ -83,7 +101,7 @@ function InvoicePreviewPage() {
         setPreviewError(null);
         setIsDownloading(true);
         try {
-            const blob = pdfBlob ?? (await generateInvoicePdfBlob(invoice));
+            const blob = pdfBlob ?? (await generateInvoicePdfBlob(invoice, bookingId));
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
