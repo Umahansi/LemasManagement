@@ -18,6 +18,9 @@ type BookingRecord = {
     checkOut: string | Date
     source?: string
     status?: string
+    pricePerNight?: number
+    totalPrice?: number
+    currency?: string
 }
 
 type PropertyRecord = {
@@ -670,7 +673,18 @@ function CalendarPage() {
                                 Price
                             </label>
                             <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground">
-                                {propertyPrice !== null ? `$${propertyPrice}` : 'N/A'}
+                                {(() => {
+                                    // Prefer the booking's own recorded price (what it was
+                                    // actually sold for) over the property's legacy fallback
+                                    // price, which is only ever a placeholder for bookings
+                                    // that never got their own totalPrice/pricePerNight (e.g.
+                                    // synced-but-priceless Booking.com events).
+                                    const bookingAmount = selectedEvent?.totalPrice ?? selectedEvent?.pricePerNight
+                                    if (bookingAmount !== undefined) {
+                                        return `${selectedEvent?.currency ?? 'LKR'} ${bookingAmount.toLocaleString()}`
+                                    }
+                                    return propertyPrice !== null ? `$${propertyPrice}` : 'N/A'
+                                })()}
                             </div>
                         </div>
                     </div>
