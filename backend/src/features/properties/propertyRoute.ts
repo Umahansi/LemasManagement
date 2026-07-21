@@ -90,10 +90,10 @@ router.get('/:id/ical-export.ics', async (req, res) => {
             closedRanges = await getUnitOccupiedDateRanges(unit._id, rangeStart, rangeEnd);
         } else {
             // A date only counts as "closed" once every unit is taken - a single
-            // booking no longer closes a multi-unit property. Booking.com already
-            // has its own bookings blocked, so those are naturally still counted
-            // toward occupancy here (getFullyOccupiedDateRanges counts all
-            // sources) without needing to export them back to Booking.com itself.
+            // booking no longer closes a multi-unit property. Booking.com-sourced
+            // bookings still count toward that "every unit taken" threshold, but
+            // a day fully occupied purely by its own reservations is never
+            // exported back to it - see getFullyOccupiedDateRanges.
             closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd);
         }
 

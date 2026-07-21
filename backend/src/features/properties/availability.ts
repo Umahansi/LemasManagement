@@ -63,6 +63,12 @@ export async function findAvailableUnit(
  * what the outbound iCal export needs instead of "any booking closes
  * everything," so a property with N units only closes for Booking.com once
  * all N are actually taken.
+ *
+ * A fully-occupied day is only exported if at least one of the occupying
+ * bookings did NOT come from Booking.com itself. If every occupying booking
+ * is source: 'booking.com', Booking.com already knows those dates are
+ * taken - exporting them back would just create a second, redundant
+ * "imported" block sitting on top of its own reservation on the same dates.
  */
 export async function getFullyOccupiedDateRanges(
     propertyId: string | mongoose.Types.ObjectId,
@@ -85,11 +91,12 @@ export async function getFullyOccupiedDateRanges(
     for (let t = rangeStart.getTime(); t < rangeEnd.getTime(); t += dayMs) {
         const dayStart = new Date(t);
         const dayEnd = new Date(t + dayMs);
-        const occupiedCount = bookings.filter((b) =>
+        const occupyingBookings = bookings.filter((b) =>
             overlaps(b.checkIn, b.checkOut, dayStart, dayEnd)
-        ).length;
+        );
 
-        const isFullyOccupied = occupiedCount >= totalUnits;
+        const isFullyOccupied = occupyingBookings.length >= totalUnits
+            && occupyingBookings.some((b) => b.source !== 'booking.com');
 
         if (isFullyOccupied && currentRangeStart === null) {
             currentRangeStart = dayStart;
@@ -112,6 +119,12 @@ export async function getFullyOccupiedDateRanges(
  * getFullyOccupiedDateRanges there's no "N units all taken" threshold to walk
  * day-by-day for - one unit's occupancy is exactly its own booking intervals,
  * so overlapping/adjacent (touching) ones are merged directly instead.
+ *
+ * Excludes source: 'booking.com' bookings - this feed is pasted back into
+ * Booking.com's own Extranet sync, so reflecting one of its own reservations
+ * back at it would just show up there as a second, redundant block on dates
+ * it already has a real reservation for. Only bookings taken through other
+ * channels (Manual/Airbnb/Walk-in) are genuinely new information for it.
  */
 export async function getUnitOccupiedDateRanges(
     unitId: string | mongoose.Types.ObjectId,
@@ -120,6 +133,7 @@ export async function getUnitOccupiedDateRanges(
 ): Promise<DateRange[]> {
     const bookings = await Booking.find({
         unitId,
+        source: { $ne: 'booking.com' },
         checkIn: { $lt: rangeEnd },
         checkOut: { $gt: rangeStart },
     }).sort({ checkIn: 1 });
