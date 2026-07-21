@@ -8,6 +8,7 @@ import cloudinary from '../../config/cloudinary';
 import { buildIcsFeed } from './icalExport';
 import { getFullyOccupiedDateRanges, getUnitOccupiedDateRanges } from './availability';
 import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
+import { syncIcalBookings } from './icalSync';
 import { authenticate, requireAdmin } from '../auth/auth';
 
 const router = Router();
@@ -106,6 +107,41 @@ router.get('/:id/ical-export.ics', async (req, res) => {
         res.send(ics);
     } catch (error) {
         res.status(500).json({ message: 'Error generating iCal export' });
+    }
+});
+
+/**
+ * @swagger
+ * /api/properties/sync-ical:
+ *  get:
+ *    summary: Manually trigger the Booking.com iCal sync (normally runs on server startup + hourly via cron). Meant to be hit by an external scheduler (cron-job.org, UptimeRobot, etc.) so syncing keeps happening even if the host's free tier lets the server sleep between requests - node-cron can't fire while the process itself is asleep, but an external HTTP ping wakes it back up.
+ *    parameters:
+ *      - in: query
+ *        name: secret
+ *        required: true
+ *        schema:
+ *          type: string
+ *        description: Must match ICAL_SYNC_SECRET - this endpoint is public (an external pinger has no user session), so the secret is what keeps it from being triggered by anyone who finds the URL.
+ *    responses:
+ *      200:
+ *        description: Sync triggered (or already running - see server logs for the actual per-property results)
+ *      401:
+ *        description: Missing or wrong secret
+ *      500:
+ *        description: Error running the sync
+ */
+router.get('/sync-ical', async (req, res) => {
+    const expectedSecret = process.env.ICAL_SYNC_SECRET;
+    if (!expectedSecret || req.query.secret !== expectedSecret) {
+        res.status(401).json({ message: 'Missing or invalid secret' });
+        return;
+    }
+
+    try {
+        await syncIcalBookings();
+        res.json({ message: 'iCal sync complete' });
+    } catch (error) {
+        res.status(500).json({ message: 'Error running iCal sync' });
     }
 });
 

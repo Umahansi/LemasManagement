@@ -61,7 +61,17 @@
       "Bash(node verify_dashboard.js /tmp/dev_token_clean.txt)",
       "Bash(node debug_countup.js /tmp/dev_token_clean.txt)",
       "Bash(curl -s -H 'Authorization: Bearer __CMDSUB_OUTPUT__' http://localhost:5000/api/bookings)",
-      "Bash(node -e \"console.log\\('Node now:', new Date\\(\\).toString\\(\\)\\)\")"
+      "Bash(node -e \"console.log\\('Node now:', new Date\\(\\).toString\\(\\)\\)\")",
+      "Bash(curl -s -o /dev/null -w \"backend:%{http_code}\\\\n\" http://localhost:5000/)",
+      "Bash(curl -s -o /dev/null -w \"frontend:%{http_code}\\\\n\" http://localhost:5173/)",
+      "Bash(rm -f d:/LemasManagement/backend/run_sync_test.ts)",
+      "Bash(node -e \"console.log\\(require\\('crypto'\\).randomBytes\\(24\\).toString\\('hex'\\)\\)\")",
+      "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" http://localhost:5000/api/properties/sync-ical)",
+      "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" \"http://localhost:5000/api/properties/sync-ical?secret=wrong\")",
+      "Bash(curl -s -w \"\\\\nHTTP:%{http_code}\\\\n\" \"http://localhost:5000/api/properties/sync-ical?secret=b89e11772c187f9e024a7f1060d29d99d599b789c15b2b25\")",
+      "Bash(lsof -ti:5000 -sTCP:LISTEN)",
+      "Bash(xargs -r kill)",
+      "Bash(taskkill //PID 27420 //F)"
     ],
     "additionalDirectories": [
       "\\tmp"
