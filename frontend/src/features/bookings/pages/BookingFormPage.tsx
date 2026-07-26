@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { CalendarClock, Users, CalendarDays, Lock, Trash2 } from 'lucide-react';
-import { createBooking, deleteBooking, getBooking, getBookings, updateBooking } from '../services/bookingService';
+import { createBooking, createGroupBooking, deleteBooking, getBooking, getBookingGroup, getBookings, updateBooking, updateGroupBooking } from '../services/bookingService';
 import { getProperties } from '../../properties/services/propertyService';
 import { getUnits, type Unit } from '../../properties/services/unitService';
 import CountryPhoneField from '../components/CountryPhoneField';
@@ -80,6 +80,19 @@ function BookingFormPage() {
     const [pendingUnitId, setPendingUnitId] = useState<string | null>(null);
     const [bookingLoading, setBookingLoading] = useState(isEditMode);
     const [deleting, setDeleting] = useState(false);
+    // One guest booking several units of the same property for the same
+    // dates. Keyed by unitId -> that unit's own price-per-night string. In
+    // edit mode, isMultiUnit/selectedUnitPrices are populated automatically
+    // when the loaded booking turns out to belong to a group (see
+    // editingGroupId below) - there's no manual toggle for entering group
+    // mode from an existing single-unit booking, only for a new one.
+    const [isMultiUnit, setIsMultiUnit] = useState(false);
+    const [selectedUnitPrices, setSelectedUnitPrices] = useState<Record<string, string>>({});
+    // Set once editing an existing booking turns out to belong to a group -
+    // drives which endpoints save/delete hit (the whole group vs one
+    // booking) and carries every sibling booking id for group-wide delete.
+    const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+    const [editingGroupBookingIds, setEditingGroupBookingIds] = useState<string[]>([]);
 
     useEffect(() => {
         const load = async () => {
@@ -132,9 +145,31 @@ function BookingFormPage() {
                 advancePaymentDate: booking.advancePaymentDate ? String(booking.advancePaymentDate).slice(0, 10) : '',
                 notes: booking.notes || '',
             });
-            // Applied once the relevant property's units have loaded - see the
-            // pendingUnitId effect below.
-            setPendingUnitId(booking.unitId ?? '');
+
+            if (booking.groupId) {
+                // A multi-unit reservation - restore every sibling unit into
+                // the checklist instead of the single-unit dropdown path
+                // below. No need to wait for the property's units to finish
+                // loading first: the checklist looks unit names up by id at
+                // render time, so populating this by id alone is enough.
+                const groupBookings = await getBookingGroup(booking.groupId);
+                if (cancelled) return;
+                setEditingGroupId(booking.groupId);
+                setEditingGroupBookingIds(groupBookings.map((b: { _id: string }) => b._id));
+                setIsMultiUnit(true);
+                setSelectedUnitPrices(
+                    Object.fromEntries(
+                        groupBookings.map((b: { unitId: string; pricePerNight?: number }) => [
+                            b.unitId,
+                            b.pricePerNight !== undefined && b.pricePerNight !== null ? String(b.pricePerNight) : '',
+                        ])
+                    )
+                );
+            } else {
+                // Applied once the relevant property's units have finished
+                // loading - see the pendingUnitId effect below.
+                setPendingUnitId(booking.unitId ?? '');
+            }
             setBookingLoading(false);
         };
 
@@ -287,14 +322,36 @@ function BookingFormPage() {
         return nights * rate;
     }, [form.pricePerNight, nights]);
 
+    // One line per checked unit, each keeping its own price - feeds both the
+    // combined-invoice PDF (see invoicePdfRenderer.ts's repeating rows) and
+    // this form's own summary sidebar while isMultiUnit is on.
+    const multiUnitLineItems = useMemo(
+        () =>
+            Object.entries(selectedUnitPrices).map(([unitId, price]) => {
+                const unit = activeUnits.find((u) => u._id === unitId);
+                const rate = Number(price) || 0;
+                return { unitId, unitName: unit?.name ?? 'Unit', pricePerNight: rate, nights, rowTotal: rate * nights };
+            }),
+        [selectedUnitPrices, activeUnits, nights]
+    );
+
+    const multiUnitSubtotal = useMemo(
+        () => multiUnitLineItems.reduce((sum, item) => sum + item.rowTotal, 0),
+        [multiUnitLineItems]
+    );
+
+    // What actually gets charged/invoiced - the combined total across every
+    // selected unit in multi-unit mode, or the single price field otherwise.
+    const effectiveSubtotal = isMultiUnit ? multiUnitSubtotal : subtotal;
+
     const advancePaymentAmount = useMemo(
         () => Number(form.advancePayment) || 0,
         [form.advancePayment]
     );
 
     const balanceDue = useMemo(
-        () => subtotal - advancePaymentAmount,
-        [subtotal, advancePaymentAmount]
+        () => effectiveSubtotal - advancePaymentAmount,
+        [effectiveSubtotal, advancePaymentAmount]
     );
 
     const currencySymbol = useMemo(
@@ -314,9 +371,31 @@ function BookingFormPage() {
         setForm((prev) => ({ ...prev, [field]: value }));
     };
 
+    const toggleUnitSelection = (unit: Unit) => {
+        setSelectedUnitPrices((prev) => {
+            if (prev[unit._id] !== undefined) {
+                const next = { ...prev };
+                delete next[unit._id];
+                return next;
+            }
+            const defaultPrice = unit.pricePerNight ?? selectedProperty?.price;
+            return { ...prev, [unit._id]: defaultPrice !== undefined ? String(defaultPrice) : '' };
+        });
+    };
+
+    const updateUnitPrice = (unitId: string, value: string) => {
+        setSelectedUnitPrices((prev) => (prev[unitId] === undefined ? prev : { ...prev, [unitId]: value }));
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!form.propertyId || (unitsRequired && !form.unitId) || !form.guestName || !form.checkIn || !form.checkOut) {
+
+        if (isMultiUnit) {
+            if (!form.propertyId || multiUnitLineItems.length < 2 || !form.guestName || !form.checkIn || !form.checkOut) {
+                setMessage({ type: 'error', text: 'Please fill in all required fields and select at least 2 units.' });
+                return;
+            }
+        } else if (!form.propertyId || (unitsRequired && !form.unitId) || !form.guestName || !form.checkIn || !form.checkOut) {
             setMessage({ type: 'error', text: 'Please fill in all required fields, including a unit.' });
             return;
         }
@@ -374,6 +453,86 @@ function BookingFormPage() {
         };
 
         try {
+            if (isMultiUnit) {
+                const groupPayload = {
+                    propertyId: form.propertyId,
+                    guestName: form.guestName,
+                    guestEmail: form.guestEmail,
+                    guestCountry: form.guestCountry,
+                    guestPhone: fullGuestPhone,
+                    guests: form.guests ? Number(form.guests) : undefined,
+                    checkIn: form.checkIn,
+                    checkOut: form.checkOut,
+                    currency: form.currency,
+                    source: form.source,
+                    status: form.status,
+                    advancePayment: advancePaymentValue,
+                    advancePaymentDate: advancePaymentDateValue,
+                    notes: form.notes,
+                    units: multiUnitLineItems.map((item) => ({
+                        unitId: item.unitId,
+                        pricePerNight: item.pricePerNight,
+                        totalPrice: item.rowTotal,
+                    })),
+                };
+
+                const buildGroupInvoiceState = (groupBookingIds: string[]) => ({
+                    propertyId: form.propertyId,
+                    unitName: multiUnitLineItems.map((i) => i.unitName).join(', '),
+                    guestName: form.guestName,
+                    guestEmail: form.guestEmail,
+                    guestPhone: fullGuestPhone,
+                    guests: form.guests ? Number(form.guests) : 0,
+                    propertyTitle: selectedProperty?.title ?? '',
+                    checkIn: form.checkIn,
+                    checkOut: form.checkOut,
+                    nights,
+                    pricePerNight: 0,
+                    currency: form.currency,
+                    currencySymbol,
+                    subtotal: multiUnitSubtotal,
+                    advancePayment: advancePaymentValue ?? 0,
+                    advancePaymentDate: advancePaymentDateValue ?? '',
+                    balanceDue,
+                    status: form.status,
+                    notes: form.notes,
+                    lineItems: multiUnitLineItems.map(({ unitName, pricePerNight, nights: n, rowTotal }) => ({
+                        unitName, pricePerNight, nights: n, rowTotal,
+                    })),
+                    groupBookingIds,
+                });
+
+                if (isEditMode && editingGroupId) {
+                    const { bookings: updatedBookings } = await updateGroupBooking(editingGroupId, groupPayload);
+                    const firstBookingId = updatedBookings[0]?._id ?? bookingId;
+
+                    const wantsNewInvoice = window.confirm(
+                        'Booking updated. Create a new invoice reflecting these changes?'
+                    );
+                    if (wantsNewInvoice) {
+                        const invoicePath = id
+                            ? `/properties/${id}/bookings/${firstBookingId}/invoice`
+                            : `/bookings/${firstBookingId}/invoice`;
+                        navigate(invoicePath, {
+                            state: buildGroupInvoiceState(updatedBookings.map((b: { _id: string }) => b._id)),
+                        });
+                    } else {
+                        navigate(id ? `/properties/${id}/bookings` : '/bookings');
+                    }
+                    return;
+                }
+
+                const { bookings: createdBookings } = await createGroupBooking(groupPayload);
+                const firstBookingId = createdBookings[0]?._id;
+                const invoicePath = id
+                    ? `/properties/${id}/bookings/${firstBookingId}/invoice`
+                    : `/bookings/${firstBookingId}/invoice`;
+                navigate(invoicePath, {
+                    state: buildGroupInvoiceState(createdBookings.map((b: { _id: string }) => b._id)),
+                });
+                return;
+            }
+
             if (isEditMode && bookingId) {
                 await updateBooking(bookingId, payload);
 
@@ -411,11 +570,19 @@ function BookingFormPage() {
 
     const handleDelete = async () => {
         if (!bookingId) return;
-        if (!window.confirm('Delete this booking? This cannot be undone.')) return;
+        const isGroup = editingGroupId && editingGroupBookingIds.length > 1;
+        const confirmMessage = isGroup
+            ? `Delete this booking? It covers ${editingGroupBookingIds.length} units, all will be removed. This cannot be undone.`
+            : 'Delete this booking? This cannot be undone.';
+        if (!window.confirm(confirmMessage)) return;
 
         setDeleting(true);
         try {
-            await deleteBooking(bookingId);
+            if (isGroup) {
+                await Promise.all(editingGroupBookingIds.map((id) => deleteBooking(id)));
+            } else {
+                await deleteBooking(bookingId);
+            }
             navigate(id ? `/properties/${id}/bookings` : '/bookings');
         } catch (error) {
             setMessage({ type: 'error', text: 'Error deleting booking. Please try again.' });
@@ -466,8 +633,63 @@ function BookingFormPage() {
                         )}
                     </div>
 
+                    {unitsRequired && !isEditMode && (
+                        <label className="flex items-center gap-2 text-sm text-foreground">
+                            <input
+                                type="checkbox"
+                                checked={isMultiUnit}
+                                onChange={(e) => {
+                                    setIsMultiUnit(e.target.checked);
+                                    setSelectedUnitPrices({});
+                                }}
+                                className="h-4 w-4 rounded border-input"
+                            />
+                            This guest is booking multiple units
+                        </label>
+                    )}
+
+                    {unitsRequired && isMultiUnit && (
+                        <div className="space-y-1">
+                            <label className="text-sm font-medium text-foreground">Units * (combined into one invoice)</label>
+                            <div className="divide-y divide-border rounded-lg border border-input">
+                                {activeUnits.map((unit) => {
+                                    const checked = selectedUnitPrices[unit._id] !== undefined;
+                                    return (
+                                        <div key={unit._id} className="flex items-center gap-3 px-3 py-2">
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() => toggleUnitSelection(unit)}
+                                                className="h-4 w-4 shrink-0 rounded border-input"
+                                            />
+                                            <span className="flex-1 text-sm text-foreground">{unit.name}</span>
+                                            {checked && (
+                                                <div className="flex shrink-0 items-center rounded-lg border border-input">
+                                                    <span className="rounded-l-lg border-r border-input bg-muted px-2 py-1.5 text-xs text-muted-foreground">
+                                                        {form.currency}
+                                                    </span>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        step="0.01"
+                                                        value={selectedUnitPrices[unit._id]}
+                                                        onChange={(e) => updateUnitPrice(unit._id, e.target.value)}
+                                                        className="w-24 rounded-r-lg px-2 py-1.5 text-sm text-foreground outline-none"
+                                                    />
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                                {multiUnitLineItems.length} unit{multiUnitLineItems.length === 1 ? '' : 's'} selected - pick at least 2.
+                            </p>
+                        </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        {unitsRequired && (
+                        {unitsRequired && !isMultiUnit && (
                             <div className="space-y-1">
                                 <label className="text-sm font-medium text-foreground">Unit *</label>
                                 <select
@@ -549,7 +771,20 @@ function BookingFormPage() {
                         </div>
 
                         <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Price per Night</label>
+                            <label className="text-sm font-medium text-foreground">
+                                {isMultiUnit ? 'Currency' : 'Price per Night'}
+                            </label>
+                            {isMultiUnit ? (
+                                <select
+                                    value={form.currency}
+                                    onChange={(e) => handleChange('currency', e.target.value)}
+                                    className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                                >
+                                    {currencies.map((c) => (
+                                        <option key={c.code} value={c.code}>{c.code}</option>
+                                    ))}
+                                </select>
+                            ) : (
                             <div className="flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
                                 <select
                                     value={form.currency}
@@ -569,6 +804,7 @@ function BookingFormPage() {
                                     className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
                                 />
                             </div>
+                            )}
                         </div>
 
                         <div className="space-y-1">
@@ -659,7 +895,9 @@ function BookingFormPage() {
                             disabled={submitting || deleting}
                             className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
                         >
-                            {submitting ? (isEditMode ? 'Saving...' : 'Creating...') : isEditMode ? 'Save Changes' : 'Create Booking'}
+                            {submitting
+                                ? (isEditMode ? 'Saving...' : 'Creating...')
+                                : isEditMode ? 'Save Changes' : isMultiUnit ? 'Create Bookings' : 'Create Booking'}
                         </button>
                     </div>
                 </form>
@@ -719,10 +957,19 @@ function BookingFormPage() {
                         </div>
 
                         <div className="border-t border-border pt-3 space-y-1.5">
-                            <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                <span>Subtotal ({form.pricePerNight} x {nights})</span>
-                                <span>{currencySymbol} {subtotal.toFixed(2)}</span>
-                            </div>
+                            {isMultiUnit ? (
+                                multiUnitLineItems.map((item) => (
+                                    <div key={item.unitId} className="flex items-center justify-between text-xs text-muted-foreground">
+                                        <span>{item.unitName} ({item.pricePerNight} x {item.nights})</span>
+                                        <span>{currencySymbol} {item.rowTotal.toFixed(2)}</span>
+                                    </div>
+                                ))
+                            ) : (
+                                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                    <span>Subtotal ({form.pricePerNight} x {nights})</span>
+                                    <span>{currencySymbol} {subtotal.toFixed(2)}</span>
+                                </div>
+                            )}
                             <div className="flex items-center justify-between text-xs text-muted-foreground">
                                 <span>Advance Payment</span>
                                 <span>{advancePaymentAmount > 0 ? `- ${currencySymbol} ${advancePaymentAmount.toFixed(2)}` : '-'}</span>

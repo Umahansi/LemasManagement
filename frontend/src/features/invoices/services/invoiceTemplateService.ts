@@ -9,6 +9,10 @@ export type TemplateField = {
   y: number;
   width: number;
   height: number;
+  // Part of a combined multi-unit invoice's per-unit row (room/rate/nights/
+  // row total) - drawn once per booked unit instead of once for the whole
+  // document. See rowHeight below.
+  isRepeating?: boolean;
 };
 
 export type InvoiceTemplate = {
@@ -20,6 +24,9 @@ export type InvoiceTemplate = {
   pageWidth: number;
   pageHeight: number;
   fields: TemplateField[];
+  // Vertical spacing between repeated rows - only meaningful once at least
+  // one field above is isRepeating.
+  rowHeight?: number;
 };
 
 export type FieldCatalogEntry = {
@@ -55,8 +62,8 @@ const uploadTemplate = async (
   return response.data;
 };
 
-const saveFields = async (templateId: string, fields: TemplateField[]): Promise<InvoiceTemplate> => {
-  const response = await apiClient.put(`/invoice-templates/${templateId}/fields`, { fields });
+const saveFields = async (templateId: string, fields: TemplateField[], rowHeight?: number): Promise<InvoiceTemplate> => {
+  const response = await apiClient.put(`/invoice-templates/${templateId}/fields`, { fields, rowHeight });
   return response.data;
 };
 

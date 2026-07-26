@@ -3,7 +3,9 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Send, FileDown, Loader2 } from 'lucide-react';
 import Timeline, { type TimelineStep } from '../../../shared/components/Timeline';
 import type { InvoiceState } from '../types/invoice';
-import { generateInvoicePdfBlob } from '../services/invoiceService';
+import { generateInvoicePdfBlob, generateInvoiceWordBlob, getWordQuota, WordQuotaExceededError } from '../services/invoiceService';
+
+const ILOVEPDF_PDF_TO_WORD_URL = 'https://www.ilovepdf.com/pdf_to_word';
 
 function InvoicePreviewPage() {
     const { id, bookingId } = useParams();
@@ -12,6 +14,7 @@ function InvoicePreviewPage() {
     const [previewError, setPreviewError] = useState<string | null>(null);
     const [isLoadingPreview, setIsLoadingPreview] = useState(true);
     const [isDownloading, setIsDownloading] = useState(false);
+    const [isDownloadingWord, setIsDownloadingWord] = useState(false);
     const [hasDownloadedPdf, setHasDownloadedPdf] = useState(false);
     const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
@@ -43,7 +46,7 @@ function InvoicePreviewPage() {
             setPreviewError(null);
             try {
                 if (!inFlightRef.current || inFlightRef.current.bookingId !== bookingId) {
-                    inFlightRef.current = { bookingId, promise: generateInvoicePdfBlob(invoice, bookingId) };
+                    inFlightRef.current = { bookingId, promise: generateInvoicePdfBlob(invoice, bookingId, invoice.groupBookingIds) };
                 }
                 const blob = await inFlightRef.current.promise;
                 if (cancelled) return;
@@ -84,7 +87,7 @@ function InvoicePreviewPage() {
         }
     };
 
-    const buildInvoiceFileName = (data: InvoiceState) => {
+    const buildInvoiceFileName = (data: InvoiceState, extension: 'pdf' | 'docx' = 'pdf') => {
         const guestName = (data.guestName || 'Guest').replace(/[\\/:*?"<>|]/g, '').trim();
         const checkIn = new Date(data.checkIn);
         const checkOut = new Date(data.checkOut);
@@ -93,7 +96,7 @@ function InvoicePreviewPage() {
             checkIn.getMonth() === checkOut.getMonth()
                 ? `${getOrdinal(checkIn.getDate())} ${getOrdinal(checkOut.getDate())} ${monthFormatter(checkIn)}`
                 : `${getOrdinal(checkIn.getDate())} ${monthFormatter(checkIn)} - ${getOrdinal(checkOut.getDate())} ${monthFormatter(checkOut)}`;
-        return `Invoice - ${guestName} (${bookingDates}).pdf`;
+        return `Invoice - ${guestName} (${bookingDates}).${extension}`;
     };
 
     const handleDownloadPdf = async () => {
@@ -101,7 +104,7 @@ function InvoicePreviewPage() {
         setPreviewError(null);
         setIsDownloading(true);
         try {
-            const blob = pdfBlob ?? (await generateInvoicePdfBlob(invoice, bookingId));
+            const blob = pdfBlob ?? (await generateInvoicePdfBlob(invoice, bookingId, invoice.groupBookingIds));
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -115,6 +118,64 @@ function InvoicePreviewPage() {
             setPreviewError(error instanceof Error ? error.message : 'Could not generate the invoice PDF.');
         } finally {
             setIsDownloading(false);
+        }
+    };
+
+    // The free Word conversion quota resets daily and is small - offering to
+    // fall back to iLovePDF's own (manual, unlimited) PDF-to-Word tool means
+    // a staff member can still get a Word file today even once it's used up.
+    const offerIlovePdfFallback = async () => {
+        const proceed = window.confirm(
+            "Word file downloads are currently unavailable for today (daily conversion limit reached). Do you want to download the PDF and open iLovePDF in a new tab to convert it there instead?"
+        );
+        if (!proceed) return;
+        await handleDownloadPdf();
+        window.open(ILOVEPDF_PDF_TO_WORD_URL, '_blank', 'noopener,noreferrer');
+    };
+
+    const handleDownloadWord = async () => {
+        if (!invoice) return;
+        setPreviewError(null);
+
+        let remaining: number | null = null;
+        try {
+            remaining = (await getWordQuota()).remaining;
+        } catch {
+            // Quota check itself failed (network hiccup) - skip straight to
+            // the real request and let its own 429 (if any) drive the fallback.
+        }
+
+        if (remaining !== null) {
+            if (remaining <= 0) {
+                await offerIlovePdfFallback();
+                return;
+            }
+            const proceed = window.confirm(
+                `You have ${remaining} Word download${remaining === 1 ? '' : 's'} left today. Do you want to proceed and download this Word file?`
+            );
+            if (!proceed) return;
+        }
+
+        setIsDownloadingWord(true);
+        try {
+            const blob = await generateInvoiceWordBlob(invoice);
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = buildInvoiceFileName(invoice, 'docx');
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        } catch (error) {
+            if (error instanceof WordQuotaExceededError) {
+                setIsDownloadingWord(false);
+                await offerIlovePdfFallback();
+                return;
+            }
+            setPreviewError(error instanceof Error ? error.message : 'Could not generate the invoice Word document.');
+        } finally {
+            setIsDownloadingWord(false);
         }
     };
 
@@ -153,6 +214,11 @@ function InvoicePreviewPage() {
                 <div>
                     <h1 className="text-lg font-semibold text-foreground">{invoiceLabel}</h1>
                     <p className="text-sm text-muted-foreground mt-1">Booking #{bookingId}</p>
+                    {invoice.lineItems && invoice.lineItems.length > 1 && (
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                            Combined invoice - {invoice.lineItems.map((li) => li.unitName).join(', ')}
+                        </p>
+                    )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -163,6 +229,15 @@ function InvoicePreviewPage() {
                     >
                         {isDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
                         Download PDF
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleDownloadWord}
+                        disabled={isDownloadingWord}
+                        className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-semibold text-foreground shadow-sm hover:border-ring disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {isDownloadingWord ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+                        Download Word
                     </button>
                     {hasDownloadedPdf && (
                         <button

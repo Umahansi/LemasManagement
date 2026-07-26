@@ -46,7 +46,14 @@ function BookingListPage() {
                                 <td className="p-3 text-sm text-foreground">
                                     {propertyMap[booking.propertyId]?.title ?? 'Unknown'}
                                 </td>
-                                <td className="p-3 text-sm text-foreground">{booking.guestName}</td>
+                                <td className="p-3 text-sm text-foreground">
+                                    {booking.guestName}
+                                    {booking.groupBookingIds && booking.groupBookingIds.length > 1 && (
+                                        <span className="ml-1.5 text-xs text-muted-foreground">
+                                            ({booking.groupBookingIds.length} units)
+                                        </span>
+                                    )}
+                                </td>
                                 <td className="p-3 text-sm text-foreground">
                                     {new Date(booking.checkIn).toLocaleDateString()}
                                 </td>
@@ -59,7 +66,9 @@ function BookingListPage() {
                                     <button
                                         onClick={(e) => {
                                             e.stopPropagation()
-                                            handleDelete(booking._id)
+                                            const isGroup = booking.groupBookingIds && booking.groupBookingIds.length > 1
+                                            if (isGroup && !window.confirm(`Delete this booking? It covers ${booking.groupBookingIds!.length} units, all will be removed.`)) return
+                                            handleDelete(booking.groupBookingIds ?? booking._id)
                                         }}
                                         className="text-destructive hover:text-destructive/80"
                                         type="button"

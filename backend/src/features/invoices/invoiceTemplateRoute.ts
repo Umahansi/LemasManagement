@@ -190,6 +190,9 @@ router.get("/:id/file", async (req: Request, res: Response) => {
  *            properties:
  *              fields:
  *                type: array
+ *              rowHeight:
+ *                type: number
+ *                description: Vertical spacing between repeated rows - only meaningful once at least one field is marked isRepeating.
  *    responses:
  *      200:
  *        description: Fields saved successfully
@@ -200,10 +203,10 @@ router.get("/:id/file", async (req: Request, res: Response) => {
  */
 router.put("/:id/fields", requireAdmin, async (req: Request, res: Response) => {
     try {
-        const { fields } = req.body;
+        const { fields, rowHeight } = req.body;
         const template = await InvoiceTemplate.findByIdAndUpdate(
             req.params.id,
-            { fields },
+            { fields, rowHeight },
             { new: true }
         ).select("-fileData");
         if (!template) {

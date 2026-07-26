@@ -30,6 +30,7 @@ function InvoiceTemplateMapperPage() {
     const [template, setTemplate] = useState<InvoiceTemplate | null>(null)
     const [catalog, setCatalog] = useState<FieldCatalogEntry[]>([])
     const [fields, setFields] = useState<TemplateField[]>([])
+    const [rowHeight, setRowHeight] = useState<number>(20)
     const [selectedKey, setSelectedKey] = useState<string | null>(null)
     const [dragRect, setDragRect] = useState<Rect | null>(null)
     const [loading, setLoading] = useState(true)
@@ -61,6 +62,7 @@ function InvoiceTemplateMapperPage() {
                 if (cancelled) return
                 setTemplate(found)
                 setFields(found.fields)
+                if (found.rowHeight) setRowHeight(found.rowHeight)
                 setCatalog(fieldCatalog)
             } catch (err) {
                 console.error('Invoice template mapper metadata load failed:', err)
@@ -152,10 +154,16 @@ function InvoiceTemplateMapperPage() {
         const pdfHeight = rect.height / RENDER_SCALE
         const pdfY = template.pageHeight - (rect.y + rect.height) / RENDER_SCALE
 
-        setFields((prev) => [
-            ...prev.filter((f) => f.key !== selectedKey),
-            { key: selectedKey, x: pdfX, y: pdfY, width: pdfWidth, height: pdfHeight },
-        ])
+        setFields((prev) => {
+            // Redrawing a field's box shouldn't reset whether it's part of
+            // the repeating row - that's a property of the field slot, not
+            // of one particular drawn box.
+            const previousIsRepeating = prev.find((f) => f.key === selectedKey)?.isRepeating
+            return [
+                ...prev.filter((f) => f.key !== selectedKey),
+                { key: selectedKey, x: pdfX, y: pdfY, width: pdfWidth, height: pdfHeight, isRepeating: previousIsRepeating },
+            ]
+        })
         setDragRect(null)
     }
 
@@ -163,12 +171,16 @@ function InvoiceTemplateMapperPage() {
         setFields((prev) => prev.filter((f) => f.key !== key))
     }
 
+    const handleToggleRepeating = (key: string) => {
+        setFields((prev) => prev.map((f) => (f.key === key ? { ...f, isRepeating: !f.isRepeating } : f)))
+    }
+
     const handleSave = async () => {
         if (!templateId) return
         setSaving(true)
         setError(null)
         try {
-            await saveFields(templateId, fields)
+            await saveFields(templateId, fields, rowHeight)
             navigate(`/properties/${propertyId}`)
         } catch {
             setError('Could not save the field mapping.')
@@ -231,6 +243,7 @@ function InvoiceTemplateMapperPage() {
                         {catalog.map((entry) => {
                             const isMapped = mappedKeys.has(entry.key)
                             const isSelected = selectedKey === entry.key
+                            const field = fields.find((f) => f.key === entry.key)
                             return (
                                 <li key={entry.key}>
                                     <button
@@ -258,10 +271,37 @@ function InvoiceTemplateMapperPage() {
                                             </span>
                                         )}
                                     </button>
+                                    {isMapped && (
+                                        <label className="mt-1 flex items-center gap-1.5 px-3 text-xs text-muted-foreground">
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(field?.isRepeating)}
+                                                onChange={() => handleToggleRepeating(entry.key)}
+                                                className="h-3.5 w-3.5 rounded border-input"
+                                            />
+                                            Repeats per unit row (combined invoices)
+                                        </label>
+                                    )}
                                 </li>
                             )
                         })}
                     </ul>
+
+                    {fields.some((f) => f.isRepeating) && (
+                        <div className="mt-4 space-y-1 border-t border-border pt-4">
+                            <label className="text-xs font-medium text-foreground">Row height (pt)</label>
+                            <input
+                                type="number"
+                                min={1}
+                                value={rowHeight}
+                                onChange={(e) => setRowHeight(Number(e.target.value) || 0)}
+                                className="w-full rounded-lg border border-input px-2 py-1.5 text-sm text-foreground outline-none focus:border-ring"
+                            />
+                            <p className="text-xs leading-4 text-muted-foreground">
+                                Vertical gap between each unit's row on a combined multi-unit invoice.
+                            </p>
+                        </div>
+                    )}
                     <p className="mt-4 text-xs leading-5 text-muted-foreground">
                         Pick a field, then click-and-drag on the PDF to draw its box. Drawing again replaces it.
                     </p>

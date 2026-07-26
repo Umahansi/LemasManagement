@@ -3,6 +3,7 @@ import { Outlet, useNavigate, useParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { deleteBooking, getBookings } from '../services/bookingService'
 import { getProperties } from '../../properties/services/propertyService'
+import { groupBookingsForDisplay, type GroupedForDisplay } from '../utils/groupBookings'
 
 type Property = {
     _id: string
@@ -22,13 +23,14 @@ type Booking = {
     checkOut: string
     source: string
     status: string
+    groupId?: string
 }
 
 export type BookingLayoutContext = {
     loading: boolean
-    bookings: Booking[]
+    bookings: GroupedForDisplay<Booking>[]
     propertyMap: Record<string, Property>
-    handleDelete: (id: string) => Promise<void>
+    handleDelete: (id: string | string[]) => Promise<void>
     currentPage: number
     totalPages: number
     totalItems: number
@@ -61,10 +63,11 @@ function BookingLayout() {
         load()
     }, [id])
 
-    const handleDelete = async (bookingId: string) => {
+    const handleDelete = async (bookingId: string | string[]) => {
+        const ids = Array.isArray(bookingId) ? bookingId : [bookingId]
         try {
-            await deleteBooking(bookingId)
-            setBookings((prev) => prev.filter((booking) => booking._id !== bookingId))
+            await Promise.all(ids.map((id) => deleteBooking(id)))
+            setBookings((prev) => prev.filter((booking) => !ids.includes(booking._id)))
         } catch (error) {
             console.error('Error deleting booking.', error)
         }
@@ -78,10 +81,15 @@ function BookingLayout() {
         return map
     }, [properties])
 
+    // One row per reservation, not per unit - a multi-unit group booking
+    // (see groupBookings.ts) collapses to a single representative row here,
+    // before search/filter/pagination ever sees the underlying per-unit rows.
+    const groupedBookings = useMemo(() => groupBookingsForDisplay(bookings), [bookings])
+
     const filteredBookings = useMemo(() => {
         const term = searchTerm.trim().toLowerCase()
 
-        return bookings.filter((booking) => {
+        return groupedBookings.filter((booking) => {
             const propertyName = propertyMap[booking.propertyId]?.title ?? ''
             const matchesSearch =
                 term.length === 0 ||

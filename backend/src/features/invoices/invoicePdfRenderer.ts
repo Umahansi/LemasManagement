@@ -1,7 +1,7 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
-import { getFieldCatalogEntry, type InvoiceRenderData } from "./invoiceFieldCatalog";
+import { PDFDocument, PDFPage, StandardFonts, rgb, type PDFFont } from "pdf-lib";
+import { getFieldCatalogEntry, type InvoiceFieldCatalogEntry, type InvoiceLineItem, type InvoiceRenderData } from "./invoiceFieldCatalog";
 
-export type { InvoiceRenderData } from "./invoiceFieldCatalog";
+export type { InvoiceRenderData, InvoiceLineItem } from "./invoiceFieldCatalog";
 
 export type TemplateField = {
     key: string;
@@ -9,6 +9,10 @@ export type TemplateField = {
     y: number;
     width: number;
     height: number;
+    // True for a field that's part of a combined invoice's per-unit row
+    // (room/rate/nights/row-total) - drawn once per lineItem instead of
+    // once for the whole invoice, each copy offset down by rowHeight.
+    isRepeating?: boolean;
 };
 
 const DEFAULT_TEXT_SIZE = 10;
@@ -23,24 +27,60 @@ function fitSize(font: PDFFont, text: string, maxSize: number, minSize: number, 
 }
 
 /**
+ * Draws one field's resolved value into its box at an explicit y (not
+ * necessarily field.y - repeating rows draw the same field's box at a
+ * different y per line item). Masks the box first, since the template's
+ * original content underneath is typically visible sample text, not blank
+ * space. Currency/number fields are right-aligned and shrink to fit; text
+ * fields are left-aligned at a fixed size.
+ */
+function drawField(
+    page: PDFPage,
+    font: PDFFont,
+    field: TemplateField,
+    catalogEntry: InvoiceFieldCatalogEntry,
+    data: InvoiceRenderData,
+    y: number
+): void {
+    const text = catalogEntry.resolve(data);
+    if (!text) return;
+
+    page.drawRectangle({ x: field.x, y, width: field.width, height: field.height, color: rgb(1, 1, 1) });
+
+    const isNumeric = catalogEntry.type === "currency" || catalogEntry.type === "number";
+    if (isNumeric) {
+        const size = fitSize(font, text, DEFAULT_TEXT_SIZE, MIN_ADAPTIVE_SIZE, field.width - 4);
+        const textWidth = font.widthOfTextAtSize(text, size);
+        const x = field.x + Math.max(0, field.width - textWidth - 2);
+        page.drawText(text, { x, y: y + Math.max(0, (field.height - size) / 2), size, font, color: rgb(0, 0, 0) });
+    } else {
+        const size = Math.min(DEFAULT_TEXT_SIZE, Math.max(6, field.height - 2));
+        page.drawText(text, { x: field.x + 2, y: y + Math.max(0, (field.height - size) / 2), size, font, color: rgb(0, 0, 0) });
+    }
+}
+
+/**
  * Pure renderer: loads a template PDF and draws whichever fields were mapped
  * for it (via the visual field mapper) onto it, at the exact box the user
  * placed for each field - no hardcoded coordinates or per-property logic of
  * any kind. Works identically for any property/template.
  *
- * Every field is masked (a white rectangle over its own saved box) before
- * being drawn, since the template's original content underneath a field's
- * position is typically visible sample/placeholder text, not blank space.
- *
- * Currency/number fields are right-aligned within their box and shrink font
- * size (down to MIN_ADAPTIVE_SIZE) until the formatted value fits - a
- * user-drawn box can be any width, so a fixed size could overflow it for a
- * long formatted number. Text/date fields are left-aligned at a fixed size.
+ * lineItems + rowHeight are only relevant to fields the mapper marked
+ * isRepeating (a combined multi-unit invoice's room/rate/nights/row-total
+ * columns) - each such field is drawn once per line item, offset down by
+ * rowHeight per row, resolved against a copy of `data` with that item's own
+ * unitName/pricePerNight/nights/subtotal overlaid on top. Rows that would
+ * land below the bottom of the page are skipped rather than overflowing
+ * onto a second page. Every other field draws exactly once, against the
+ * shared `data` (whose subtotal/etc. represent the combined total when
+ * lineItems are present, or the single booking's own numbers otherwise).
  */
 export async function renderInvoicePdf(
     templateBytes: Uint8Array,
     fields: TemplateField[],
-    data: InvoiceRenderData
+    data: InvoiceRenderData,
+    lineItems?: InvoiceLineItem[],
+    rowHeight?: number
 ): Promise<Uint8Array> {
     const pdfDoc = await PDFDocument.load(templateBytes);
     const page = pdfDoc.getPages()[0];
@@ -49,29 +89,28 @@ export async function renderInvoicePdf(
     }
 
     const font = await pdfDoc.embedFont(StandardFonts.TimesRoman);
-    const white = rgb(1, 1, 1);
-    const black = rgb(0, 0, 0);
 
     for (const field of fields) {
         const catalogEntry = getFieldCatalogEntry(field.key);
         if (!catalogEntry) continue;
 
-        const text = catalogEntry.resolve(data);
-        if (!text) continue;
-
-        page.drawRectangle({ x: field.x, y: field.y, width: field.width, height: field.height, color: white });
-
-        const isNumeric = catalogEntry.type === "currency" || catalogEntry.type === "number";
-        if (isNumeric) {
-            const size = fitSize(font, text, DEFAULT_TEXT_SIZE, MIN_ADAPTIVE_SIZE, field.width - 4);
-            const textWidth = font.widthOfTextAtSize(text, size);
-            const x = field.x + Math.max(0, field.width - textWidth - 2);
-            const y = field.y + Math.max(0, (field.height - size) / 2);
-            page.drawText(text, { x, y, size, font, color: black });
+        if (field.isRepeating && lineItems && lineItems.length > 0 && rowHeight) {
+            for (let i = 0; i < lineItems.length; i++) {
+                const item = lineItems[i];
+                if (!item) continue;
+                const y = field.y - i * rowHeight;
+                if (y < 0) break;
+                const rowData: InvoiceRenderData = {
+                    ...data,
+                    unitName: item.unitName,
+                    pricePerNight: item.pricePerNight,
+                    nights: item.nights,
+                    subtotal: item.rowTotal,
+                };
+                drawField(page, font, field, catalogEntry, rowData, y);
+            }
         } else {
-            const size = Math.min(DEFAULT_TEXT_SIZE, Math.max(6, field.height - 2));
-            const y = field.y + Math.max(0, (field.height - size) / 2);
-            page.drawText(text, { x: field.x + 2, y, size, font, color: black });
+            drawField(page, font, field, catalogEntry, data, field.y);
         }
     }
 

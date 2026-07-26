@@ -23,6 +23,11 @@ const booking = new mongoose.Schema({
     source : {type:String},
     status : {type:String},
     icalUid : {type:String},
+    // Shared across every booking created together for one guest booking
+    // multiple units of the same property in a single reservation (see
+    // POST /api/bookings/group) - unset for every ordinary single-unit
+    // booking, including all pre-existing ones.
+    groupId : {type:String, index:true},
 })
 
 // Scoped per property so the same ical UID can't produce two local bookings,

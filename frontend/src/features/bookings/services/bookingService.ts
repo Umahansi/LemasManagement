@@ -16,6 +16,23 @@ const getBooking = async(id: string) => {
   return response.data;
 }
 
+// One guest booking multiple units of the same property for the same dates
+// - creates one linked booking per unit, atomically, sharing a groupId.
+const createGroupBooking = async(data: any) =>{
+  const response = await apiClient.post("/bookings/group",data)
+  return response.data;
+}
+
+const getBookingGroup = async(groupId: string) => {
+  const response = await apiClient.get(`/bookings/group/${groupId}`);
+  return response.data;
+}
+
+const updateGroupBooking = async(groupId: string, data: any) =>{
+  const response = await apiClient.put(`/bookings/group/${groupId}`,data)
+  return response.data;
+}
+
 const updateBooking = async(id: string, data: any) => {
   const response = await apiClient.put(`/bookings/${id}`, data);
   return response.data;
@@ -26,4 +43,4 @@ const deleteBooking = async(id: string) => {
   return response.data;
 }
 
-export {getBookings,createBooking,getBooking,updateBooking,deleteBooking};
+export {getBookings,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking};

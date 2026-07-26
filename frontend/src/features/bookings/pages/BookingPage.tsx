@@ -4,6 +4,7 @@ import { deleteBooking, getBookings } from '../services/bookingService';
 import { Search, Trash } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import Pagination from '../../../shared/components/Pagination';
+import { groupBookingsForDisplay } from '../utils/groupBookings';
 
 type Property = {
     _id: string;
@@ -23,6 +24,7 @@ type Booking = {
     checkOut: string;
     source: string;
     status: string;
+    groupId?: string;
 };
 
 function BookingPage() {
@@ -51,10 +53,11 @@ function BookingPage() {
         load();
     }, [id]);
 
-    const handleDelete = async (id: string) => {
+    const handleDelete = async (id: string | string[]) => {
+        const ids = Array.isArray(id) ? id : [id];
         try {
-            await deleteBooking(id);
-            setBookings((prev) => prev.filter((booking) => booking._id !== id));
+            await Promise.all(ids.map((bookingId) => deleteBooking(bookingId)));
+            setBookings((prev) => prev.filter((booking) => !ids.includes(booking._id)));
         } catch (error) {
             console.error('Error deleting booking.', error);
         }
@@ -68,10 +71,13 @@ function BookingPage() {
         return map;
     }, [properties]);
 
+    // One row per reservation, not per unit - see groupBookings.ts.
+    const groupedBookings = useMemo(() => groupBookingsForDisplay(bookings), [bookings]);
+
     const filteredBookings = useMemo(() => {
         const term = searchTerm.trim().toLowerCase();
 
-        return bookings.filter((booking) => {
+        return groupedBookings.filter((booking) => {
             const propertyName = propertyMap[booking.propertyId]?.title ?? '';
             const matchesSearch =
                 term.length === 0 ||
@@ -82,7 +88,7 @@ function BookingPage() {
 
             return matchesSearch && matchesStatus && matchesSource;
         });
-    }, [bookings, propertyMap, searchTerm, statusFilter, sourceFilter]);
+    }, [groupedBookings, propertyMap, searchTerm, statusFilter, sourceFilter]);
 
     const totalItems = filteredBookings.length;
     const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
@@ -182,7 +188,14 @@ function BookingPage() {
                                 <td className="p-3 text-sm text-foreground">
                                     {propertyMap[booking.propertyId]?.title ?? 'Unknown'}
                                 </td>
-                                <td className="p-3 text-sm text-foreground">{booking.guestName}</td>
+                                <td className="p-3 text-sm text-foreground">
+                                    {booking.guestName}
+                                    {booking.groupBookingIds && booking.groupBookingIds.length > 1 && (
+                                        <span className="ml-1.5 text-xs text-muted-foreground">
+                                            ({booking.groupBookingIds.length} units)
+                                        </span>
+                                    )}
+                                </td>
                                 <td className="p-3 text-sm text-foreground">
                                     {new Date(booking.checkIn).toLocaleDateString()}
                                 </td>
@@ -195,7 +208,9 @@ function BookingPage() {
                                     <button
                                         onClick={(e) => {
                                             e.stopPropagation()
-                                            handleDelete(booking._id)
+                                            const isGroup = booking.groupBookingIds && booking.groupBookingIds.length > 1
+                                            if (isGroup && !window.confirm(`Delete this booking? It covers ${booking.groupBookingIds!.length} units, all will be removed.`)) return
+                                            handleDelete(booking.groupBookingIds ?? booking._id)
                                         }}
                                         className="text-destructive hover:text-destructive/80"
                                         type="button"

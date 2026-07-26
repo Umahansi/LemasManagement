@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express"
+import mongoose from "mongoose"
 import Booking from "./Booking"
 import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
@@ -133,6 +134,341 @@ router.post('/', async (req: Request, res: Response) => {
     }
     catch (error) {
         res.status(500).json({ message: 'Error creating booking' });
+    }
+});
+
+/**
+ * @swagger
+ * /api/bookings/group:
+ *  post:
+ *    summary: Create one booking per unit for a single guest booking multiple units of the same property for the same dates, linked by a shared groupId. Atomic - if any unit is unavailable, nothing is created.
+ *    requestBody:
+ *      required: true
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              propertyId:
+ *                type: string
+ *              guestName:
+ *                type: string
+ *              guestEmail:
+ *                type: string
+ *              guestCountry:
+ *                type: string
+ *              guestPhone:
+ *                type: string
+ *              guests:
+ *                type: number
+ *              checkIn:
+ *                type: string
+ *                format: date
+ *              checkOut:
+ *                type: string
+ *                format: date
+ *              currency:
+ *                type: string
+ *              advancePayment:
+ *                type: number
+ *              advancePaymentDate:
+ *                type: string
+ *                format: date
+ *              notes:
+ *                type: string
+ *              source:
+ *                type: string
+ *              status:
+ *                type: string
+ *              units:
+ *                type: array
+ *                description: One entry per unit being booked - each keeps its own price.
+ *                items:
+ *                  type: object
+ *                  properties:
+ *                    unitId:
+ *                      type: string
+ *                    pricePerNight:
+ *                      type: number
+ *                    totalPrice:
+ *                      type: number
+ *    responses:
+ *      201:
+ *        description: Created bookings + shared groupId
+ *      400:
+ *        description: Missing propertyId or units
+ *      409:
+ *        description: At least one selected unit is already booked for those dates
+ *      500:
+ *        description: Error creating group booking
+ */
+
+router.post('/group', async (req: Request, res: Response) => {
+    try {
+        const {
+            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+            checkIn, checkOut, currency, advancePayment, advancePaymentDate,
+            notes, source, status, units,
+        } = req.body as any;
+
+        if (!propertyId || !Array.isArray(units) || units.length === 0) {
+            res.status(400).json({ message: 'propertyId and at least one unit are required' });
+            return;
+        }
+
+        const checkInDate = new Date(checkIn);
+        const checkOutDate = new Date(checkOut);
+
+        // Checked up front, before creating anything - a partially-created
+        // group (some units booked, others silently skipped) would be worse
+        // than rejecting the whole request outright.
+        for (const u of units) {
+            const available = await isUnitAvailable(u.unitId, checkInDate, checkOutDate);
+            if (!available) {
+                res.status(409).json({ message: `One of the selected units is already booked for those dates` });
+                return;
+            }
+        }
+
+        const groupId = new mongoose.Types.ObjectId().toString();
+        const session = await mongoose.startSession();
+        let createdBookings: InstanceType<typeof Booking>[] = [];
+        try {
+            await session.withTransaction(async () => {
+                createdBookings = await Booking.insertMany(
+                    units.map((u: any) => ({
+                        propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
+                        checkIn: checkInDate, checkOut: checkOutDate,
+                        pricePerNight: u.pricePerNight, currency, totalPrice: u.totalPrice,
+                        advancePayment, advancePaymentDate, notes, source, status, groupId,
+                    })),
+                    { session, ordered: true }
+                );
+
+                await Guest.insertMany(
+                    createdBookings.map((b) => ({
+                        bookingId: b._id,
+                        propertyId,
+                        guestName,
+                        country: guestCountry,
+                        email: guestEmail,
+                        phoneNumber: guestPhone,
+                        checkIn: checkInDate,
+                        checkOut: checkOutDate,
+                    })),
+                    { session, ordered: true }
+                );
+            });
+        } finally {
+            await session.endSession();
+        }
+
+        res.status(201).json({ groupId, bookings: createdBookings });
+    } catch (error) {
+        res.status(500).json({ message: 'Error creating group booking' });
+    }
+});
+
+/**
+ * @swagger
+ * /api/bookings/group/{groupId}:
+ *  get:
+ *    summary: Get every booking sharing a groupId - used to build a combined invoice's line items.
+ *    parameters:
+ *      - in: path
+ *        name: groupId
+ *        required: true
+ *        schema:
+ *          type: string
+ *    responses:
+ *      200:
+ *        description: The bookings in this group
+ *      500:
+ *        description: Error fetching group booking
+ */
+
+router.get('/group/:groupId', async (req: Request, res: Response) => {
+    try {
+        const bookings = await Booking.find({ groupId: req.params.groupId as string });
+        res.json(bookings);
+    } catch (error) {
+        res.status(500).json({ message: 'Error fetching group booking' });
+    }
+});
+
+/**
+ * @swagger
+ * /api/bookings/group/{groupId}:
+ *  put:
+ *    summary: Update a multi-unit group booking - shared fields (dates, guest info, etc.) apply to every unit; the units array can add, remove, or just re-price units. Existing units keep their own booking record (updated in place); units no longer in the list are deleted; new ones are created. Atomic.
+ *    parameters:
+ *      - in: path
+ *        name: groupId
+ *        required: true
+ *        schema:
+ *          type: string
+ *    requestBody:
+ *      required: true
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              propertyId:
+ *                type: string
+ *              guestName:
+ *                type: string
+ *              guestEmail:
+ *                type: string
+ *              guestCountry:
+ *                type: string
+ *              guestPhone:
+ *                type: string
+ *              guests:
+ *                type: number
+ *              checkIn:
+ *                type: string
+ *                format: date
+ *              checkOut:
+ *                type: string
+ *                format: date
+ *              currency:
+ *                type: string
+ *              advancePayment:
+ *                type: number
+ *              advancePaymentDate:
+ *                type: string
+ *                format: date
+ *              notes:
+ *                type: string
+ *              source:
+ *                type: string
+ *              status:
+ *                type: string
+ *              units:
+ *                type: array
+ *                items:
+ *                  type: object
+ *                  properties:
+ *                    unitId:
+ *                      type: string
+ *                    pricePerNight:
+ *                      type: number
+ *                    totalPrice:
+ *                      type: number
+ *    responses:
+ *      200:
+ *        description: The group's bookings after the update
+ *      400:
+ *        description: Missing propertyId or units
+ *      404:
+ *        description: No bookings found for this groupId
+ *      409:
+ *        description: A newly-added or re-dated unit is already booked for those dates
+ *      500:
+ *        description: Error updating group booking
+ */
+
+router.put('/group/:groupId', async (req: Request, res: Response) => {
+    try {
+        const groupId = req.params.groupId as string;
+        const {
+            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+            checkIn, checkOut, currency, advancePayment, advancePaymentDate,
+            notes, source, status, units,
+        } = req.body as any;
+
+        if (!propertyId || !Array.isArray(units) || units.length === 0) {
+            res.status(400).json({ message: 'propertyId and at least one unit are required' });
+            return;
+        }
+
+        const existing = await Booking.find({ groupId });
+        if (existing.length === 0) {
+            res.status(404).json({ message: 'Group booking not found' });
+            return;
+        }
+
+        const checkInDate = new Date(checkIn);
+        const checkOutDate = new Date(checkOut);
+        const requestedUnitIds = new Set(units.map((u: any) => String(u.unitId)));
+
+        // Every requested unit is checked against the new dates - existing
+        // members of this group exclude their own current booking from the
+        // conflict check (they're not "someone else" occupying the unit),
+        // which also correctly re-validates them if the shared dates changed.
+        for (const u of units) {
+            const existingForThisUnit = existing.find((b) => String(b.unitId) === String(u.unitId));
+            const available = await isUnitAvailable(
+                u.unitId,
+                checkInDate,
+                checkOutDate,
+                existingForThisUnit ? String(existingForThisUnit._id) : undefined
+            );
+            if (!available) {
+                res.status(409).json({ message: 'One of the selected units is already booked for those dates' });
+                return;
+            }
+        }
+
+        const toUpdate = existing.filter((b) => requestedUnitIds.has(String(b.unitId)));
+        const toDeleteIds = existing.filter((b) => !requestedUnitIds.has(String(b.unitId))).map((b) => b._id);
+        const toCreateUnits = units.filter((u: any) => !existing.some((b) => String(b.unitId) === String(u.unitId)));
+
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                for (const booking of toUpdate) {
+                    const u = units.find((x: any) => String(x.unitId) === String(booking.unitId));
+                    await Booking.updateOne(
+                        { _id: booking._id },
+                        {
+                            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+                            checkIn: checkInDate, checkOut: checkOutDate,
+                            pricePerNight: u.pricePerNight, currency, totalPrice: u.totalPrice,
+                            advancePayment, advancePaymentDate, notes, source, status,
+                        },
+                        { session }
+                    );
+                    await Guest.findOneAndUpdate(
+                        { bookingId: booking._id },
+                        { guestName, country: guestCountry, email: guestEmail, phoneNumber: guestPhone, checkIn: checkInDate, checkOut: checkOutDate },
+                        { session }
+                    );
+                }
+
+                if (toDeleteIds.length > 0) {
+                    await Booking.deleteMany({ _id: { $in: toDeleteIds } }, { session });
+                    await Guest.deleteMany({ bookingId: { $in: toDeleteIds } }, { session });
+                }
+
+                if (toCreateUnits.length > 0) {
+                    const createdBookings = await Booking.insertMany(
+                        toCreateUnits.map((u: any) => ({
+                            propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
+                            checkIn: checkInDate, checkOut: checkOutDate,
+                            pricePerNight: u.pricePerNight, currency, totalPrice: u.totalPrice,
+                            advancePayment, advancePaymentDate, notes, source, status, groupId,
+                        })),
+                        { session, ordered: true }
+                    );
+                    await Guest.insertMany(
+                        createdBookings.map((b) => ({
+                            bookingId: b._id, propertyId, guestName, country: guestCountry,
+                            email: guestEmail, phoneNumber: guestPhone, checkIn: checkInDate, checkOut: checkOutDate,
+                        })),
+                        { session, ordered: true }
+                    );
+                }
+            });
+        } finally {
+            await session.endSession();
+        }
+
+        const finalBookings = await Booking.find({ groupId });
+        res.json({ groupId, bookings: finalBookings });
+    } catch (error) {
+        res.status(500).json({ message: 'Error updating group booking' });
     }
 });
 

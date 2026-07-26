@@ -17,6 +17,17 @@ export type InvoiceRenderData = {
     guests?: number;
 };
 
+// One booked unit's own row in a combined multi-unit invoice - the renderer
+// overlays these onto a copy of the shared InvoiceRenderData before
+// resolving a template's "repeats per row" fields (roomType, pricePerNight,
+// nights, tableTotal), so no catalog entry needs to know lineItems exist.
+export type InvoiceLineItem = {
+    unitName: string;
+    pricePerNight: number;
+    nights: number;
+    rowTotal: number;
+};
+
 export type InvoiceFieldType = "text" | "date" | "currency" | "number";
 
 export type InvoiceFieldCatalogEntry = {

@@ -3,6 +3,8 @@ import InvoiceTemplate from "./InvoiceTemplate"
 import Invoice from "./Invoice"
 import { resolveInvoiceKind, resolveInvoiceCurrencyVariant } from "./invoiceTemplates"
 import { renderInvoicePdf } from "./invoicePdfRenderer"
+import { convertPdfToDocx } from "./cloudConvert"
+import { getWordDownloadQuota, claimWordDownload } from "./wordDownloadQuota"
 import { authenticate } from "../auth/auth"
 
 const router = Router();
@@ -17,11 +19,67 @@ function resolveCurrencySymbol(currency: string): string {
     return CURRENCY_SYMBOLS[currency] ?? currency;
 }
 
+class RouteError extends Error {
+    constructor(public status: number, message: string) {
+        super(message);
+    }
+}
+
+// Shared by /generate and /generate-word - both need the exact same branded
+// PDF (the Word download converts it rather than re-laying it out), so the
+// property/template lookup and field-stamping only lives in one place.
+async function buildInvoicePdf(body: Record<string, unknown>): Promise<{ pdfBytes: Uint8Array; kind: 'invoice' | 'proforma'; currencyVariant: string }> {
+    const { propertyId, status, currency, lineItems } = body;
+    if (!propertyId || !status || !currency) {
+        throw new RouteError(400, 'propertyId, status, and currency are required');
+    }
+
+    const kind = resolveInvoiceKind(status as string);
+    const currencyVariant = resolveInvoiceCurrencyVariant(currency as string);
+
+    const template = await InvoiceTemplate.findOne({ propertyId, kind, currency: currencyVariant });
+    if (!template) {
+        throw new RouteError(404, 'No invoice template has been uploaded for this property yet');
+    }
+    if (!template.fields || template.fields.length === 0) {
+        throw new RouteError(404, 'This template has been uploaded but its fields have not been mapped yet');
+    }
+
+    const currencySymbol = resolveCurrencySymbol(currency as string);
+
+    const pdfBytes = await renderInvoicePdf(
+        template.fileData,
+        template.fields,
+        {
+            guestName: body.guestName as string,
+            guestEmail: body.guestEmail as string,
+            checkIn: body.checkIn as string,
+            checkOut: body.checkOut as string,
+            nights: body.nights as number,
+            pricePerNight: body.pricePerNight as number,
+            currencySymbol,
+            subtotal: body.subtotal as number,
+            advancePayment: body.advancePayment as number,
+            advancePaymentDate: body.advancePaymentDate as string,
+            balanceDue: body.balanceDue as number,
+            ...(body.notes !== undefined ? { notes: body.notes as string } : {}),
+            ...(body.unitName !== undefined ? { unitName: body.unitName as string } : {}),
+            ...(body.propertyTitle !== undefined ? { propertyTitle: body.propertyTitle as string } : {}),
+            ...(body.mealType !== undefined ? { mealType: body.mealType as string } : {}),
+            ...(body.guests !== undefined ? { guests: body.guests as number } : {}),
+        },
+        Array.isArray(lineItems) ? lineItems : undefined,
+        template.rowHeight ?? undefined
+    );
+
+    return { pdfBytes, kind, currencyVariant };
+}
+
 /**
  * @swagger
  * /api/invoices/generate:
  *  post:
- *    summary: Generate a filled invoice PDF for a booking using the property's uploaded, field-mapped PDF template. If bookingId is given, the generated PDF is also saved as a record against that booking (see GET /api/invoices).
+ *    summary: Generate a filled invoice PDF for a booking using the property's uploaded, field-mapped PDF template. If bookingId (or bookingIds, for a combined multi-unit invoice) is given, the generated PDF is also saved as a record against each booking (see GET /api/invoices).
  *    responses:
  *      200:
  *        description: The generated PDF file
@@ -34,65 +92,36 @@ function resolveCurrencySymbol(currency: string): string {
  */
 router.post('/generate', async (req: Request, res: Response) => {
     try {
-        const { propertyId, status, currency, bookingId } = req.body;
-        if (!propertyId || !status || !currency) {
-            res.status(400).json({ message: 'propertyId, status, and currency are required' });
-            return;
-        }
-
-        const kind = resolveInvoiceKind(status);
-        const currencyVariant = resolveInvoiceCurrencyVariant(currency);
-
-        const template = await InvoiceTemplate.findOne({ propertyId, kind, currency: currencyVariant });
-        if (!template) {
-            res.status(404).json({ message: 'No invoice template has been uploaded for this property yet' });
-            return;
-        }
-        if (!template.fields || template.fields.length === 0) {
-            res.status(404).json({ message: 'This template has been uploaded but its fields have not been mapped yet' });
-            return;
-        }
-
-        const currencySymbol = resolveCurrencySymbol(currency);
-
-        const pdfBytes = await renderInvoicePdf(template.fileData, template.fields, {
-            guestName: req.body.guestName,
-            guestEmail: req.body.guestEmail,
-            checkIn: req.body.checkIn,
-            checkOut: req.body.checkOut,
-            nights: req.body.nights,
-            pricePerNight: req.body.pricePerNight,
-            currencySymbol,
-            subtotal: req.body.subtotal,
-            advancePayment: req.body.advancePayment,
-            advancePaymentDate: req.body.advancePaymentDate,
-            balanceDue: req.body.balanceDue,
-            notes: req.body.notes,
-            unitName: req.body.unitName,
-            propertyTitle: req.body.propertyTitle,
-            mealType: req.body.mealType,
-            guests: req.body.guests,
-        });
+        const { propertyId, bookingId, bookingIds } = req.body;
+        const { pdfBytes, kind, currencyVariant } = await buildInvoicePdf(req.body);
 
         // Keeping this record is best-effort - a failure here shouldn't stop
-        // the user from getting the PDF they actually asked for.
-        if (bookingId) {
+        // the user from getting the PDF they actually asked for. A combined
+        // multi-unit invoice saves the same PDF once per booking in the
+        // group, so its history shows up regardless of which unit-booking
+        // you're viewing it from.
+        const idsToRecord: string[] = Array.isArray(bookingIds) && bookingIds.length > 0
+            ? bookingIds
+            : bookingId ? [bookingId] : [];
+        if (idsToRecord.length > 0) {
             try {
                 const fileName = `${kind === 'invoice' ? 'Invoice' : 'Proforma'} - ${req.body.guestName || 'Guest'}.pdf`;
                 const generatedBy = req.user?.email;
-                await Invoice.create({
-                    bookingId,
-                    propertyId,
-                    kind,
-                    currency: currencyVariant,
-                    fileName,
-                    fileData: Buffer.from(pdfBytes),
-                    guestName: req.body.guestName,
-                    checkIn: req.body.checkIn,
-                    checkOut: req.body.checkOut,
-                    subtotal: req.body.subtotal,
-                    ...(generatedBy ? { generatedBy } : {}),
-                });
+                await Invoice.insertMany(
+                    idsToRecord.map((id) => ({
+                        bookingId: id,
+                        propertyId,
+                        kind,
+                        currency: currencyVariant,
+                        fileName,
+                        fileData: Buffer.from(pdfBytes),
+                        guestName: req.body.guestName,
+                        checkIn: req.body.checkIn,
+                        checkOut: req.body.checkOut,
+                        subtotal: req.body.subtotal,
+                        ...(generatedBy ? { generatedBy } : {}),
+                    }))
+                );
             } catch (recordError) {
                 console.error('Could not save invoice record:', recordError);
             }
@@ -101,8 +130,76 @@ router.post('/generate', async (req: Request, res: Response) => {
         res.setHeader('Content-Type', 'application/pdf');
         res.send(Buffer.from(pdfBytes));
     } catch (error) {
+        if (error instanceof RouteError) {
+            res.status(error.status).json({ message: error.message });
+            return;
+        }
         res.status(500).json({
             message: error instanceof Error ? error.message : 'Error generating invoice pdf',
+        });
+    }
+});
+
+/**
+ * @swagger
+ * /api/invoices/word-quota:
+ *  get:
+ *    summary: How many PDF->Word conversions are left today, out of the CloudConvert free tier's daily allowance.
+ *    responses:
+ *      200:
+ *        description: '{ used, limit, remaining }'
+ *      500:
+ *        description: Error fetching the quota
+ */
+router.get('/word-quota', async (_req: Request, res: Response) => {
+    try {
+        const quota = await getWordDownloadQuota();
+        res.json(quota);
+    } catch (error) {
+        res.status(500).json({ message: 'Error fetching Word download quota' });
+    }
+});
+
+/**
+ * @swagger
+ * /api/invoices/generate-word:
+ *  post:
+ *    summary: Generate the same branded invoice PDF used by /generate, then convert it to a real, editable Word (.docx) document via CloudConvert - so the download looks exactly like the PDF (logo, terms & conditions, styling). Not saved to invoice history (that's the PDF's job). Limited by the daily CloudConvert quota - see GET /word-quota.
+ *    responses:
+ *      200:
+ *        description: The converted .docx file
+ *      400:
+ *        description: Missing propertyId, status, or currency
+ *      404:
+ *        description: No uploaded/mapped template found for this property, status, and currency
+ *      429:
+ *        description: Today's Word conversion quota is used up
+ *      500:
+ *        description: Error generating or converting the invoice
+ */
+router.post('/generate-word', async (req: Request, res: Response) => {
+    try {
+        const { pdfBytes } = await buildInvoicePdf(req.body);
+
+        const claimed = await claimWordDownload();
+        if (!claimed) {
+            const quota = await getWordDownloadQuota();
+            res.status(429).json({ message: 'Today\'s Word conversion limit has been reached', quotaExceeded: true, ...quota });
+            return;
+        }
+
+        const fileName = `${req.body.guestName || 'Guest'} Invoice.pdf`;
+        const docxBuffer = await convertPdfToDocx(pdfBytes, fileName);
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        res.send(docxBuffer);
+    } catch (error) {
+        if (error instanceof RouteError) {
+            res.status(error.status).json({ message: error.message });
+            return;
+        }
+        res.status(500).json({
+            message: error instanceof Error ? error.message : 'Error generating invoice Word document',
         });
     }
 });
