@@ -15,6 +15,12 @@ const booking = new mongoose.Schema({
     checkIn :{type:Date , required:true},
     checkOut :{type:Date , required:true},
     pricePerNight : {type:Number},
+    // Only meaningful when the property has mealPlanEnabled. Snapshotted at
+    // booking time (not looked up from the property's current rate on read)
+    // so a later change to the property's meal supplement rates doesn't
+    // silently rewrite the price of a booking already made.
+    mealType : {type:String, enum:['BB','HB','FB']},
+    mealSupplementPerNight : {type:Number, default:0},
     currency : {type:String},
     totalPrice : {type:Number},
     advancePayment : {type:Number},
@@ -28,6 +34,13 @@ const booking = new mongoose.Schema({
     // POST /api/bookings/group) - unset for every ordinary single-unit
     // booking, including all pre-existing ones.
     groupId : {type:String, index:true},
+    // Email of the staff member who created this booking, from the JWT - not
+    // a User ref, so this stays meaningful even if that account is later
+    // removed from the allowlist (see adminRoute.ts). Set once at creation,
+    // never touched by an edit - it records who *made* the booking, not who
+    // last changed it. Unset for bookings created before this field existed
+    // and for anything synced in from iCal (no staff member involved).
+    createdBy : {type:String},
 })
 
 // Scoped per property so the same ical UID can't produce two local bookings,

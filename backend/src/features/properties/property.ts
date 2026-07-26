@@ -21,6 +21,10 @@ const property = new mongoose.Schema({
     // the cover image stays visible when it's cropped to fill the hero box.
     // Set by clicking the image in the overview page's hero (admin only).
     coverImagePosition: { type: String, default: 'center' },
+    // When on, bookings for this property collect a meal plan (BB/HB/FB) -
+    // the per-night supplement itself is entered per booking, not configured
+    // here (different guests/rates can carry different supplement amounts).
+    mealPlanEnabled: { type: Boolean, default: false },
 })
 
 const Property = mongoose.model('Property', property);

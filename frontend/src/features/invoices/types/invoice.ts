@@ -21,6 +21,9 @@ export type InvoiceState = {
     checkOut: string;
     nights: number;
     pricePerNight: number;
+    // Only present for a property with meal plans enabled - the invoice's
+    // pricePerNight above already has this plan's supplement folded in.
+    mealType?: string;
     currency: string;
     currencySymbol: string;
     subtotal: number;

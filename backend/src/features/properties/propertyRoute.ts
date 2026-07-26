@@ -376,7 +376,7 @@ router.get('/:id/availability', async (req, res) => {
  */
 
 router.post('/', requireAdmin, async (req, res) => {
-    const { title, location, description, rating, type, price, units, status, icalUrl, images, manageUnitsManually, unitsList } = req.body;
+    const { title, location, description, rating, type, price, units, status, icalUrl, images, manageUnitsManually, unitsList, mealPlanEnabled } = req.body;
 
     if (Array.isArray(unitsList) && unitsList.length > 0) {
         const validationError = validateUnitsList(unitsList);
@@ -400,7 +400,7 @@ router.post('/', requireAdmin, async (req, res) => {
 
             await session.withTransaction(async () => {
                 const [property] = await Property.create(
-                    [{ title, location, description, rating, type, price, status, icalUrl, images, units: unitsList.length }],
+                    [{ title, location, description, rating, type, price, status, icalUrl, images, units: unitsList.length, mealPlanEnabled }],
                     { session }
                 );
                 if (!property) throw new Error('Failed to create property');
@@ -430,7 +430,7 @@ router.post('/', requireAdmin, async (req, res) => {
     }
 
     try {
-        const newProperty = new Property({ title, location, description, rating, type, price, units, status,icalUrl, images });
+        const newProperty = new Property({ title, location, description, rating, type, price, units, status,icalUrl, images, mealPlanEnabled });
         await newProperty.save();
         // A new property should be immediately bookable without a separate
         // manual "add units" step - create its Unit records up front. Skipped
@@ -610,8 +610,8 @@ router.put('/:id/cover-image-position', requireAdmin, async (req, res) => {
 router.put('/:id', requireAdmin, async (req, res) => {
     try {
         const id = req.params.id as string;
-        const { title, location, description, rating, type, price, units, status,icalUrl, images, manageUnitsManually } = req.body;
-        const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status,icalUrl, images }, { new: true });
+        const { title, location, description, rating, type, price, units, status,icalUrl, images, manageUnitsManually, mealPlanEnabled } = req.body;
+        const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status,icalUrl, images, mealPlanEnabled }, { new: true });
         if (!updatedProperty) {
             return res.status(404).json({ message: 'Property not found' });
         }

@@ -25,6 +25,7 @@ type Booking = {
     source: string;
     status: string;
     groupId?: string;
+    createdBy?: string;
 };
 
 function BookingPage() {
@@ -173,6 +174,7 @@ function BookingPage() {
                             <th className="p-3 font-medium">Check Out</th>
                             <th className="p-3 font-medium">Source</th>
                             <th className="p-3 font-medium">Status</th>
+                            <th className="p-3 font-medium">Created By</th>
                             <th className="p-3 font-medium"></th>
                         </tr>
                     </thead>
@@ -204,6 +206,7 @@ function BookingPage() {
                                 </td>
                                 <td className="p-3 text-sm text-foreground">{booking.source}</td>
                                 <td className="p-3 text-sm text-foreground">{booking.status}</td>
+                                <td className="p-3 text-sm text-muted-foreground">{booking.createdBy ?? '-'}</td>
                                 <td className="p-3">
                                     <button
                                         onClick={(e) => {
@@ -222,7 +225,7 @@ function BookingPage() {
                         ))}
                         {filteredBookings.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="p-3 text-sm text-muted-foreground text-center">
+                                <td colSpan={8} className="p-3 text-sm text-muted-foreground text-center">
                                     No bookings yet.
                                 </td>
                             </tr>

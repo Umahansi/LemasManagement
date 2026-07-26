@@ -16,6 +16,7 @@ export type Property = {
   coverImage?: string;
   coverImagePosition?: string;
   unitsSummary?: UnitsSummary;
+  mealPlanEnabled?: boolean;
 };
 
 const getProperties = async (): Promise<Property[]> => {
@@ -57,6 +58,7 @@ type NewPropertyInput = {
   // Create the property and exactly these units together, atomically - if
   // any unit fails, nothing is created.
   unitsList?: NewPropertyUnitInput[];
+  mealPlanEnabled?: boolean;
 };
 
 const createProperty = async (data: NewPropertyInput): Promise<Property> => {

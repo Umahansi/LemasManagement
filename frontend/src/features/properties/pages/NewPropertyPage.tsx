@@ -24,6 +24,7 @@ function NewPropertyPage() {
     const [type, setType] = useState('')
     const [unitCount, setUnitCount] = useState('1')
     const [icalUrl, setIcalUrl] = useState('')
+    const [mealPlanEnabled, setMealPlanEnabled] = useState(false)
     const [coverFile, setCoverFile] = useState<File | null>(null)
     const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null)
     const [unitRows, setUnitRows] = useState<UnitRow[]>([emptyRow()])
@@ -136,6 +137,7 @@ function NewPropertyPage() {
                 location: location.trim(),
                 type: type.trim(),
                 icalUrl: icalUrl.trim() || undefined,
+                mealPlanEnabled,
                 unitsList: unitRows.map((row) => ({
                     name: row.name.trim(),
                     type: row.type.trim() || undefined,
@@ -240,6 +242,16 @@ function NewPropertyPage() {
                             className={inputClass}
                         />
                     </div>
+
+                    <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                        <input
+                            type="checkbox"
+                            checked={mealPlanEnabled}
+                            onChange={(e) => setMealPlanEnabled(e.target.checked)}
+                            className="h-4 w-4 rounded border-input"
+                        />
+                        Include meal plan options
+                    </label>
 
                     {error && <p className="text-sm text-destructive">{error}</p>}
 

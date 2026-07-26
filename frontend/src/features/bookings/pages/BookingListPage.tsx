@@ -33,6 +33,7 @@ function BookingListPage() {
                             <th className="p-3 font-medium">Check Out</th>
                             <th className="p-3 font-medium">Source</th>
                             <th className="p-3 font-medium">Status</th>
+                            <th className="p-3 font-medium">Created By</th>
                             <th className="p-3 font-medium"></th>
                         </tr>
                     </thead>
@@ -62,6 +63,7 @@ function BookingListPage() {
                                 </td>
                                 <td className="p-3 text-sm text-foreground">{booking.source}</td>
                                 <td className="p-3 text-sm text-foreground">{booking.status}</td>
+                                <td className="p-3 text-sm text-muted-foreground">{booking.createdBy ?? '-'}</td>
                                 <td className="p-3">
                                     <button
                                         onClick={(e) => {
@@ -80,7 +82,7 @@ function BookingListPage() {
                         ))}
                         {bookings.length === 0 && (
                             <tr>
-                                <td colSpan={7} className="p-3 text-center text-sm text-muted-foreground">
+                                <td colSpan={8} className="p-3 text-center text-sm text-muted-foreground">
                                     No bookings yet.
                                 </td>
                             </tr>

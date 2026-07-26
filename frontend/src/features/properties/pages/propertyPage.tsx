@@ -17,12 +17,15 @@ type EditForm = {
     type: string;
     description: string;
     icalUrl: string;
+    mealPlanEnabled: boolean;
 };
 
 function PropertyPage() {
     const [properties, setProperties] = useState<Property[]>([]);
     const [editingProperty, setEditingProperty] = useState<Property | null>(null);
-    const [editForm, setEditForm] = useState<EditForm>({ title: '', location: '', type: '', description: '', icalUrl: '' });
+    const [editForm, setEditForm] = useState<EditForm>({
+        title: '', location: '', type: '', description: '', icalUrl: '', mealPlanEnabled: false,
+    });
     const [editSaving, setEditSaving] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
     const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -90,6 +93,7 @@ function PropertyPage() {
             type: property.type ?? '',
             description: property.description ?? '',
             icalUrl: property.icalUrl ?? '',
+            mealPlanEnabled: property.mealPlanEnabled ?? false,
         });
         setEditError(null);
     };
@@ -113,6 +117,7 @@ function PropertyPage() {
                 type: editForm.type,
                 description: editForm.description,
                 icalUrl: editForm.icalUrl,
+                mealPlanEnabled: editForm.mealPlanEnabled,
             });
             setProperties((prev) => prev.map((p) => (p._id === updated._id ? { ...p, ...updated } : p)));
             setEditingProperty(null);
@@ -342,6 +347,16 @@ function PropertyPage() {
                                         className={editInputClass}
                                     />
                                 </div>
+
+                                <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                                    <input
+                                        type="checkbox"
+                                        checked={editForm.mealPlanEnabled}
+                                        onChange={(e) => setEditForm((prev) => ({ ...prev, mealPlanEnabled: e.target.checked }))}
+                                        className="h-4 w-4 rounded border-input"
+                                    />
+                                    Include meal plan options
+                                </label>
 
                                 {editError && <p className="text-sm text-destructive">{editError}</p>}
 

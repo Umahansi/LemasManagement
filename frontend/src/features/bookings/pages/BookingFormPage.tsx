@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { CalendarClock, Users, CalendarDays, Lock, Trash2 } from 'lucide-react';
@@ -19,7 +19,10 @@ type Property = {
     rating?: number;
     type?: string;
     images?: string[];
+    mealPlanEnabled?: boolean;
 };
+
+const MEAL_TYPES = ['BB', 'HB', 'FB'] as const;
 
 type Booking = {
     _id: string;
@@ -42,6 +45,8 @@ const initialForm = {
     checkIn: '',
     checkOut: '',
     pricePerNight: '',
+    mealType: '',
+    mealSupplementPerNight: '',
     currency: DEFAULT_CURRENCY_CODE,
     source: 'Manual',
     status: 'Confirmed',
@@ -138,6 +143,8 @@ function BookingFormPage() {
                 checkIn: booking.checkIn ? String(booking.checkIn).slice(0, 10) : '',
                 checkOut: booking.checkOut ? String(booking.checkOut).slice(0, 10) : '',
                 pricePerNight: booking.pricePerNight !== undefined && booking.pricePerNight !== null ? String(booking.pricePerNight) : '',
+                mealType: booking.mealType || '',
+                mealSupplementPerNight: booking.mealSupplementPerNight !== undefined && booking.mealSupplementPerNight !== null ? String(booking.mealSupplementPerNight) : '',
                 currency: booking.currency || DEFAULT_CURRENCY_CODE,
                 source: booking.source || 'Manual',
                 status: booking.status || 'Confirmed',
@@ -247,6 +254,16 @@ function BookingFormPage() {
 
     const activeUnits = useMemo(() => units.filter((u) => u.status === 'Active'), [units]);
 
+    // Tracks which unit the price-per-night field was last auto-filled for,
+    // so the price-fill effect below can tell "the user picked a different
+    // unit" (should reload that unit's price) apart from "this effect just
+    // re-ran for some unrelated reason" (shouldn't stomp a manual edit).
+    // Seeded from the restored booking's own unit (see the pendingUnitId
+    // effect below) so restoration finishing doesn't itself look like a
+    // unit switch and overwrite the booking's saved price with the unit's
+    // current default.
+    const lastAutoFilledUnitIdRef = useRef<string | null>(null);
+
     useEffect(() => {
         if (isRestoringExistingBooking) return; // let the edit-mode restore below win instead
         if (activeUnits.length === 1 && !form.unitId) {
@@ -261,6 +278,7 @@ function BookingFormPage() {
     useEffect(() => {
         if (pendingUnitId === null || unitsLoading) return;
         setForm((prev) => ({ ...prev, unitId: pendingUnitId }));
+        lastAutoFilledUnitIdRef.current = pendingUnitId || null;
         setPendingUnitId(null);
     }, [pendingUnitId, unitsLoading]);
 
@@ -292,13 +310,25 @@ function BookingFormPage() {
     // has none of its own - every unit created before per-unit pricing
     // existed has no pricePerNight, so without this fallback those properties
     // would autofill to an empty price.
+    //
+    // Re-fills (rather than only filling once while empty) whenever the unit
+    // selection itself actually changes - picking a different unit from the
+    // dropdown should load that unit's own rate, not keep showing whichever
+    // unit's price happened to be there before. lastAutoFilledUnitIdRef
+    // distinguishes a genuine unit switch from this effect just re-running
+    // for an unrelated reason (e.g. the units list finishing a reload).
     useEffect(() => {
         // Also skip while restoring an existing booking - its own saved price
         // (however it compares to the unit's current default) always wins;
         // see isRestoringExistingBooking above for why pendingUnitId alone
         // isn't a wide enough guard for this.
-        if (isRestoringExistingBooking || unitsLoading || form.pricePerNight !== '') return;
+        if (isRestoringExistingBooking || unitsLoading) return;
         if (unitsRequired && !form.unitId) return; // still waiting for the user to pick one
+
+        const unitChanged = lastAutoFilledUnitIdRef.current !== (form.unitId || null);
+        if (form.pricePerNight !== '' && !unitChanged) return;
+        lastAutoFilledUnitIdRef.current = form.unitId || null;
+
         const effectiveUnit = form.unitId
             ? units.find((u) => u._id === form.unitId)
             : (activeUnits.length === 1 ? activeUnits[0] : undefined);
@@ -317,22 +347,44 @@ function BookingFormPage() {
         return diff > 0 ? diff : 0;
     }, [form.checkIn, form.checkOut]);
 
+    // Only relevant when the property has meal plans on - a per-night amount
+    // entered manually alongside the meal type (rates can vary by guest/deal,
+    // so this isn't looked up from a fixed per-property table), added on top
+    // of each unit's own room rate, e.g. HB at Rs 3,000 turns a Rs 35,000 room
+    // into Rs 38,000/night.
+    const mealSupplementPerNight = selectedProperty?.mealPlanEnabled ? (Number(form.mealSupplementPerNight) || 0) : 0;
+
+    // Defaults to BB (the baseline plan) the moment a meal-plan property is
+    // selected and nothing's been chosen yet - mirrors the single-unit
+    // auto-select pattern above. Skipped while restoring an existing booking,
+    // whose own saved mealType (possibly '') always wins.
+    useEffect(() => {
+        if (isRestoringExistingBooking) return;
+        if (selectedProperty?.mealPlanEnabled && !form.mealType) {
+            setForm((prev) => ({ ...prev, mealType: 'BB' }));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedProperty, isRestoringExistingBooking]);
+
     const subtotal = useMemo(() => {
-        const rate = Number(form.pricePerNight) || 0;
+        const rate = (Number(form.pricePerNight) || 0) + mealSupplementPerNight;
         return nights * rate;
-    }, [form.pricePerNight, nights]);
+    }, [form.pricePerNight, mealSupplementPerNight, nights]);
 
     // One line per checked unit, each keeping its own price - feeds both the
     // combined-invoice PDF (see invoicePdfRenderer.ts's repeating rows) and
-    // this form's own summary sidebar while isMultiUnit is on.
+    // this form's own summary sidebar while isMultiUnit is on. The meal
+    // supplement (one plan for the whole group) is folded into each unit's
+    // own rate the same way it is for a single-unit booking.
     const multiUnitLineItems = useMemo(
         () =>
             Object.entries(selectedUnitPrices).map(([unitId, price]) => {
                 const unit = activeUnits.find((u) => u._id === unitId);
-                const rate = Number(price) || 0;
-                return { unitId, unitName: unit?.name ?? 'Unit', pricePerNight: rate, nights, rowTotal: rate * nights };
+                const basePricePerNight = Number(price) || 0;
+                const rate = basePricePerNight + mealSupplementPerNight;
+                return { unitId, unitName: unit?.name ?? 'Unit', basePricePerNight, pricePerNight: rate, nights, rowTotal: rate * nights };
             }),
-        [selectedUnitPrices, activeUnits, nights]
+        [selectedUnitPrices, activeUnits, nights, mealSupplementPerNight]
     );
 
     const multiUnitSubtotal = useMemo(
@@ -408,6 +460,7 @@ function BookingFormPage() {
         const advancePaymentValue = isAdvanceUnlocked && form.advancePayment ? Number(form.advancePayment) : undefined;
         const advancePaymentDateValue = isAdvanceUnlocked && form.advancePaymentDate ? form.advancePaymentDate : undefined;
         const selectedUnitName = units.find((u) => u._id === form.unitId)?.name ?? '';
+        const effectiveMealType = selectedProperty?.mealPlanEnabled ? (form.mealType || undefined) : undefined;
 
         const payload = {
             propertyId: form.propertyId,
@@ -420,6 +473,8 @@ function BookingFormPage() {
             checkIn: form.checkIn,
             checkOut: form.checkOut,
             pricePerNight: form.pricePerNight ? Number(form.pricePerNight) : undefined,
+            mealType: effectiveMealType,
+            mealSupplementPerNight,
             currency: form.currency,
             source: form.source,
             status: form.status,
@@ -441,7 +496,10 @@ function BookingFormPage() {
             checkIn: form.checkIn,
             checkOut: form.checkOut,
             nights,
-            pricePerNight: Number(form.pricePerNight) || 0,
+            // Combined room rate + meal supplement - the invoice shows one
+            // per-night figure (e.g. 35,000 + 3,000 HB supplement = 38,000).
+            pricePerNight: (Number(form.pricePerNight) || 0) + mealSupplementPerNight,
+            mealType: effectiveMealType,
             currency: form.currency,
             currencySymbol,
             subtotal,
@@ -463,6 +521,8 @@ function BookingFormPage() {
                     guests: form.guests ? Number(form.guests) : undefined,
                     checkIn: form.checkIn,
                     checkOut: form.checkOut,
+                    mealType: effectiveMealType,
+                    mealSupplementPerNight,
                     currency: form.currency,
                     source: form.source,
                     status: form.status,
@@ -471,7 +531,7 @@ function BookingFormPage() {
                     notes: form.notes,
                     units: multiUnitLineItems.map((item) => ({
                         unitId: item.unitId,
-                        pricePerNight: item.pricePerNight,
+                        pricePerNight: item.basePricePerNight,
                         totalPrice: item.rowTotal,
                     })),
                 };
@@ -488,6 +548,7 @@ function BookingFormPage() {
                     checkOut: form.checkOut,
                     nights,
                     pricePerNight: 0,
+                    mealType: effectiveMealType,
                     currency: form.currency,
                     currencySymbol,
                     subtotal: multiUnitSubtotal,
@@ -807,6 +868,37 @@ function BookingFormPage() {
                             )}
                         </div>
 
+                        {selectedProperty?.mealPlanEnabled && (
+                            <div className="space-y-1 sm:col-span-2">
+                                <label className="text-sm font-medium text-foreground">Meal Type</label>
+                                <div className="flex gap-2">
+                                    <select
+                                        value={form.mealType}
+                                        onChange={(e) => handleChange('mealType', e.target.value)}
+                                        className="w-28 shrink-0 rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                                    >
+                                        {MEAL_TYPES.map((mt) => (
+                                            <option key={mt} value={mt}>{mt}</option>
+                                        ))}
+                                    </select>
+                                    <div className="flex flex-1 rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
+                                        <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground">
+                                            {form.currency}
+                                        </span>
+                                        <input
+                                            type="number"
+                                            min={0}
+                                            step="0.01"
+                                            placeholder="Meal supplement per night"
+                                            value={form.mealSupplementPerNight}
+                                            onChange={(e) => handleChange('mealSupplementPerNight', e.target.value)}
+                                            className="w-full min-w-0 rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-foreground">Source</label>
                             <select
@@ -965,10 +1057,18 @@ function BookingFormPage() {
                                     </div>
                                 ))
                             ) : (
-                                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                    <span>Subtotal ({form.pricePerNight} x {nights})</span>
-                                    <span>{currencySymbol} {subtotal.toFixed(2)}</span>
-                                </div>
+                                <>
+                                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                        <span>Room Rate ({form.pricePerNight || 0} x {nights})</span>
+                                        <span>{currencySymbol} {((Number(form.pricePerNight) || 0) * nights).toFixed(2)}</span>
+                                    </div>
+                                    {mealSupplementPerNight > 0 && (
+                                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                            <span>Meal Supplement ({form.mealType}, {mealSupplementPerNight} x {nights})</span>
+                                            <span>{currencySymbol} {(mealSupplementPerNight * nights).toFixed(2)}</span>
+                                        </div>
+                                    )}
+                                </>
                             )}
                             <div className="flex items-center justify-between text-xs text-muted-foreground">
                                 <span>Advance Payment</span>
