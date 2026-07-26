@@ -185,6 +185,9 @@ type RoomsGridProps = {
     // True right after the "Today" button is clicked - highlights today's
     // column until the user clicks anywhere else (cleared by CalendarPage).
     highlightToday: boolean
+    // Narrower on small screens so the sticky room label doesn't eat most of
+    // the available width - see roomColumnWidth in CalendarPage.
+    roomColumnWidth: number
 }
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
@@ -193,6 +196,7 @@ const LEGEND_HEIGHT = 36
 const HEADER_ROW_HEIGHT = 40
 const MIN_ROW_HEIGHT = 36
 const ROOM_COLUMN_WIDTH = 170
+const ROOM_COLUMN_WIDTH_NARROW = 96
 // The scrollable grid wrapper has a 2px border on top and bottom (border-2) -
 // left out of the row-height math, the grid's content ends up a few px
 // taller than the container, leaving a tiny sliver of vertical scrollbar.
@@ -208,7 +212,7 @@ const GRID_BORDER_HEIGHT = 4
  * as the rest of the codebase (e.g. availability.ts) - no per-source end-date
  * adjustment here, unlike the RBC-driven single-room views below.
  */
-function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize, highlightToday }: RoomsGridProps) {
+function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize, highlightToday, roomColumnWidth }: RoomsGridProps) {
     const rangeStartDay = startOfDay(new Date(date.getFullYear(), date.getMonth(), 1))
     const totalDays = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
     const days = Array.from({ length: totalDays }, (_, i) => {
@@ -220,8 +224,16 @@ function RoomsGrid({ date, units, bookings, height, columnWidth, onColumnResize,
     const isWeekend = (d: Date) => [0, 6].includes(d.getDay())
     const todayForHighlight = startOfDay(new Date())
     const isHighlighted = (d: Date) => highlightToday && startOfDay(d).getTime() === todayForHighlight.getTime()
-    const columns = `${ROOM_COLUMN_WIDTH}px repeat(${totalDays}, minmax(${columnWidth}px, 1fr))`
-    const dayColumns = `repeat(${totalDays}, minmax(${columnWidth}px, 1fr))`
+    // Fixed px per column (not minmax(x, 1fr)) so the track size is fully
+    // determined by columnWidth alone - a booking bar's guest-name text
+    // (an absolutely-tracked grid item spanning several day columns) would
+    // otherwise contribute its own unclipped intrinsic width to the grid's
+    // max-content sizing, silently inflating every column on this page
+    // (min-w-max below asks for exactly that max-content size) even though
+    // the text visually renders truncated. A definite pixel track ignores
+    // content size entirely, so overflow just clips as intended instead.
+    const columns = `${roomColumnWidth}px repeat(${totalDays}, ${columnWidth}px)`
+    const dayColumns = `repeat(${totalDays}, ${columnWidth}px)`
     const rowHeight = units.length > 0
         ? Math.max(MIN_ROW_HEIGHT, (height - LEGEND_HEIGHT - HEADER_ROW_HEIGHT - GRID_BORDER_HEIGHT) / units.length)
         : MIN_ROW_HEIGHT
@@ -374,10 +386,19 @@ function ColumnResizeHandle({ onDrag }: { onDrag: (deltaX: number) => void }) {
     const lastXRef = useRef(0)
 
     useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
+        const handleMove = (clientX: number) => {
             if (!draggingRef.current) return
-            onDrag(e.clientX - lastXRef.current)
-            lastXRef.current = e.clientX
+            onDrag(clientX - lastXRef.current)
+            lastXRef.current = clientX
+        }
+        const handleMouseMove = (e: MouseEvent) => handleMove(e.clientX)
+        // preventDefault so dragging the handle doesn't also scroll the page
+        // vertically on a touchscreen - passive: false is required for that.
+        const handleTouchMove = (e: TouchEvent) => {
+            if (!draggingRef.current) return
+            e.preventDefault()
+            const touch = e.touches[0]
+            if (touch) handleMove(touch.clientX)
         }
         const stopDragging = () => {
             draggingRef.current = false
@@ -386,9 +407,15 @@ function ColumnResizeHandle({ onDrag }: { onDrag: (deltaX: number) => void }) {
         }
         window.addEventListener('mousemove', handleMouseMove)
         window.addEventListener('mouseup', stopDragging)
+        window.addEventListener('touchmove', handleTouchMove, { passive: false })
+        window.addEventListener('touchend', stopDragging)
+        window.addEventListener('touchcancel', stopDragging)
         return () => {
             window.removeEventListener('mousemove', handleMouseMove)
             window.removeEventListener('mouseup', stopDragging)
+            window.removeEventListener('touchmove', handleTouchMove)
+            window.removeEventListener('touchend', stopDragging)
+            window.removeEventListener('touchcancel', stopDragging)
         }
     }, [onDrag])
 
@@ -399,9 +426,17 @@ function ColumnResizeHandle({ onDrag }: { onDrag: (deltaX: number) => void }) {
         document.body.style.userSelect = 'none'
     }
 
+    const startTouchDragging = (e: React.TouchEvent) => {
+        const touch = e.touches[0]
+        if (!touch) return
+        draggingRef.current = true
+        lastXRef.current = touch.clientX
+    }
+
     return (
         <div
             onMouseDown={startDragging}
+            onTouchStart={startTouchDragging}
             role="separator"
             aria-orientation="vertical"
             aria-label="Drag to resize date columns"
@@ -409,7 +444,7 @@ function ColumnResizeHandle({ onDrag }: { onDrag: (deltaX: number) => void }) {
             // wrapper, not the horizontally-scrolling grid content - so it
             // stays pinned to the visible right edge no matter how far the
             // grid is scrolled, instead of scrolling away with the content.
-            className="group absolute right-0 z-30 flex w-4 cursor-col-resize touch-none items-center justify-center"
+            className="group absolute right-0 z-30 flex w-6 cursor-col-resize touch-none items-center justify-center sm:w-4"
             style={{ top: LEGEND_HEIGHT, bottom: 0 }}
         >
             <div className="h-12 w-1 rounded-full bg-border transition group-hover:bg-primary" />
@@ -428,10 +463,19 @@ function ResizeHandle({ onDrag }: { onDrag: (deltaY: number) => void }) {
     const lastYRef = useRef(0)
 
     useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
+        const handleMove = (clientY: number) => {
             if (!draggingRef.current) return
-            onDrag(e.clientY - lastYRef.current)
-            lastYRef.current = e.clientY
+            onDrag(clientY - lastYRef.current)
+            lastYRef.current = clientY
+        }
+        const handleMouseMove = (e: MouseEvent) => handleMove(e.clientY)
+        // preventDefault so dragging the handle doesn't also scroll the page
+        // on a touchscreen - passive: false is required for that.
+        const handleTouchMove = (e: TouchEvent) => {
+            if (!draggingRef.current) return
+            e.preventDefault()
+            const touch = e.touches[0]
+            if (touch) handleMove(touch.clientY)
         }
         const stopDragging = () => {
             draggingRef.current = false
@@ -440,9 +484,15 @@ function ResizeHandle({ onDrag }: { onDrag: (deltaY: number) => void }) {
         }
         window.addEventListener('mousemove', handleMouseMove)
         window.addEventListener('mouseup', stopDragging)
+        window.addEventListener('touchmove', handleTouchMove, { passive: false })
+        window.addEventListener('touchend', stopDragging)
+        window.addEventListener('touchcancel', stopDragging)
         return () => {
             window.removeEventListener('mousemove', handleMouseMove)
             window.removeEventListener('mouseup', stopDragging)
+            window.removeEventListener('touchmove', handleTouchMove)
+            window.removeEventListener('touchend', stopDragging)
+            window.removeEventListener('touchcancel', stopDragging)
         }
     }, [onDrag])
 
@@ -453,13 +503,21 @@ function ResizeHandle({ onDrag }: { onDrag: (deltaY: number) => void }) {
         document.body.style.userSelect = 'none'
     }
 
+    const startTouchDragging = (e: React.TouchEvent) => {
+        const touch = e.touches[0]
+        if (!touch) return
+        draggingRef.current = true
+        lastYRef.current = touch.clientY
+    }
+
     return (
         <div
             onMouseDown={startDragging}
+            onTouchStart={startTouchDragging}
             role="separator"
             aria-orientation="horizontal"
             aria-label="Drag to resize the calendar"
-            className="group flex h-4 w-full shrink-0 cursor-row-resize touch-none items-center justify-center"
+            className="group flex h-6 w-full shrink-0 cursor-row-resize touch-none items-center justify-center sm:h-4"
         >
             <div className="h-1 w-12 rounded-full bg-border transition group-hover:bg-primary" />
         </div>
@@ -474,6 +532,12 @@ const localizer = dateFnsLocalizer({
     locales: {}
 })
 
+// Below this, phones don't have enough width for the desktop defaults - a
+// narrower room-label column and day columns let a useful few days show up
+// without the user having to manually drag-resize before the grid is usable.
+const NARROW_VIEWPORT_QUERY = '(max-width: 639px)'
+const isNarrowViewport = () => typeof window !== 'undefined' && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+
 function CalendarPage() {
     const { id } = useParams()
     const [bookings, setBookings] = useState<BookingRecord[]>([])
@@ -482,11 +546,25 @@ function CalendarPage() {
     const [propertyPrice, setPropertyPrice] = useState<number | null>(null)
     const [selectedEvent, setSelectedEvent] = useState<BookingRecord | null>(null)
     const [currentDate, setCurrentDate] = useState(() => new Date())
-    const [calendarHeight, setCalendarHeight] = useState(560)
-    const [columnWidth, setColumnWidth] = useState(34)
+    const [calendarHeight, setCalendarHeight] = useState(() => (isNarrowViewport() ? 420 : 560))
+    const [columnWidth, setColumnWidth] = useState(() => (isNarrowViewport() ? 26 : 34))
+    // Not user-draggable (unlike columnWidth/calendarHeight above), so this
+    // stays reactive to viewport changes (e.g. rotating the phone) instead of
+    // only being read once at mount.
+    const [roomColumnWidth, setRoomColumnWidth] = useState(() => (isNarrowViewport() ? ROOM_COLUMN_WIDTH_NARROW : ROOM_COLUMN_WIDTH))
     // Highlights today's column in the All Rooms grid right after "Today" is
     // clicked; cleared by the click-anywhere-else handler on the page wrapper.
     const [highlightToday, setHighlightToday] = useState(false)
+
+    useEffect(() => {
+        const mql = window.matchMedia(NARROW_VIEWPORT_QUERY)
+        const handleChange = (e: MediaQueryList | MediaQueryListEvent) => {
+            setRoomColumnWidth(e.matches ? ROOM_COLUMN_WIDTH_NARROW : ROOM_COLUMN_WIDTH)
+        }
+        handleChange(mql)
+        mql.addEventListener('change', handleChange)
+        return () => mql.removeEventListener('change', handleChange)
+    }, [])
 
     const handleResize = (deltaY: number) => {
         setCalendarHeight((h) => Math.min(CALENDAR_MAX_HEIGHT, Math.max(CALENDAR_MIN_HEIGHT, h + deltaY)))
@@ -607,6 +685,7 @@ function CalendarPage() {
                                     columnWidth={columnWidth}
                                     onColumnResize={handleColumnResize}
                                     highlightToday={highlightToday}
+                                    roomColumnWidth={roomColumnWidth}
                                 />
                             </div>
                             <ResizeHandle onDrag={handleResize} />
