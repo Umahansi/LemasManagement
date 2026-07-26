@@ -135,7 +135,18 @@ function DateRangeCalendar({ checkIn, checkOut, onChange }: DateRangeCalendarPro
             </button>
 
             {open && (
-                <div className="absolute right-0 top-full z-20 mt-2 w-[min(90vw,560px)] max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-popover p-4 shadow-lg">
+                // Anchoring to the trigger button's right edge (sm: and up)
+                // works fine on desktop, but on a narrow phone screen the
+                // button can sit anywhere in its (often full-width) card, so
+                // a fixed-width popup measured from the button's edge can run
+                // off either side of the viewport - e.g. right-0 against a
+                // button near the left of a 390px screen pushed this popup
+                // ~64px past the left edge, clipping the first weekday column
+                // and the "previous month" button entirely. Below sm, it's
+                // fixed and centered in the viewport instead of anchored to
+                // the button at all, which sidesteps that regardless of
+                // where the trigger happens to sit.
+                <div className="fixed inset-x-4 top-1/2 z-20 max-h-[80vh] -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-popover p-4 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[min(90vw,560px)] sm:translate-y-0">
                     <div className="flex items-center justify-between">
                         <button
                             type="button"
