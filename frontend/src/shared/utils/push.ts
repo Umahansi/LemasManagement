@@ -57,7 +57,7 @@ export async function subscribeToPush(): Promise<void> {
         throw new Error("Could not register the service worker");
     }
 
-    const { data } = await apiClient.get("/api/notifications/vapid-public-key");
+    const { data } = await apiClient.get("/notifications/vapid-public-key");
     const applicationServerKey = urlBase64ToUint8Array(data.publicKey);
 
     const subscription = await registration.pushManager.subscribe({
@@ -66,7 +66,7 @@ export async function subscribeToPush(): Promise<void> {
     });
 
     const json = subscription.toJSON();
-    await apiClient.post("/api/notifications/subscribe", {
+    await apiClient.post("/notifications/subscribe", {
         endpoint: json.endpoint,
         keys: json.keys,
         userAgent: navigator.userAgent,
@@ -81,5 +81,5 @@ export async function unsubscribeFromPush(): Promise<void> {
     if (!subscription) return;
 
     await subscription.unsubscribe();
-    await apiClient.post("/api/notifications/unsubscribe", { endpoint: subscription.endpoint });
+    await apiClient.post("/notifications/unsubscribe", { endpoint: subscription.endpoint });
 }
