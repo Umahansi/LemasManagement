@@ -7,6 +7,7 @@ import CalendarPage from '../features/properties/pages/CalendarPage'
 import BookingPage from '../features/bookings/pages/BookingPage'
 import BookingFormPage from '../features/bookings/pages/BookingFormPage'
 import OverviewPage from '../features/dashboard/pages/OverviewPage'
+import RevenueMetricsPage from '../features/reports/pages/RevenueMetricsPage'
 import GuestDetailsPage from '../features/guests/pages/GuestDetailsPage'
 import BookingLayout from '../features/bookings/components/BookingLayout'
 import BookingListPage from '../features/bookings/pages/BookingListPage'
@@ -31,6 +32,7 @@ function App() {
                             <Layout>
                                 <Routes>
                                     <Route path="/" element={<OverviewPage />} />
+                                    <Route path="/reports" element={<RevenueMetricsPage />} />
                                     <Route path="/settings" element={<SettingsPage />} />
                                     <Route path="/properties" element={<PropertyPage />} />
                                     <Route

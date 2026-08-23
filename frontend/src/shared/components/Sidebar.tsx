@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import {
+    BarChart3,
     BriefcaseBusiness,
     CircleHelp,
     Home,
@@ -62,6 +63,11 @@ function Sidebar({ onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
                         <NavLink to="/" className={navClass}>
                             <LayoutDashboard className="h-4 w-4" />
                             <span>Overview</span>
+                        </NavLink>
+
+                        <NavLink to="/reports" className={navClass}>
+                            <BarChart3 className="h-4 w-4" />
+                            <span>Reports</span>
                         </NavLink>
 
                         <div>

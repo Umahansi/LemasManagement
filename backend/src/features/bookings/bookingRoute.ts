@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express"
 import mongoose from "mongoose"
 import Booking from "./Booking"
+import BookingDeletionLog from "./BookingDeletionLog"
 import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
 import { authenticate } from "../auth/auth"
@@ -455,6 +456,15 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                 }
 
                 if (toDeleteIds.length > 0) {
+                    const toDelete = existing.filter((b) => !requestedUnitIds.has(String(b.unitId)));
+                    await BookingDeletionLog.insertMany(
+                        toDelete.map((b) => ({
+                            booking: b.toObject(),
+                            deletedBy: req.user?.email ?? null,
+                            reason: 'group-edit-delete',
+                        })),
+                        { session }
+                    );
                     await Booking.deleteMany({ _id: { $in: toDeleteIds } }, { session });
                     await Guest.deleteMany({ bookingId: { $in: toDeleteIds } }, { session });
                 }
@@ -654,7 +664,14 @@ router.put('/:id', async (req: Request, res: Response) => {
 
 router.delete('/:id', async (req: Request, res: Response) => {
     try {
-        await Booking.findByIdAndDelete(req.params.id);
+        const deleted = await Booking.findByIdAndDelete(req.params.id);
+        if (deleted) {
+            await BookingDeletionLog.create({
+                booking: deleted.toObject(),
+                deletedBy: req.user?.email ?? null,
+                reason: 'manual-delete',
+            });
+        }
         res.json({ message: 'Booking deleted successfully' });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting booking' });

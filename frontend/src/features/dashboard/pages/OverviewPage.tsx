@@ -12,13 +12,9 @@ import BookingsBySourceChart from '../components/BookingsBySourceChart';
 import RecentBookingsTable from '../components/RecentBookingsTable';
 import TeamMembersCard from '../components/TeamMembersCard';
 import type { DashboardBooking, DashboardGuest, TeamMember } from '../types';
+import { BOOKING_SOURCES, canonicalizeSource } from '../../../shared/utils/bookingSource';
 
 type Property = { _id: string; title: string; location: string; price?: number };
-
-// Mirrors the source options offered on the booking form (BookingFormPage.tsx)
-// - not centralized anywhere in this codebase today, so kept local like every
-// other place that lists them.
-const BOOKING_SOURCES = ['Manual', 'Booking.com', 'Airbnb', 'Walk-in'];
 
 const pageVariants = {
     hidden: {},
@@ -119,12 +115,7 @@ function OverviewPage() {
     const bookingsBySource = useMemo(() => {
         const counts = new Map<string, number>(BOOKING_SOURCES.map((s) => [s, 0]));
         bookings.forEach((b) => {
-            // Case-insensitive match - the iCal sync always writes source as
-            // lowercase 'booking.com' (see icalSync.ts), which never equals
-            // the canonical 'Booking.com' label under a strict comparison and
-            // was silently falling into "Other" instead.
-            const canonical = BOOKING_SOURCES.find((s) => s.toLowerCase() === (b.source ?? '').toLowerCase());
-            const key = canonical ?? 'Other';
+            const key = canonicalizeSource(b.source);
             counts.set(key, (counts.get(key) ?? 0) + 1);
         });
         return Array.from(counts.entries()).map(([source, count]) => ({ source, count }));

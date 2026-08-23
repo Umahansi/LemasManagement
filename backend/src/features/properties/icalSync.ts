@@ -4,6 +4,7 @@ import type { Types } from 'mongoose'
 import Property from './property'
 import Unit from './Unit'
 import Booking from '../bookings/Booking'
+import BookingDeletionLog from '../bookings/BookingDeletionLog'
 import { findAvailableUnit } from './availability'
 import { sendPushToAllUsers } from '../notifications/pushService'
 
@@ -208,6 +209,25 @@ export const syncIcalBookings = async () => {
             // synced - so one unit's cleanup can't delete a booking that a
             // later-processed unit or the legacy feed was about to claim.
             for (const result of results) {
+                const label = result.unitId
+                    ? `unit ${result.unitId} of property ${result.propertyId}`
+                    : `property ${result.propertyId} (legacy property-level feed)`
+
+                // An empty seenUids is indistinguishable from "the feed fetch
+                // or parse silently failed" - node-ical.fromURL resolves with
+                // zero events for a blank/transient response just as readily
+                // as it would for a feed that genuinely has no reservations
+                // left. Since the cleanup filter below is `$nin: seenUids`,
+                // an empty array would match (and delete) every active
+                // Booking.com booking for this scope instead of none. Skip
+                // cleanup entirely rather than risk that - a real
+                // cancellation just waits for the next successful sync to be
+                // reflected.
+                if (result.seenUids.length === 0) {
+                    console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, cleanup skipped (feed returned no events - treating as a failed fetch, not an empty calendar)`)
+                    continue
+                }
+
                 const deleteQuery: Record<string, unknown> = {
                     propertyId: result.propertyId,
                     source: 'booking.com',
@@ -223,11 +243,19 @@ export const syncIcalBookings = async () => {
                     // this unit's own feed already owns.
                     deleteQuery.unitId = result.unitId
                 }
+
+                const toDelete = await Booking.find(deleteQuery)
+                if (toDelete.length > 0) {
+                    await BookingDeletionLog.insertMany(
+                        toDelete.map((b) => ({
+                            booking: b.toObject(),
+                            deletedBy: null,
+                            reason: 'ical-cleanup',
+                        }))
+                    )
+                }
                 const deleted = await Booking.deleteMany(deleteQuery)
 
-                const label = result.unitId
-                    ? `unit ${result.unitId} of property ${result.propertyId}`
-                    : `property ${result.propertyId} (legacy property-level feed)`
                 console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, ${deleted.deletedCount ?? 0} removed`)
             }
         }
