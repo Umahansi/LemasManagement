@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express"
 import mongoose from "mongoose"
 import Booking from "./Booking"
+import Property from "../properties/property"
 import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
 import { authenticate } from "../auth/auth"
@@ -134,9 +135,12 @@ router.post('/', async (req: Request, res: Response) => {
 
         // Fire-and-forget - notification fan-out must never delay the
         // booking-creation response.
-        sendPushToAllUsers({
-            title: "New booking",
-            body: `${guestName} — ${new Date(checkIn).toDateString()} to ${new Date(checkOut).toDateString()}`,
+        Property.findById(propertyId).then((property) => {
+            sendPushToAllUsers({
+                title: property?.title ?? "New booking",
+                body: `${guestName} — ${new Date(checkIn).toDateString()} to ${new Date(checkOut).toDateString()}`,
+                url: `/bookings/${newBooking._id}/edit`,
+            });
         }).catch((err) => console.error("[push] send failed", err));
 
         res.status(201).json(newBooking);
@@ -275,9 +279,14 @@ router.post('/group', async (req: Request, res: Response) => {
 
         // One combined notification for the whole group, not one per unit -
         // this is a single guest action even though it created N bookings.
-        sendPushToAllUsers({
-            title: "New group booking",
-            body: `${guestName} — ${units.length} units, ${checkInDate.toDateString()} to ${checkOutDate.toDateString()}`,
+        // BookingFormPage detects a booking's groupId and loads the whole
+        // group, so linking to any one member's edit page is enough.
+        Property.findById(propertyId).then((property) => {
+            sendPushToAllUsers({
+                title: property?.title ?? "New group booking",
+                body: `${guestName} — ${units.length} units, ${checkInDate.toDateString()} to ${checkOutDate.toDateString()}`,
+                url: `/bookings/${createdBookings[0]!._id}/edit`,
+            });
         }).catch((err) => console.error("[push] send failed", err));
 
         res.status(201).json({ groupId, bookings: createdBookings });

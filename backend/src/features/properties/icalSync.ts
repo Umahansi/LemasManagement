@@ -42,6 +42,7 @@ async function isLikelySelfReflectedBooking(propertyId: Types.ObjectId, checkIn:
 type FeedScope = {
     url: string
     propertyId: Types.ObjectId
+    propertyTitle: string
     // A specific unit's own Booking.com feed already tells us which unit sold
     // the reservation - no guessing needed. Null means the legacy
     // property-wide feed, which never identifies a unit up front (falls back
@@ -64,7 +65,7 @@ type FeedSyncResult = {
  * syncIcalBookings) so one unit's cleanup can never race another unit's (or
  * the legacy property-level feed's) create/update step within the same run.
  */
-async function syncOneFeed({ url, propertyId, unitId, label }: FeedScope): Promise<FeedSyncResult> {
+async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: FeedScope): Promise<FeedSyncResult> {
     console.log(`[iCal Sync] Fetching ${label}...`)
     let created = 0
     let updated = 0
@@ -120,7 +121,7 @@ async function syncOneFeed({ url, propertyId, unitId, label }: FeedScope): Promi
                 // legacy property-level feed (unitId === null) needs to guess
                 // via findAvailableUnit, same as before per-unit feeds existed.
                 const resolvedUnitId = unitId ?? (await findAvailableUnit(propertyId, checkIn, checkOut))?._id ?? null
-                await Booking.create({
+                const newBooking = await Booking.create({
                     propertyId,
                     unitId: resolvedUnitId,
                     guestName: 'Booking.com Guest',
@@ -135,8 +136,9 @@ async function syncOneFeed({ url, propertyId, unitId, label }: FeedScope): Promi
                 // for a genuinely new UID, after the multi-VEVENT de-dupe and
                 // the self-reflection guard above have already run.
                 sendPushToAllUsers({
-                    title: "New booking synced",
-                    body: `Booking.com — ${checkIn.toDateString()} to ${checkOut.toDateString()}`,
+                    title: propertyTitle,
+                    body: `Booking.com Guest — ${checkIn.toDateString()} to ${checkOut.toDateString()}`,
+                    url: `/bookings/${newBooking._id}/edit`,
                 }).catch((err) => console.error('[push] send failed', err))
             }
         } catch (upsertError: any) {
@@ -177,6 +179,7 @@ export const syncIcalBookings = async () => {
                         const result = await syncOneFeed({
                             url: unit.icalUrl!,
                             propertyId: property._id,
+                            propertyTitle: property.title,
                             unitId: unit._id,
                             label: `unit "${unit.name}" of property ${property._id}`,
                         })
@@ -193,6 +196,7 @@ export const syncIcalBookings = async () => {
                     const result = await syncOneFeed({
                         url: property.icalUrl,
                         propertyId: property._id,
+                        propertyTitle: property.title,
                         unitId: null,
                         label: `property ${property._id} (legacy property-level feed)`,
                     })
