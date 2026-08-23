@@ -4,6 +4,7 @@ import Booking from "./Booking"
 import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
 import { authenticate } from "../auth/auth"
+import { sendPushToAllUsers } from "../notifications/pushService"
 
 const router = Router();
 router.use(authenticate);
@@ -130,6 +131,13 @@ router.post('/', async (req: Request, res: Response) => {
             checkOut,
         });
         await newGuest.save();
+
+        // Fire-and-forget - notification fan-out must never delay the
+        // booking-creation response.
+        sendPushToAllUsers({
+            title: "New booking",
+            body: `${guestName} — ${new Date(checkIn).toDateString()} to ${new Date(checkOut).toDateString()}`,
+        }).catch((err) => console.error("[push] send failed", err));
 
         res.status(201).json(newBooking);
     }
@@ -264,6 +272,13 @@ router.post('/group', async (req: Request, res: Response) => {
         } finally {
             await session.endSession();
         }
+
+        // One combined notification for the whole group, not one per unit -
+        // this is a single guest action even though it created N bookings.
+        sendPushToAllUsers({
+            title: "New group booking",
+            body: `${guestName} — ${units.length} units, ${checkInDate.toDateString()} to ${checkOutDate.toDateString()}`,
+        }).catch((err) => console.error("[push] send failed", err));
 
         res.status(201).json({ groupId, bookings: createdBookings });
     } catch (error) {

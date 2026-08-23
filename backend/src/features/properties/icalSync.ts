@@ -5,6 +5,7 @@ import Property from './property'
 import Unit from './Unit'
 import Booking from '../bookings/Booking'
 import { findAvailableUnit } from './availability'
+import { sendPushToAllUsers } from '../notifications/pushService'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -130,6 +131,13 @@ async function syncOneFeed({ url, propertyId, unitId, label }: FeedScope): Promi
                     icalUid: event.uid,
                 })
                 created++
+                // Fire-and-forget - safe against spam: this branch only runs
+                // for a genuinely new UID, after the multi-VEVENT de-dupe and
+                // the self-reflection guard above have already run.
+                sendPushToAllUsers({
+                    title: "New booking synced",
+                    body: `Booking.com — ${checkIn.toDateString()} to ${checkOut.toDateString()}`,
+                }).catch((err) => console.error('[push] send failed', err))
             }
         } catch (upsertError: any) {
             // Two processes syncing the same shared database at once (e.g. a

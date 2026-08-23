@@ -15,6 +15,8 @@ import aiRoutes from './features/ai/aiRoute'
 import authRoutes from './features/auth/authRoute'
 import adminRoutes from './features/auth/adminRoute'
 import { seedAllowedEmails } from './features/auth/seedAllowedEmails'
+import notificationRoutes from './features/notifications/notificationRoute'
+import { startPushCleanupCrons } from './features/notifications/pushCleanup'
 dotenv.config();
 const app = express();
 
@@ -41,12 +43,14 @@ app.use('/api/invoices', invoiceRoutes);
 app.use('/api/invoice-templates', invoiceTemplateRoutes);
 app.use('/api/units', unitRoutes);
 app.use('/api/ai', aiRoutes)
+app.use('/api/notifications', notificationRoutes)
 
 //swagger
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
 connectDB().then(seedAllowedEmails);
 syncIcalBookings()
 startIcalSync()
+startPushCleanupCrons()
 
 app.get('/', (req, res) => {
     res.send("Hello Lemas database system");

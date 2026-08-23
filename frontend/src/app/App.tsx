@@ -17,6 +17,7 @@ import NewPropertyPage from '../features/properties/pages/NewPropertyPage'
 import LoginPage from '../features/auth/LoginPage'
 import ProtectedRoute from '../features/auth/ProtectedRoute'
 import AdminUsersPage from '../features/admin/pages/AdminUsersPage'
+import SettingsPage from '../features/settings/pages/SettingsPage'
 
 function App() {
     return (
@@ -30,6 +31,7 @@ function App() {
                             <Layout>
                                 <Routes>
                                     <Route path="/" element={<OverviewPage />} />
+                                    <Route path="/settings" element={<SettingsPage />} />
                                     <Route path="/properties" element={<PropertyPage />} />
                                     <Route
                                         path="/properties/new"
