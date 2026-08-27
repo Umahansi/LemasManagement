@@ -7,7 +7,6 @@ function BookingListPage() {
     const {
         loading,
         bookings,
-        propertyMap,
         handleDelete,
         currentPage,
         totalPages,
@@ -27,13 +26,13 @@ function BookingListPage() {
                 <table className="w-full min-w-[720px] border-collapse">
                     <thead className="sticky top-0">
                         <tr className="bg-muted text-left text-sm text-muted-foreground">
-                            <th className="p-3 font-medium">Property</th>
                             <th className="p-3 font-medium">Guest Name</th>
                             <th className="p-3 font-medium">Check In</th>
                             <th className="p-3 font-medium">Check Out</th>
                             <th className="p-3 font-medium">Source</th>
                             <th className="p-3 font-medium">Status</th>
                             <th className="p-3 font-medium">Created By</th>
+                            <th className="p-3 font-medium">Booking Created</th>
                             <th className="p-3 font-medium"></th>
                         </tr>
                     </thead>
@@ -44,9 +43,6 @@ function BookingListPage() {
                                 onDoubleClick={() => navigate(`/properties/${id}/bookings/${booking._id}/edit`)}
                                 className="cursor-pointer border-b border-border hover:bg-muted"
                             >
-                                <td className="p-3 text-sm text-foreground">
-                                    {propertyMap[booking.propertyId]?.title ?? 'Unknown'}
-                                </td>
                                 <td className="p-3 text-sm text-foreground">
                                     {booking.guestName}
                                     {booking.groupBookingIds && booking.groupBookingIds.length > 1 && (
@@ -64,6 +60,9 @@ function BookingListPage() {
                                 <td className="p-3 text-sm text-foreground">{booking.source}</td>
                                 <td className="p-3 text-sm text-foreground">{booking.status}</td>
                                 <td className="p-3 text-sm text-muted-foreground">{booking.createdBy ?? '-'}</td>
+                                <td className="p-3 text-sm text-muted-foreground">
+                                    {booking.createdAt ? new Date(booking.createdAt).toLocaleDateString() : '-'}
+                                </td>
                                 <td className="p-3">
                                     <button
                                         onClick={(e) => {

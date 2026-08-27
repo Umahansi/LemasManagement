@@ -51,6 +51,10 @@ const booking = new mongoose.Schema({
     // last changed it. Unset for bookings created before this field existed
     // and for anything synced in from iCal (no staff member involved).
     createdBy : {type:String},
+}, {
+    // Adds createdAt/updatedAt automatically - only populated going forward,
+    // bookings that already existed before this was added have neither.
+    timestamps: true,
 })
 
 // Scoped per property so the same ical UID can't produce two local bookings,

@@ -25,6 +25,7 @@ type Booking = {
     status: string
     groupId?: string
     createdBy?: string
+    createdAt?: string
 }
 
 export type BookingLayoutContext = {
