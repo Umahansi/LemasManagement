@@ -212,7 +212,10 @@ function BookingPage() {
                                         onClick={(e) => {
                                             e.stopPropagation()
                                             const isGroup = booking.groupBookingIds && booking.groupBookingIds.length > 1
-                                            if (isGroup && !window.confirm(`Delete this booking? It covers ${booking.groupBookingIds!.length} units, all will be removed.`)) return
+                                            const confirmMessage = isGroup
+                                                ? `Delete this booking? It covers ${booking.groupBookingIds!.length} units, all will be removed.`
+                                                : 'Delete this booking? This cannot be undone.'
+                                            if (!window.confirm(confirmMessage)) return
                                             handleDelete(booking.groupBookingIds ?? booking._id)
                                         }}
                                         className="text-destructive hover:text-destructive/80"
