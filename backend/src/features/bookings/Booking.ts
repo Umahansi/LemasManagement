@@ -23,6 +23,16 @@ const booking = new mongoose.Schema({
     mealSupplementPerNight : {type:Number, default:0},
     currency : {type:String},
     totalPrice : {type:Number},
+    // Editable from the property's Income tab, independent of totalPrice -
+    // that field holds what the booking was priced at when it was made,
+    // while these hold what was actually received, which staff may need to
+    // record after the fact (especially for Booking.com bookings: iCal sync
+    // never provides a price at all, so both start unset and get filled in
+    // manually). Kept as two separate fields rather than reusing
+    // currency/totalPrice because a single booking can be paid partly in
+    // each currency.
+    amountLKR : {type:Number, default: null},
+    amountUSD : {type:Number, default: null},
     advancePayment : {type:Number},
     advancePaymentDate : {type:Date},
     notes : {type:String},

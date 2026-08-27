@@ -5,6 +5,7 @@ const tabs = [
     { label: 'Bookings', to: 'bookings' },
     { label: 'Calendar', to: 'calendar' },
     { label: 'Guest Details', to: 'guests' },
+    { label: 'Income', to: 'income' },
 ]
 
 function PropertyDetailTabs() {

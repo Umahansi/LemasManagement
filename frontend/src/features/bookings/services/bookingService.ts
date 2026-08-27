@@ -43,4 +43,11 @@ const deleteBooking = async(id: string) => {
   return response.data;
 }
 
-export {getBookings,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking};
+// Updates only the actual-amount-received fields shown on the property's
+// Income tab - independent of the booking's own totalPrice/currency.
+const updateBookingIncome = async(id: string, data: { amountLKR?: number | null; amountUSD?: number | null }) => {
+  const response = await apiClient.patch(`/bookings/${id}/income`, data);
+  return response.data;
+}
+
+export {getBookings,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking,updateBookingIncome};

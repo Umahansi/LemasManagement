@@ -645,6 +645,56 @@ router.put('/:id', async (req: Request, res: Response) => {
 
 /**
  * @swagger
+ * /api/bookings/{id}/income:
+ *  patch:
+ *    summary: Update the actual amount received for a booking (LKR/USD), as entered on the property's Income tab. Independent of pricePerNight/totalPrice/currency, which describe what the booking was priced at rather than what was actually collected.
+ *    parameters:
+ *      - in: path
+ *        name: id
+ *        required: true
+ *        schema:
+ *          type: string
+ *    requestBody:
+ *      required: true
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              amountLKR:
+ *                type: number
+ *                nullable: true
+ *              amountUSD:
+ *                type: number
+ *                nullable: true
+ *    responses:
+ *      200:
+ *        description: Updated booking
+ *      404:
+ *        description: Booking not found
+ *      500:
+ *        description: Error updating income
+ */
+router.patch('/:id/income', async (req: Request, res: Response) => {
+    try {
+        const { amountLKR, amountUSD } = req.body as { amountLKR?: number | null; amountUSD?: number | null };
+        const update: Record<string, unknown> = {};
+        if (amountLKR !== undefined) update.amountLKR = amountLKR;
+        if (amountUSD !== undefined) update.amountUSD = amountUSD;
+
+        const updated = await Booking.findByIdAndUpdate(req.params.id, update, { new: true });
+        if (!updated) {
+            res.status(404).json({ message: 'Booking not found' });
+            return;
+        }
+        res.json(updated);
+    } catch (error) {
+        res.status(500).json({ message: 'Error updating income' });
+    }
+});
+
+/**
+ * @swagger
  * /api/bookings/{id}:
  *  delete:
  *    summary: Delete a booking
