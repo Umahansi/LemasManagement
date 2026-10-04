@@ -23,6 +23,26 @@ let isSyncRunning = false
 // how Booking.com re-encodes an imported all-day block.
 const DATE_MATCH_TOLERANCE_MS = 24 * 60 * 60 * 1000
 
+// Booking.com's calendar only runs ~18 months ahead, and it exports the far
+// edge of that window as a "CLOSED - Not available" VEVENT with a fresh UID
+// every single day. To this sync that edge day looked like a brand new
+// reservation (new UID -> create), while yesterday's edge day vanished from
+// the feed and was pruned by the cleanup pass - so the same phantom stay was
+// created, notified and deleted once a day, forever.
+//
+// Those blocks can't be filtered by SUMMARY: Booking.com marks genuine
+// reservations "CLOSED - Not available" as well (it never discloses guest
+// names), which is why everything synced from it is named "Booking.com
+// Guest". The horizon is the usable signal instead - measured against the
+// live feed the phantom blocks sit ~18 months out, so a year leaves roughly
+// six months of margin beneath them while still covering anything realistically
+// booked. Raise it if this ever takes reservations further ahead than that:
+// an event past the horizon is ignored outright, so a real booking beyond it
+// would not be synced and those dates would still look free here.
+const SYNC_HORIZON_MS = 365 * 24 * 60 * 60 * 1000
+
+const isBeyondHorizon = (checkIn: Date) => checkIn.getTime() - Date.now() > SYNC_HORIZON_MS
+
 async function isLikelySelfReflectedBooking(propertyId: Types.ObjectId, checkIn: Date, checkOut: Date): Promise<boolean> {
     const existing = await Booking.findOne({
         propertyId,
@@ -55,6 +75,12 @@ type FeedSyncResult = {
     unitId: Types.ObjectId | null
     propertyId: Types.ObjectId
     seenUids: string[]
+    // Whether the feed returned any VEVENT at all, as opposed to seenUids,
+    // which only counts the ones worth keeping as bookings. The cleanup pass
+    // needs to tell "the feed is genuinely empty / all junk" (safe to prune)
+    // apart from "the fetch or parse came back with nothing" (never prune, or
+    // a transient failure would wipe every live booking.com booking).
+    hadEvents: boolean
     created: number
     updated: number
 }
@@ -82,10 +108,20 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
     }
 
     for (const event of eventsByUid.values()) {
-        seenUids.push(event.uid)
         try {
             const checkIn = event.start as Date
             const checkOut = event.end as Date
+
+            // Deliberately before seenUids.push: leaving these uids out means
+            // the cleanup pass treats any already-stored phantom booking as
+            // stale and removes it, so the ones synced before this guard
+            // existed clear themselves out on the next run.
+            if (isBeyondHorizon(checkIn)) {
+                console.log(`[iCal Sync]   ${label}: ignoring event ${event.uid} - check-in ${checkIn.toDateString()} is past the sync horizon, treating it as a calendar-window block rather than a reservation`)
+                continue
+            }
+
+            seenUids.push(event.uid)
 
             if (await isLikelySelfReflectedBooking(propertyId, checkIn, checkOut)) {
                 console.log(`[iCal Sync]   ${label}: skipping event ${event.uid} - matches an existing non-booking.com booking for these dates, likely our own export reflected back`)
@@ -133,8 +169,9 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                 })
                 created++
                 // Fire-and-forget - safe against spam: this branch only runs
-                // for a genuinely new UID, after the multi-VEVENT de-dupe and
-                // the self-reflection guard above have already run.
+                // for a genuinely new UID, after the multi-VEVENT de-dupe, the
+                // sync-horizon guard and the self-reflection guard above have
+                // all already run.
                 sendPushToAllUsers({
                     title: propertyTitle,
                     body: `Booking.com Guest — ${checkIn.toDateString()} to ${checkOut.toDateString()}`,
@@ -152,7 +189,7 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
         }
     }
 
-    return { unitId, propertyId, seenUids, created, updated }
+    return { unitId, propertyId, seenUids, hadEvents: eventsByUid.size > 0, created, updated }
 }
 
 export const syncIcalBookings = async () => {
@@ -212,6 +249,21 @@ export const syncIcalBookings = async () => {
             // synced - so one unit's cleanup can't delete a booking that a
             // later-processed unit or the legacy feed was about to claim.
             for (const result of results) {
+                const label = result.unitId
+                    ? `unit ${result.unitId} of property ${result.propertyId}`
+                    : `property ${result.propertyId} (legacy property-level feed)`
+
+                // node-ical resolves with zero events just as readily for a
+                // blank or transient response as for a calendar that really
+                // has nothing on it, and the filter below is `$nin: seenUids`
+                // - against an empty feed that matches (and deletes) every
+                // live booking.com booking in scope rather than none. A real
+                // cancellation can safely wait for the next good fetch.
+                if (!result.hadEvents) {
+                    console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, cleanup skipped (feed returned no events - treating as a failed fetch, not an empty calendar)`)
+                    continue
+                }
+
                 const deleteQuery: Record<string, unknown> = {
                     propertyId: result.propertyId,
                     source: 'booking.com',
@@ -229,9 +281,6 @@ export const syncIcalBookings = async () => {
                 }
                 const deleted = await Booking.deleteMany(deleteQuery)
 
-                const label = result.unitId
-                    ? `unit ${result.unitId} of property ${result.propertyId}`
-                    : `property ${result.propertyId} (legacy property-level feed)`
                 console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, ${deleted.deletedCount ?? 0} removed`)
             }
         }
