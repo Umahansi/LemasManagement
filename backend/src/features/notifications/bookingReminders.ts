@@ -124,13 +124,22 @@ async function claim(reminderKey: string, kind: ReminderKind, targetDate: string
     }
 }
 
-// Hourly rather than once a day, with the timezone pinned: node-cron reads
-// the host clock otherwise, which on Render is UTC, so an 8am schedule would
-// actually fire at 2:30am local. Hourly is only sensible because the ledger
-// makes repeat runs no-ops.
+// Hourly, but only during waking hours, and with the timezone pinned.
+//
+// The timezone matters because node-cron reads the host clock otherwise,
+// which on Render is UTC - an 8am schedule would really fire at 2:30am local.
+//
+// The 07-21 window matters because a reminder goes out on the first scan that
+// sees the stay, and "tomorrow" starts at midnight: running round the clock
+// would deliver every day-before reminder at 00:15, and every same-day one at
+// 00:15 the following night. Starting at 07:00 means the day's first scan is
+// the one that notifies. Hourly within the window is still worth it (and
+// costs nothing, since the ledger makes repeat runs no-ops) so a booking
+// entered during the day for tomorrow is picked up within the hour instead of
+// waiting for the next morning.
 export const startBookingReminderCron = () => {
     cron.schedule(
-        "15 * * * *",
+        "15 7-21 * * *",
         () => {
             console.log("Running booking reminders...");
             sendBookingReminders().catch((err) => console.error("[Reminders] run failed", err));
