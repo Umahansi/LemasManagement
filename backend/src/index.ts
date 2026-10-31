@@ -17,6 +17,7 @@ import adminRoutes from './features/auth/adminRoute'
 import { seedAllowedEmails } from './features/auth/seedAllowedEmails'
 import notificationRoutes from './features/notifications/notificationRoute'
 import { startPushCleanupCrons } from './features/notifications/pushCleanup'
+import { startBookingReminderCron } from './features/notifications/bookingReminders'
 dotenv.config();
 const app = express();
 
@@ -51,6 +52,7 @@ connectDB().then(seedAllowedEmails);
 syncIcalBookings()
 startIcalSync()
 startPushCleanupCrons()
+startBookingReminderCron()
 
 app.get('/', (req, res) => {
     res.send("Hello Lemas database system");

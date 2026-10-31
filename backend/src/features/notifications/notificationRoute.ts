@@ -2,8 +2,44 @@ import { Router, Request, Response } from "express";
 import PushSubscription from "./PushSubscription";
 import PushDeliveryReceipt from "./PushDeliveryReceipt";
 import { authenticate, requireAdmin } from "../auth/auth";
+import { sendBookingReminders } from "./bookingReminders";
 
 const router = Router();
+
+/**
+ * @swagger
+ * /api/notifications/run-reminders:
+ *  get:
+ *    summary: Trigger the check-in reminder scan (normally hourly via cron). Meant for an external scheduler, same reasoning as /api/properties/sync-ical - node-cron can't fire while a sleeping free-tier host is asleep, but an HTTP ping wakes it up. Safe to call repeatedly; already-sent reminders are never re-sent.
+ *    parameters:
+ *      - in: query
+ *        name: secret
+ *        required: true
+ *        schema:
+ *          type: string
+ *        description: Must match ICAL_SYNC_SECRET - this endpoint is public (an external pinger has no user session), so the secret is what keeps it from being triggered by anyone who finds the URL.
+ *    responses:
+ *      200:
+ *        description: Reminder scan complete - see server logs for what was sent
+ *      401:
+ *        description: Missing or wrong secret
+ *      500:
+ *        description: Error running the scan
+ */
+router.get("/run-reminders", async (req: Request, res: Response) => {
+    const expectedSecret = process.env.ICAL_SYNC_SECRET;
+    if (!expectedSecret || req.query.secret !== expectedSecret) {
+        res.status(401).json({ message: "Missing or invalid secret" });
+        return;
+    }
+
+    try {
+        await sendBookingReminders();
+        res.json({ message: "Booking reminder scan complete" });
+    } catch (error) {
+        res.status(500).json({ message: "Error running booking reminders" });
+    }
+});
 
 /**
  * @swagger
