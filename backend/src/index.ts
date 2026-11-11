@@ -16,6 +16,7 @@ import authRoutes from './features/auth/authRoute'
 import adminRoutes from './features/auth/adminRoute'
 import { seedAllowedEmails } from './features/auth/seedAllowedEmails'
 import notificationRoutes from './features/notifications/notificationRoute'
+import ownerRoutes from './features/owner/ownerRoute'
 import { startPushCleanupCrons } from './features/notifications/pushCleanup'
 import { startBookingReminderCron } from './features/notifications/bookingReminders'
 dotenv.config();
@@ -45,6 +46,7 @@ app.use('/api/invoice-templates', invoiceTemplateRoutes);
 app.use('/api/units', unitRoutes);
 app.use('/api/ai', aiRoutes)
 app.use('/api/notifications', notificationRoutes)
+app.use('/api/owner', ownerRoutes)
 
 //swagger
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))

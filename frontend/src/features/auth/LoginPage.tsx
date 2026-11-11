@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import apiClient from '../../shared/services/apiClient'
 import { useAuth } from './AuthContext'
@@ -12,10 +12,24 @@ type Mode = 'login' | 'register'
 function LoginPage() {
     const navigate = useNavigate()
     const { login } = useAuth()
-    const [mode, setMode] = useState<Mode>('login')
+    const [searchParams] = useSearchParams()
+
+    // Owners reach registration through a link Lemas sends them, which
+    // carries their code: /login?invite=ABCD-1234. Staff just open /login and
+    // never see the field, so nothing on their form hints at a code they
+    // don't have. The form itself can't tell the two apart - the role lives
+    // on the allowlist entry server-side - so the link, not the form, is what
+    // distinguishes them.
+    const invitedCode = searchParams.get('invite') ?? ''
+
+    const [mode, setMode] = useState<Mode>(invitedCode ? 'register' : 'login')
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
+    const [inviteCode, setInviteCode] = useState(invitedCode)
+    // An owner who mislaid the link can still reveal the field by hand rather
+    // than being stuck with no way to enter a code they were given.
+    const [showInvite, setShowInvite] = useState(Boolean(invitedCode))
     const [error, setError] = useState<string | null>(null)
     const [submitting, setSubmitting] = useState(false)
 
@@ -38,9 +52,16 @@ function LoginPage() {
         try {
             const response = mode === 'login'
                 ? await apiClient.post('/auth/login', { email, password })
-                : await apiClient.post('/auth/register', { name, email, password })
+                : await apiClient.post('/auth/register', {
+                    name,
+                    email,
+                    password,
+                    ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}),
+                })
             login(response.data.token, response.data.user)
-            navigate('/', { replace: true })
+            // Owners have no business in the staff shell - send them straight
+            // to the portal instead of letting ProtectedRoute bounce them.
+            navigate(response.data.user?.role === 'owner' ? '/portal' : '/', { replace: true })
         } catch (err) {
             if (axios.isAxiosError(err) && err.response?.data?.message) {
                 setError(err.response.data.message)
@@ -102,6 +123,20 @@ function LoginPage() {
                         )}
                     </div>
 
+                    {mode === 'register' && showInvite && (
+                        <div>
+                            <label className="text-sm font-medium text-foreground">Invite code</label>
+                            <input
+                                value={inviteCode}
+                                onChange={(e) => setInviteCode(e.target.value)}
+                                placeholder="ABCD-1234"
+                                autoCapitalize="characters"
+                                className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm uppercase tracking-wide text-foreground outline-none focus:border-ring"
+                            />
+                            <p className="mt-1 text-xs text-muted-foreground">The code Lemas Management sent you.</p>
+                        </div>
+                    )}
+
                     {error && (
                         <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-center text-sm text-destructive">
                             {error}
@@ -116,6 +151,18 @@ function LoginPage() {
                         {submitting ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
                     </button>
                 </form>
+
+                {mode === 'register' && !showInvite && (
+                    <p className="mt-4 text-center text-xs text-muted-foreground">
+                        <button
+                            type="button"
+                            onClick={() => setShowInvite(true)}
+                            className="hover:text-foreground hover:underline"
+                        >
+                            I have an invite code
+                        </button>
+                    </p>
+                )}
 
                 <p className="mt-4 text-center text-sm text-muted-foreground">
                     {mode === 'login' ? (

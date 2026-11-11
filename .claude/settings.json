@@ -80,7 +80,11 @@
       "Bash(taskkill //PID 10704 //F)",
       "Bash(taskkill //PID 10424 //F)",
       "Bash(taskkill //PID 2636 //F)",
-      "Bash(git status *)"
+      "Bash(git status *)",
+      "mcp__claude-in-chrome__tabs_context_mcp",
+      "ClaudeInChromeDomain(localhost:5174)",
+      "ClaudeInChromeDomain(localhost:5180)",
+      "ClaudeInChromeDomain(localhost:5173)"
     ],
     "additionalDirectories": [
       "\\tmp"

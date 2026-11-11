@@ -5,7 +5,7 @@ export type AuthUser = {
     id: string
     email: string
     name: string
-    role: 'admin' | 'staff'
+    role: 'admin' | 'staff' | 'owner'
     avatar?: string
 }
 

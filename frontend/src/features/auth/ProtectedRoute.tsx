@@ -6,9 +6,14 @@ import { useAuth } from './AuthContext'
 type ProtectedRouteProps = {
     children: ReactNode
     adminOnly?: boolean
+    // Set on the portal tree. Without it, every route is staff-only: an
+    // owner who lands on a staff page would see the full navigation while
+    // each request behind it failed with 403, which looks like a broken app
+    // rather than a place they aren't meant to be.
+    ownerOnly?: boolean
 }
 
-function ProtectedRoute({ children, adminOnly = false }: ProtectedRouteProps) {
+function ProtectedRoute({ children, adminOnly = false, ownerOnly = false }: ProtectedRouteProps) {
     const { user, loading, isAdmin } = useAuth()
 
     if (loading) {
@@ -17,6 +22,16 @@ function ProtectedRoute({ children, adminOnly = false }: ProtectedRouteProps) {
 
     if (!user) {
         return <Navigate to="/login" replace />
+    }
+
+    // Send each role to the tree it belongs in rather than showing an error.
+    // This is presentation only - the API enforces the same split on every
+    // request, so nothing here is what actually protects the data.
+    if (ownerOnly && user.role !== 'owner') {
+        return <Navigate to="/" replace />
+    }
+    if (!ownerOnly && user.role === 'owner') {
+        return <Navigate to="/portal" replace />
     }
 
     if (adminOnly && !isAdmin()) {

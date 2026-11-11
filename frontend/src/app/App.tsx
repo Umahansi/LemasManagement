@@ -19,12 +19,21 @@ import LoginPage from '../features/auth/LoginPage'
 import ProtectedRoute from '../features/auth/ProtectedRoute'
 import AdminUsersPage from '../features/admin/pages/AdminUsersPage'
 import SettingsPage from '../features/settings/pages/SettingsPage'
+import PortalCalendarPage from '../features/portal/pages/PortalCalendarPage'
 
 function App() {
     return (
         <BrowserRouter>
             <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                <Route
+                    path="/portal"
+                    element={
+                        <ProtectedRoute ownerOnly>
+                            <PortalCalendarPage />
+                        </ProtectedRoute>
+                    }
+                />
                 <Route
                     path="/*"
                     element={
