@@ -1,9 +1,9 @@
 import { Router, Request, Response } from "express"
 import Unit from "./Unit"
-import { authenticate, requireAdmin } from "../auth/auth"
+import { authenticate, requireAdmin, requireStaff } from "../auth/auth"
 
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 
 /**
  * Villas and bungalows are always sold as one whole property - there's no

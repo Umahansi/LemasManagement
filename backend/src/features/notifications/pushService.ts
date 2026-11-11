@@ -1,6 +1,7 @@
 import webpush from "web-push";
 import PushSubscription from "./PushSubscription";
 import PushDeliveryReceipt from "./PushDeliveryReceipt";
+import User from "../auth/User";
 
 type PushSubscriptionDoc = Awaited<ReturnType<typeof PushSubscription.find>>[number];
 
@@ -71,8 +72,19 @@ export async function sendPushToUser(userId: string, payload: PushPayload): Prom
     await Promise.all(subs.map((sub) => sendToSubscription(sub, payload)));
 }
 
+/**
+ * Every member of staff, and deliberately nobody else. These notifications
+ * name guests and span every property, so they must never reach a property
+ * owner. requireStaff already stops an owner subscribing in the first place;
+ * resolving the audience by role here means a subscription that predates
+ * that guard - or any later route that forgets it - still can't receive one.
+ */
 export async function sendPushToAllUsers(payload: PushPayload): Promise<void> {
     if (!isConfigured) return;
-    const subs = await PushSubscription.find({ invalidatedAt: null });
+    const staff = await User.find({ role: { $in: ["admin", "staff"] } }).select("_id");
+    const subs = await PushSubscription.find({
+        invalidatedAt: null,
+        userId: { $in: staff.map((u) => u._id) },
+    });
     await Promise.all(subs.map((sub) => sendToSubscription(sub, payload)));
 }

@@ -1,9 +1,9 @@
 import { Router, Request, Response } from "express"
 import Guest from "./Guest"
-import { authenticate } from "../auth/auth"
+import { authenticate, requireStaff } from "../auth/auth"
 
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 
 /**
  * @swagger

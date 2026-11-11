@@ -4,11 +4,11 @@ import Booking from "./Booking"
 import Property from "../properties/property"
 import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
-import { authenticate } from "../auth/auth"
+import { authenticate, requireStaff } from "../auth/auth"
 import { sendPushToAllUsers } from "../notifications/pushService"
 
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 
 /**
  * @swagger

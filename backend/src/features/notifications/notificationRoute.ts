@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import PushSubscription from "./PushSubscription";
 import PushDeliveryReceipt from "./PushDeliveryReceipt";
-import { authenticate, requireAdmin } from "../auth/auth";
+import { authenticate, requireAdmin, requireStaff } from "../auth/auth";
 import { sendBookingReminders } from "./bookingReminders";
 
 const router = Router();
@@ -60,7 +60,7 @@ router.get("/vapid-public-key", (_req: Request, res: Response) => {
     res.json({ publicKey: process.env.VAPID_PUBLIC_KEY });
 });
 
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 
 /**
  * @swagger

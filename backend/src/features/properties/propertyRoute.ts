@@ -9,7 +9,7 @@ import { buildIcsFeed } from './icalExport';
 import { getFullyOccupiedDateRanges, getUnitOccupiedDateRanges } from './availability';
 import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
 import { syncIcalBookings } from './icalSync';
-import { authenticate, requireAdmin } from '../auth/auth';
+import { authenticate, requireAdmin, requireStaff } from '../auth/auth';
 
 const router = Router();
 
@@ -147,7 +147,7 @@ router.get('/sync-ical', async (req, res) => {
 
 // Everything below this point requires a logged-in user - the export feed
 // above must stay public since Booking.com's own servers fetch it directly.
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 
 /**
  * @swagger

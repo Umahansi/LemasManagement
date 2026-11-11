@@ -5,10 +5,10 @@ import { resolveInvoiceKind, resolveInvoiceCurrencyVariant } from "./invoiceTemp
 import { renderInvoicePdf } from "./invoicePdfRenderer"
 import { convertPdfToDocx } from "./cloudConvert"
 import { getWordDownloadQuota, claimWordDownload } from "./wordDownloadQuota"
-import { authenticate } from "../auth/auth"
+import { authenticate, requireStaff } from "../auth/auth"
 
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
     LKR: 'Rs',

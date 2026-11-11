@@ -4,10 +4,10 @@ import { PDFDocument } from "pdf-lib";
 import InvoiceTemplate from "./InvoiceTemplate";
 import { INVOICE_FIELD_CATALOG } from "./invoiceFieldCatalog";
 import { detectTemplateFields } from "./invoiceFieldAutoDetect";
-import { authenticate, requireAdmin } from "../auth/auth";
+import { authenticate, requireAdmin, requireStaff } from "../auth/auth";
 
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, requireStaff);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 /**

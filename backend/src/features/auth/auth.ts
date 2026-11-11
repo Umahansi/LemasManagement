@@ -1,17 +1,22 @@
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
+import User from "./User";
 
 export type AuthUser = {
     id: string;
     email: string;
     name: string;
-    role: "admin" | "staff";
+    role: "admin" | "staff" | "owner";
 };
 
 declare global {
     namespace Express {
         interface Request {
             user?: AuthUser;
+            // Set by resolveOwnerScope only - the properties this owner is
+            // allowed to see, read fresh from the database. Never populated
+            // from the request or the token.
+            ownerPropertyIds?: string[];
         }
     }
 }
@@ -55,4 +60,54 @@ export const requireAdmin: RequestHandler = (req: Request, res: Response, next: 
         return;
     }
     next();
+};
+
+/**
+ * Blocks property owners from the staff-facing routers, which read across
+ * every property and return full guest contact details.
+ *
+ * Applied per router rather than per route on purpose. None of those ~20 read
+ * endpoints scopes by user - req.user is only ever used for attribution - so
+ * scoping them individually would mean twenty chances to miss one, with
+ * nothing to catch the omission. Shutting the whole surface to owners is one
+ * line each and cannot be partially right. Anything an owner is meant to see
+ * is served instead by its own purpose-built, scoped endpoints.
+ */
+export const requireStaff: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
+    if (req.user?.role !== "admin" && req.user?.role !== "staff") {
+        res.status(403).json({ message: "Staff access required" });
+        return;
+    }
+    next();
+};
+
+/**
+ * Must run after authenticate, on owner-facing routes only. Loads the
+ * properties this owner may see and attaches them to the request.
+ *
+ * Deliberately a database read rather than a claim carried in the JWT.
+ * authenticate is stateless by design - a note in its own comment accepts
+ * that a role change only lands at the user's next login, which was fine
+ * when the worst case was a staff member keeping privileges for a few hours.
+ * It is not fine when the same staleness is the only thing keeping one
+ * client's data from another: removing a property would otherwise leave the
+ * old access working until the token expired, up to a week later.
+ */
+export const resolveOwnerScope: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
+    if (req.user?.role !== "owner") {
+        res.status(403).json({ message: "Owner access required" });
+        return;
+    }
+
+    try {
+        const user = await User.findById(req.user.id).select("propertyIds");
+        if (!user) {
+            res.status(401).json({ message: "Account no longer exists" });
+            return;
+        }
+        req.ownerPropertyIds = (user.propertyIds ?? []).map(String);
+        next();
+    } catch {
+        res.status(500).json({ message: "Error resolving account access" });
+    }
 };

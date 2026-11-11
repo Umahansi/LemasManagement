@@ -1,11 +1,11 @@
 import {  Router, Request, Response } from "express"
 import {askAI} from './aiService'
-import { authenticate } from '../auth/auth'
+import { authenticate, requireStaff } from '../auth/auth'
 
 const router = Router()
 // Available to any logged-in user, staff included - the AI assistant isn't
 // admin-restricted.
-router.use(authenticate)
+router.use(authenticate, requireStaff)
 
 /**
  * @swagger

@@ -7,6 +7,24 @@ const router = Router();
 router.use(authenticate, requireAdmin);
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ROLES = ["admin", "staff", "owner"] as const;
+type Role = (typeof ROLES)[number];
+const isRole = (value: unknown): value is Role => ROLES.includes(value as Role);
+
+const INVITE_VALID_DAYS = 14;
+// Ambiguous characters (0/O, 1/I) left out - these get read off a screen and
+// typed by hand, often from a WhatsApp message.
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateInviteCode(): string {
+    const block = (length: number) =>
+        Array.from({ length }, () => INVITE_ALPHABET[Math.floor(Math.random() * INVITE_ALPHABET.length)]).join("");
+    return `${block(4)}-${block(4)}`;
+}
+
+function inviteExpiry(): Date {
+    return new Date(Date.now() + INVITE_VALID_DAYS * 24 * 60 * 60 * 1000);
+}
 
 /**
  * @swagger
@@ -32,10 +50,16 @@ router.get("/allowed-emails", async (req: Request, res: Response) => {
                     _id: entry._id,
                     email: entry.email,
                     role: entry.role,
+                    propertyIds: entry.propertyIds ?? [],
                     addedBy: entry.addedBy,
                     createdAt: entry.createdAt,
                     registered: Boolean(user),
                     name: user?.name,
+                    // The code itself is returned so an admin can re-read it
+                    // to pass on; it stops being usable once claimed.
+                    inviteCode: entry.inviteCode,
+                    inviteExpiresAt: entry.inviteExpiresAt,
+                    inviteUsedAt: entry.inviteUsedAt,
                 };
             })
         );
@@ -79,12 +103,27 @@ router.post("/allowed-emails", async (req: Request, res: Response) => {
             res.status(400).json({ message: "A valid email is required" });
             return;
         }
-        if (role !== "admin" && role !== "staff") {
-            res.status(400).json({ message: 'role must be "admin" or "staff"' });
+        if (!isRole(role)) {
+            res.status(400).json({ message: 'role must be "admin", "staff" or "owner"' });
             return;
         }
 
-        const entry = await AllowedEmail.create({ email, role, addedBy: req.user!.email });
+        // An owner with no property would sign in to an empty portal, so the
+        // binding is required up front rather than left to be filled in later.
+        const propertyIds = Array.isArray(req.body.propertyIds) ? req.body.propertyIds : [];
+        if (role === "owner" && propertyIds.length === 0) {
+            res.status(400).json({ message: "An owner needs at least one property" });
+            return;
+        }
+
+        const entry = await AllowedEmail.create({
+            email,
+            role,
+            propertyIds: role === "owner" ? propertyIds : [],
+            inviteCode: role === "owner" ? generateInviteCode() : null,
+            inviteExpiresAt: role === "owner" ? inviteExpiry() : null,
+            addedBy: req.user!.email,
+        });
         res.status(201).json(entry);
     } catch (error: any) {
         if (error?.code === 11000) {
@@ -128,8 +167,8 @@ router.post("/allowed-emails", async (req: Request, res: Response) => {
 router.put("/allowed-emails/:id", async (req: Request, res: Response) => {
     try {
         const role = req.body.role;
-        if (role !== "admin" && role !== "staff") {
-            res.status(400).json({ message: 'role must be "admin" or "staff"' });
+        if (!isRole(role)) {
+            res.status(400).json({ message: 'role must be "admin", "staff" or "owner"' });
             return;
         }
 
@@ -143,16 +182,84 @@ router.put("/allowed-emails/:id", async (req: Request, res: Response) => {
             return;
         }
 
+        // Only applied when the caller actually sent the field, so an edit
+        // that just changes a role doesn't silently wipe an owner's
+        // properties.
+        const propertyIds = Array.isArray(req.body.propertyIds) ? req.body.propertyIds : undefined;
+        if (role === "owner" && (propertyIds ?? entry.propertyIds ?? []).length === 0) {
+            res.status(400).json({ message: "An owner needs at least one property" });
+            return;
+        }
+
         entry.role = role;
+        if (propertyIds) entry.set("propertyIds", propertyIds);
+        // A demoted owner keeps no stale binding, and a staff member promoted
+        // to owner starts from whatever was just assigned.
+        if (role !== "owner") entry.set("propertyIds", []);
         await entry.save();
 
         // Reflect immediately if they've already registered, rather than
         // waiting for their next login's own re-sync (see authRoute.ts).
-        await User.findOneAndUpdate({ email: entry.email }, { role });
+        await User.findOneAndUpdate(
+            { email: entry.email },
+            { role, propertyIds: entry.propertyIds ?? [] }
+        );
 
         res.json(entry);
     } catch (error) {
         res.status(500).json({ message: "Error updating allowed email" });
+    }
+});
+
+/**
+ * @swagger
+ * /api/admin/allowed-emails/{id}/invite:
+ *  post:
+ *    summary: Issue a fresh single-use invite code for an owner, admin only. Use when the original expired, was lost, or needs to be withdrawn - issuing a new one immediately invalidates the previous code.
+ *    parameters:
+ *      - in: path
+ *        name: id
+ *        required: true
+ *        schema:
+ *          type: string
+ *    responses:
+ *      200:
+ *        description: The new code and its expiry
+ *      400:
+ *        description: Not an owner entry, or that account has already registered
+ *      404:
+ *        description: Allowed email not found
+ *      500:
+ *        description: Error issuing invite code
+ */
+router.post("/allowed-emails/:id/invite", async (req: Request, res: Response) => {
+    try {
+        const entry = await AllowedEmail.findById(req.params.id as string);
+        if (!entry) {
+            res.status(404).json({ message: "Allowed email not found" });
+            return;
+        }
+        if (entry.role !== "owner") {
+            res.status(400).json({ message: "Invite codes are only used for owners" });
+            return;
+        }
+
+        // Once the account exists the code has done its job, and handing out
+        // a new one would be a way to register a second time.
+        const registered = await User.findOne({ email: entry.email });
+        if (registered) {
+            res.status(400).json({ message: "This owner has already registered" });
+            return;
+        }
+
+        entry.inviteCode = generateInviteCode();
+        entry.inviteExpiresAt = inviteExpiry();
+        entry.inviteUsedAt = null;
+        await entry.save();
+
+        res.json({ inviteCode: entry.inviteCode, inviteExpiresAt: entry.inviteExpiresAt });
+    } catch (error) {
+        res.status(500).json({ message: "Error issuing invite code" });
     }
 });
 
