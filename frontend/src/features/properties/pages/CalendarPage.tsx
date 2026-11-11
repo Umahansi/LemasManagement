@@ -373,6 +373,15 @@ const CALENDAR_MIN_HEIGHT = 340
 const CALENDAR_MAX_HEIGHT = 1400
 const COLUMN_MIN_WIDTH = 22
 const COLUMN_MAX_WIDTH = 160
+// Wide enough for a day to read as a day: the date header sits comfortably on
+// two lines and a booking bar shows a usable amount of the guest's name. The
+// month deliberately overflows and scrolls horizontally at this size rather
+// than being squeezed to fit - fitting all 31 columns on screen at once makes
+// every column too narrow to read, and still leaves dead space on the right
+// of a wide monitor. Both are only starting points; the grip on the grid's
+// right edge resizes columns between COLUMN_MIN_WIDTH and COLUMN_MAX_WIDTH.
+const DAY_COLUMN_WIDTH = 70
+const DAY_COLUMN_WIDTH_NARROW = 26
 
 /**
  * A drag-to-resize grip on the grid's right edge - lets the user widen/narrow
@@ -547,7 +556,7 @@ function CalendarPage() {
     const [selectedEvent, setSelectedEvent] = useState<BookingRecord | null>(null)
     const [currentDate, setCurrentDate] = useState(() => new Date())
     const [calendarHeight, setCalendarHeight] = useState(() => (isNarrowViewport() ? 420 : 560))
-    const [columnWidth, setColumnWidth] = useState(() => (isNarrowViewport() ? 26 : 34))
+    const [columnWidth, setColumnWidth] = useState(() => (isNarrowViewport() ? DAY_COLUMN_WIDTH_NARROW : DAY_COLUMN_WIDTH))
     // Not user-draggable (unlike columnWidth/calendarHeight above), so this
     // stays reactive to viewport changes (e.g. rotating the phone) instead of
     // only being read once at mount.
