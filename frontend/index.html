@@ -3,8 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover so the app can paint under the notch/home bar
+         once it runs full-screen from the home screen. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Lemas Management</title>
+
+    <!-- Installable web app. Android reads the manifest; iOS ignores most of
+         it and needs the apple-* tags below to do the same thing. -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+
+    <!-- iOS: an icon with transparency renders on a black square here, which
+         is why apple-touch-icon is the pre-flattened one. -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Lemas" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <script>
       // Applied before React mounts so dark-mode users don't see a flash of
       // the light theme on first paint - kept in sync with ThemeContext's
