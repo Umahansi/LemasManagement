@@ -32,7 +32,22 @@ async function sendToSubscription(sub: PushSubscriptionDoc, payload: PushPayload
     try {
         await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: sub.keys as { p256dh: string; auth: string } },
-            JSON.stringify(payload)
+            JSON.stringify(payload),
+            {
+                // Without this the push goes out at the protocol's default
+                // "normal" urgency, which Android treats as deferrable: once
+                // the screen is off and the phone is in Doze, the message
+                // waits for the next maintenance window instead of arriving,
+                // so it only shows up when the phone is next picked up.
+                // These are arrival and check-in alerts that are worthless
+                // late, which is exactly what "high" is for - it wakes the
+                // device. Apple's push service reads the same header.
+                urgency: "high",
+                // A phone that is off or out of signal should still get the
+                // alert when it comes back, but a day-old "arrives tomorrow"
+                // is just confusing, so let it expire instead.
+                TTL: 12 * 60 * 60,
+            }
         );
         sub.lastSuccessAt = new Date();
         sub.failureCount = 0;
