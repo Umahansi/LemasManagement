@@ -5,7 +5,7 @@ import Property from '../properties/property'
 import Booking from '../bookings/Booking'
 import { findAvailableUnit } from '../properties/availability'
 import { syncIcalBookings } from '../properties/icalSync'
-import { sendPushToAllUsers } from '../notifications/pushService'
+import { notifySyncChanges } from './syncNotifications'
 import ChannelConnection, { CHANNEL_LABELS, recordChannelStatus, type ChannelKey } from './ChannelConnection'
 
 /**
@@ -151,6 +151,7 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     const seen: string[] = []
     let created = 0
     let updated = 0
+    const newStays: { bookingId: unknown; checkIn: Date; checkOut: Date }[] = []
     for (const stay of stays) {
         const icalUid = `${prefix}${isoDay(stay.start)}`
         seen.push(icalUid)
@@ -181,11 +182,7 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
                 ...(notes ? { notes } : {}),
             })
             created++
-            sendPushToAllUsers({
-                title: propertyTitle,
-                body: `New ${label} booking — ${checkIn.toDateString()} to ${checkOut.toDateString()}`,
-                url: `/properties/${conn.propertyId}/bookings/${booking._id}/edit`,
-            }).catch((err) => console.error('[push] send failed', err))
+            newStays.push({ bookingId: booking._id, checkIn, checkOut })
         } catch (err: any) {
             // Two servers syncing the same database can race on the same new
             // stay - the unique (propertyId, icalUid) index makes that a
@@ -208,6 +205,7 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     }
 
     console.log(`[Channel Sync] ${label} (${conn._id}): ${created} created, ${updated} updated, ${removed} removed`)
+    notifySyncChanges({ propertyId: conn.propertyId, propertyTitle, siteLabel: label, created: newStays, cancelled: removed })
     return { eventCount: seen.length }
 }
 

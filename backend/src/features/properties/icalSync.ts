@@ -5,7 +5,7 @@ import Property from './property'
 import Unit from './Unit'
 import Booking from '../bookings/Booking'
 import { findAvailableUnit } from './availability'
-import { sendPushToAllUsers } from '../notifications/pushService'
+import { notifySyncChanges } from '../channels/syncNotifications'
 import { recordChannelStatus } from '../channels/ChannelConnection'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
@@ -97,6 +97,7 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
     let created = 0
     let updated = 0
     const seenUids: string[] = []
+    const newStays: { bookingId: unknown; checkIn: Date; checkOut: Date }[] = []
 
     const events = await ical.async.fromURL(url)
 
@@ -169,15 +170,8 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                     icalUid: event.uid,
                 })
                 created++
-                // Fire-and-forget - safe against spam: this branch only runs
-                // for a genuinely new UID, after the multi-VEVENT de-dupe, the
-                // sync-horizon guard and the self-reflection guard above have
-                // all already run.
-                sendPushToAllUsers({
-                    title: propertyTitle,
-                    body: `Booking.com Guest — ${checkIn.toDateString()} to ${checkOut.toDateString()}`,
-                    url: `/bookings/${newBooking._id}/edit`,
-                }).catch((err) => console.error('[push] send failed', err))
+                // Collected and sent as one combined message per feed below.
+                newStays.push({ bookingId: newBooking._id, checkIn, checkOut })
             }
         } catch (upsertError: any) {
             // Two processes syncing the same shared database at once (e.g. a
@@ -189,6 +183,8 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
             if (upsertError?.code !== 11000) throw upsertError
         }
     }
+
+    notifySyncChanges({ propertyId, propertyTitle, siteLabel: 'Booking.com', created: newStays, cancelled: 0 })
 
     // Status for the Sync calendars page only - doesn't affect the sync.
     await recordChannelStatus(propertyId, unitId, 'booking.com', { ok: true, eventCount: seenUids.length })
