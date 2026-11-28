@@ -3,31 +3,8 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { CheckCircle2, Send } from 'lucide-react'
 import Timeline, { type TimelineStep } from '../../../shared/components/Timeline'
 import type { InvoiceState } from '../../invoices/types/invoice'
-import { format } from 'date-fns'
 
-const formatPrettyDate = (value: string) => format(new Date(value), 'do MMMM yyyy')
-
-const normalizeWhatsAppNumber = (value: string) => value.replace(/\D/g, '')
-
-const buildGuestMessage = (invoice: InvoiceState) =>
-    `Dear ${invoice.guestName}, please find your invoice attached for your booking on ${formatPrettyDate(invoice.checkIn)}.`
-
-const buildInternalMessage = (invoice: InvoiceState) => {
-    const guestPrefix = invoice.guestGender ? `${invoice.guestGender} ` : ''
-
-    return `${invoice.propertyTitle}
-Please refer below details for ${formatPrettyDate(invoice.checkIn)} Arrival.
-
-Guest Name: ${guestPrefix}${invoice.guestName}
-Arrival Date: ${formatPrettyDate(invoice.checkIn)}
-Departure Date: ${formatPrettyDate(invoice.checkOut)}
-Number of Nights: ${invoice.nights}
-Meal Basis: Villa
-Room Type: Whole Bungalow
-Pax count: ${invoice.guests ?? 0} Adults
-Guest Contact: ${invoice.guestPhone}
-Remaining: ${invoice.currencySymbol} ${invoice.balanceDue}`
-}
+import { buildGuestMessage, buildInternalMessage, normalizeWhatsAppNumber } from '../utils/whatsappMessages'
 
 function WhatsAppPage() {
     const { id } = useParams()

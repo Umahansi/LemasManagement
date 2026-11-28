@@ -1,10 +1,10 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import Layout from '../shared/components/layout'
 import PropertyPage from '../features/properties/pages/propertyPage'
 import PropertyDetailLayout from '../features/properties/components/PropertyDetailLayout'
-import PropertyOverviewPage from '../features/properties/pages/PropertyOverviewPage'
 import PropertyIncomePage from '../features/properties/pages/PropertyIncomePage'
 import SyncCalendarsPage from '../features/properties/pages/SyncCalendarsPage'
+import PropertySettingsPage from '../features/properties/pages/PropertySettingsPage'
 import CalendarPage from '../features/properties/pages/CalendarPage'
 import BookingPage from '../features/bookings/pages/BookingPage'
 import BookingFormPage from '../features/bookings/pages/BookingFormPage'
@@ -19,7 +19,6 @@ import NewPropertyPage from '../features/properties/pages/NewPropertyPage'
 import LoginPage from '../features/auth/LoginPage'
 import ProtectedRoute from '../features/auth/ProtectedRoute'
 import AdminUsersPage from '../features/admin/pages/AdminUsersPage'
-import SettingsPage from '../features/settings/pages/SettingsPage'
 import PortalCalendarPage from '../features/portal/pages/PortalCalendarPage'
 
 function App() {
@@ -42,7 +41,7 @@ function App() {
                             <Layout>
                                 <Routes>
                                     <Route path="/" element={<OverviewPage />} />
-                                    <Route path="/settings" element={<SettingsPage />} />
+                                    <Route path="/settings" element={<Navigate to="/" replace />} />
                                     <Route path="/properties" element={<PropertyPage />} />
                                     <Route
                                         path="/properties/new"
@@ -69,7 +68,8 @@ function App() {
                                         }
                                     />
                                     <Route path="/properties/:id" element={<PropertyDetailLayout />}>
-                                        <Route index element={<PropertyOverviewPage />} />
+                                        {/* No separate property page any more - its details are on Overview. */}
+                                        <Route index element={<Navigate to="/" replace />} />
                                         <Route path="bookings" element={<BookingLayout />}>
                                             <Route index element={<BookingListPage />} />
                                         </Route>
@@ -79,8 +79,10 @@ function App() {
                                         <Route path="whatsapp" element={<WhatsAppPage />} />
                                         <Route path="calendar" element={<CalendarPage />} />
                                         <Route path="guests" element={<GuestDetailsPage />} />
-                                        <Route path="income" element={<PropertyIncomePage />} />
+                                        <Route path="finance" element={<PropertyIncomePage />} />
+                                        <Route path="income" element={<Navigate to="../finance" relative="path" replace />} />
                                         <Route path="sync" element={<SyncCalendarsPage />} />
+                                        <Route path="settings" element={<PropertySettingsPage />} />
                                     </Route>
                                     <Route path="/booking" element={<BookingPage />} />
                                     <Route path="/bookings/new" element={<BookingFormPage />} />

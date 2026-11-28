@@ -4,13 +4,16 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
 import { useTheme } from '../ThemeContext'
 import PropertySwitcher from './PropertySwitcher'
+import NotificationBell from './NotificationBell'
 
 const SECTION_TITLES: Record<string, string> = {
     bookings: 'Bookings',
     calendar: 'Calendar',
     guests: 'Guest Details',
-    income: 'Income',
+    income: 'Finance',
+    finance: 'Finance',
     sync: 'Sync calendars',
+    settings: 'Property settings',
     whatsapp: 'WhatsApp',
 }
 
@@ -53,6 +56,7 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
             </div>
             <div className='flex min-w-0 items-center gap-2 sm:gap-1'>
                 <PropertySwitcher />
+                <NotificationBell />
                 <button
                     type="button"
                     onClick={toggleTheme}

@@ -7,7 +7,7 @@ import { useAuth } from '../../features/auth/AuthContext'
 // Sections that exist for every property - switching property keeps you on
 // the same one. Anything deeper (a specific booking's edit/invoice page)
 // belongs to the old property, so it falls back to that section's root.
-const SECTIONS = ['bookings', 'calendar', 'guests', 'income']
+const SECTIONS = ['bookings', 'calendar', 'guests', 'finance', 'income', 'sync', 'settings']
 
 function PropertySwitcher() {
     const { properties, loading, selectedProperty, selectProperty } = useSelectedProperty()
@@ -20,7 +20,8 @@ function PropertySwitcher() {
         setOpen(false)
         selectProperty(id)
         const section = location.pathname.match(/^\/properties\/[^/]+\/([^/]+)/)?.[1]
-        navigate(section && SECTIONS.includes(section) ? `/properties/${id}/${section}` : `/properties/${id}`)
+        // Same section for the new property; otherwise the Overview, which follows the selection.
+        navigate(section && SECTIONS.includes(section) ? `/properties/${id}/${section}` : '/')
     }
 
     const go = (path: string) => {

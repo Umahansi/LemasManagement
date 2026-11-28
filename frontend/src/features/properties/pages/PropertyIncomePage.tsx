@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { CellValueChangedEvent, ColDef, ICellRendererParams } from 'ag-grid-community'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileSpreadsheet, FileText, Loader2 } from 'lucide-react'
+import type { CellValueChangedEvent, ColDef, GridApi, ICellRendererParams } from 'ag-grid-community'
+import { exportGridExcel, exportGridPdf } from '../../../shared/components/dataGrid/exportGrid'
+import GridColumnsButton from '../../../shared/components/dataGrid/GridColumnsButton'
+import { applySavedColumns } from '../../../shared/components/dataGrid/gridColumns'
 import DataGrid from '../../../shared/components/dataGrid/DataGrid'
 import { dateFilterParams, numberFilterParams } from '../../../shared/components/dataGrid/gridTheme'
 import { useOutletContext } from 'react-router-dom'
@@ -15,6 +19,7 @@ type Booking = {
     currency?: string
     totalPrice?: number
     amountLKR?: number | null
+    fnbSale?: number | null
     amountUSD?: number | null
 }
 
@@ -31,6 +36,12 @@ type IncomeRow = {
     usdEditable: boolean
     usd: number | null
     lkr: number | null
+    // F&B sale, in the booking's own currency.
+    fnb: number | null
+    fnbCurrency: string
+    // Received for the stay + F&B, per currency.
+    finalLkr: number
+    finalUsd: number
     isTotal?: boolean
 }
 
@@ -81,8 +92,13 @@ function PropertyIncomePage() {
                 // when amountLKR/amountUSD have never been explicitly set -
                 // keeps existing manual bookings showing their known price
                 // instead of appearing blank just because this is a new field.
-                const lkrDefault = b.amountLKR ?? (b.currency !== 'USD' ? b.totalPrice : undefined)
-                const usdDefault = b.amountUSD ?? (b.currency === 'USD' ? b.totalPrice : undefined)
+                // Only when nothing has been recorded in either currency - once
+                // staff record what was received (e.g. a USD-priced booking paid
+                // in LKR), the booking price must not also count in the other
+                // currency, or the stay is counted twice.
+                const nothingRecorded = b.amountLKR == null && b.amountUSD == null
+                const lkrDefault = b.amountLKR ?? (nothingRecorded && b.currency !== 'USD' ? b.totalPrice : undefined)
+                const usdDefault = b.amountUSD ?? (nothingRecorded && b.currency === 'USD' ? b.totalPrice : undefined)
                 initial[b._id] = {
                     lkr: lkrDefault != null ? String(lkrDefault) : '',
                     usd: usdDefault != null ? String(usdDefault) : '',
@@ -124,20 +140,35 @@ function PropertyIncomePage() {
         let lkr = 0
         let usd = 0
         let nights = 0
+        let fnbLkr = 0
+        let fnbUsd = 0
         for (const b of filtered) {
             const a = amounts[b._id]
             lkr += a?.lkr ? Number(a.lkr) || 0 : 0
             usd += a?.usd ? Number(a.usd) || 0 : 0
             nights += nightsFor(b)
+            if (b.fnbSale) {
+                if (b.currency === 'USD') fnbUsd += b.fnbSale
+                else fnbLkr += b.fnbSale
+            }
         }
-        return { lkr, usd, nights }
+        return { lkr, usd, nights, fnbLkr, fnbUsd, finalLkr: lkr + fnbLkr, finalUsd: usd + fnbUsd }
     }, [filtered, amounts])
+
+    const gridApiRef = useRef<GridApi<IncomeRow> | null>(null)
+    // Same grid handle as state, so the Columns button renders once the grid is ready.
+    const [gridApi, setGridApi] = useState<GridApi<IncomeRow> | null>(null)
+    const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null)
 
     const toNum = (v: string | undefined) => (v ? Number(v) || 0 : null)
     const rows = useMemo<IncomeRow[]>(
         () =>
             filtered.map((b) => {
                 const a = amounts[b._id]
+                const usd = toNum(a?.usd)
+                const lkr = toNum(a?.lkr)
+                const fnb = b.fnbSale ?? null
+                const fnbCurrency = b.currency === 'USD' ? 'USD' : 'LKR'
                 return {
                     _id: b._id,
                     guestName: b.guestName,
@@ -146,8 +177,12 @@ function PropertyIncomePage() {
                     nights: nightsFor(b),
                     source: b.source,
                     usdEditable: b.source?.toLowerCase() === 'booking.com',
-                    usd: toNum(a?.usd),
-                    lkr: toNum(a?.lkr),
+                    usd,
+                    lkr,
+                    fnb,
+                    fnbCurrency,
+                    finalLkr: (lkr ?? 0) + (fnbCurrency === 'LKR' ? (fnb ?? 0) : 0),
+                    finalUsd: (usd ?? 0) + (fnbCurrency === 'USD' ? (fnb ?? 0) : 0),
                 }
             }),
         [filtered, amounts]
@@ -165,6 +200,10 @@ function PropertyIncomePage() {
         usdEditable: false,
         usd: totals.usd,
         lkr: totals.lkr,
+        fnb: null,
+        fnbCurrency: '',
+        finalLkr: totals.finalLkr,
+        finalUsd: totals.finalUsd,
         isTotal: true,
     }
 
@@ -183,8 +222,9 @@ function PropertyIncomePage() {
             if (!data) return null
             if (data.isTotal) return <span className="font-bold tabular-nums text-foreground">{money(cur, data[field] ?? 0)}</span>
             const editable = field === 'lkr' || data.usdEditable
-            if (!editable) return <span className="text-muted-foreground/60">—</span>
             const text = money(cur, data[field])
+            // Not editable here, but if it holds an amount it's in the total - show it.
+            if (!editable) return text ? <span className="tabular-nums text-muted-foreground">{text}</span> : <span className="text-muted-foreground/60">—</span>
             return (
                 <span
                     className="flex h-9 w-full items-center justify-end rounded-md border border-dashed border-input px-2 tabular-nums hover:border-primary hover:bg-accent/40"
@@ -200,8 +240,8 @@ function PropertyIncomePage() {
             colId: 'guest',
             headerName: 'Guest',
             field: 'guestName',
-            flex: 1.5,
-            minWidth: 170,
+            flex: 1.3,
+            minWidth: 150,
             cellRenderer: ({ data, value }: ICellRendererParams<IncomeRow>) => (
                 <span className={data?.isTotal ? 'font-bold text-foreground' : 'font-medium text-foreground'}>{value}</span>
             ),
@@ -213,8 +253,8 @@ function PropertyIncomePage() {
             filter: 'agDateColumnFilter',
             filterParams: dateFilterParams,
             sort: 'asc',
-            minWidth: 130,
-            flex: 1,
+            minWidth: 150,
+            flex: 0.9,
             valueFormatter: (p) => fmtDay(p.value),
         },
         {
@@ -223,8 +263,8 @@ function PropertyIncomePage() {
             field: 'checkOut',
             filter: 'agDateColumnFilter',
             filterParams: dateFilterParams,
-            minWidth: 130,
-            flex: 1,
+            minWidth: 150,
+            flex: 0.9,
             valueFormatter: (p) => fmtDay(p.value),
         },
         {
@@ -234,10 +274,10 @@ function PropertyIncomePage() {
             filter: 'agNumberColumnFilter',
             filterParams: numberFilterParams,
             type: 'rightAligned',
-            width: 125,
+            width: 110,
             cellClassRules: { 'font-bold': (p) => Boolean(p.data?.isTotal) },
         },
-        { colId: 'source', headerName: 'Source', field: 'source', width: 140 },
+        { colId: 'source', headerName: 'Source', field: 'source', width: 125 },
         {
             colId: 'usd',
             headerName: 'Amount USD',
@@ -267,7 +307,80 @@ function PropertyIncomePage() {
             cellEditorParams: { min: 0, precision: 2 },
             cellRenderer: amountCell('LKR', 'lkr'),
         },
+        {
+            colId: 'fnb',
+            headerName: 'F&B',
+            valueGetter: (p) => (p.data?.isTotal ? null : (p.data?.fnb ?? null)),
+            valueFormatter: (p) => (p.value == null ? '' : `${p.data?.fnbCurrency} ${Number(p.value).toLocaleString(undefined, { maximumFractionDigits: 2 })}`),
+            filter: 'agNumberColumnFilter',
+            filterParams: numberFilterParams,
+            type: 'rightAligned',
+            minWidth: 130,
+            flex: 0.8,
+            headerTooltip: 'Food & beverage sale, from the booking',
+            cellRenderer: ({ data, valueFormatted }: ICellRendererParams<IncomeRow>) =>
+                data?.isTotal ? (
+                    <span className="font-bold tabular-nums text-foreground">
+                        {[totals.fnbLkr ? money('LKR', totals.fnbLkr) : null, totals.fnbUsd ? money('USD', totals.fnbUsd) : null].filter(Boolean).join(' · ') || '—'}
+                    </span>
+                ) : valueFormatted ? (
+                    <span className="tabular-nums">{valueFormatted}</span>
+                ) : (
+                    <span className="text-muted-foreground/60">—</span>
+                ),
+        },
+        {
+            colId: 'finalLkr',
+            headerName: 'Final LKR',
+            field: 'finalLkr',
+            filter: 'agNumberColumnFilter',
+            filterParams: numberFilterParams,
+            type: 'rightAligned',
+            minWidth: 140,
+            flex: 1,
+            headerTooltip: 'Amount received (LKR) + F&B (LKR)',
+            cellRenderer: ({ data }: ICellRendererParams<IncomeRow>) =>
+                data ? <span className={`tabular-nums ${data.isTotal ? 'font-bold' : 'font-semibold'} text-foreground`}>{data.finalLkr ? money('LKR', data.finalLkr) : '—'}</span> : null,
+        },
+        {
+            colId: 'finalUsd',
+            headerName: 'Final USD',
+            field: 'finalUsd',
+            filter: 'agNumberColumnFilter',
+            filterParams: numberFilterParams,
+            type: 'rightAligned',
+            minWidth: 130,
+            flex: 0.9,
+            headerTooltip: 'Amount received (USD) + F&B (USD)',
+            cellRenderer: ({ data }: ICellRendererParams<IncomeRow>) =>
+                data ? <span className={`tabular-nums ${data.isTotal ? 'font-bold' : 'font-semibold'} text-foreground`}>{data.finalUsd ? money('USD', data.finalUsd) : '—'}</span> : null,
+        },
     ]
+
+    // e.g. "November 2026", "2026" or "1 Nov 2026 – 31 Dec 2026" - printed under the report title.
+    const periodLabel =
+        mode === 'month'
+            ? new Date(`${selectedMonth}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+            : mode === 'year'
+              ? String(selectedYear)
+              : `${rangeStart ? new Date(`${rangeStart}T00:00:00`).toLocaleDateString() : '…'} – ${rangeEnd ? new Date(`${rangeEnd}T00:00:00`).toLocaleDateString() : '…'}`
+
+    // Exactly what the grid shows: visible columns, rows after filters/sorting, and the totals row.
+    const runExport = async (kind: 'excel' | 'pdf') => {
+        const api = gridApiRef.current
+        if (!api) return
+        setExporting(kind)
+        try {
+            const title = `${property?.title ?? 'Property'} - Finance`
+            const subtitle = `${periodLabel}${api.isColumnFilterPresent() ? ' · column filters applied' : ''}`
+            if (kind === 'excel') await exportGridExcel(api, title, subtitle)
+            else await exportGridPdf(api, title, subtitle)
+        } catch (err) {
+            console.error('Finance export failed', err)
+        } finally {
+            setExporting(null)
+        }
+    }
 
     const rangeInput = 'h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring/20'
 
@@ -312,16 +425,30 @@ function PropertyIncomePage() {
                 )}
 
                 <div className="ml-auto flex flex-wrap items-center gap-2">
-                    <span className="rounded-md bg-secondary px-3 py-2 text-sm font-semibold tabular-nums text-secondary-foreground">
-                        LKR {totals.lkr.toLocaleString()}
-                    </span>
-                    <span className="rounded-md bg-gold-soft px-3 py-2 text-sm font-semibold tabular-nums text-gold">USD {totals.usd.toLocaleString()}</span>
-                    <span className="rounded-md bg-muted px-3 py-2 text-sm font-medium tabular-nums text-muted-foreground">{totals.nights} nights</span>
+                    <GridColumnsButton api={gridApi} storageKey="finance" lockedColIds={['guest']} />
+                    <button
+                        type="button"
+                        onClick={() => runExport('excel')}
+                        disabled={exporting !== null || rows.length === 0}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                        {exporting === 'excel' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 text-emerald-600" />}
+                        Excel
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => runExport('pdf')}
+                        disabled={exporting !== null || rows.length === 0}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                        {exporting === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4 text-red-600" />}
+                        PDF
+                    </button>
                 </div>
             </div>
 
             <p className="shrink-0 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:px-5">
-                Click an amount to record what was actually received - it saves when you press Enter or click away. Income is counted by check-in date.
+                Click an amount to record what was actually received - it saves when you press Enter or click away. Counted by check-in date. Use Columns to choose what's shown - Excel / PDF export exactly what the table shows.
             </p>
 
             <div className="min-h-0 flex-1">
@@ -329,6 +456,11 @@ function PropertyIncomePage() {
                     rows={rows}
                     columns={columns}
                     getRowId={(r) => r._id}
+                    onGridReady={(api) => {
+                        applySavedColumns(api, 'finance', ['guest'])
+                        gridApiRef.current = api
+                        setGridApi(api)
+                    }}
                     gridProps={{
                         pinnedBottomRowData: [totalRow],
                         singleClickEdit: true,

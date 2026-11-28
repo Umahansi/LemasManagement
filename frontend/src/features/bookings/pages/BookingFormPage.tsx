@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { CalendarClock, Users, CalendarDays, Lock, Trash2 } from 'lucide-react';
-import { createBooking, createGroupBooking, deleteBooking, getBooking, getBookingGroup, getBookings, updateBooking, updateGroupBooking } from '../services/bookingService';
+import { BedDouble, Check, Minus, Plus, Trash2, X } from 'lucide-react';
+import { createBooking, createGroupBooking, deleteBooking, getBooking, getBookingGroup, updateBooking, updateGroupBooking } from '../services/bookingService';
 import { getProperties } from '../../properties/services/propertyService';
 import { getUnits, type Unit } from '../../properties/services/unitService';
 import CountryPhoneField from '../components/CountryPhoneField';
@@ -11,8 +11,9 @@ import { useGuestDirectory } from '../../guests/hooks/useGuestDirectory';
 import type { GuestRow } from '../../guests/utils/guestDirectory';
 import { countries, DEFAULT_COUNTRY_CODE } from '../../../shared/constants/countries';
 import { currencies, DEFAULT_CURRENCY_CODE } from '../constants/currencies';
-import Timeline, { type TimelineStep } from '../../../shared/components/Timeline';
 import InvoiceHistoryCard from '../../invoices/components/InvoiceHistoryCard';
+import BookingActions from '../components/BookingActions';
+import type { InvoiceState } from '../../invoices/types/invoice';
 
 type Property = {
     _id: string;
@@ -26,16 +27,6 @@ type Property = {
 };
 
 const MEAL_TYPES = ['BB', 'HB', 'FB'] as const;
-
-type Booking = {
-    _id: string;
-    propertyId: string;
-    guestName: string;
-    checkIn: string;
-    checkOut: string;
-    source: string;
-    status: string;
-};
 
 const initialForm = {
     propertyId: '',
@@ -59,16 +50,39 @@ const initialForm = {
     notes: '',
 };
 
-const statusStyles: Record<string, string> = {
-    Confirmed: 'bg-emerald-50 text-emerald-700',
-    Pending: 'bg-amber-50 text-amber-700',
-    Cancelled: 'bg-red-50 text-red-700',
+const SOURCES = ['Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda', 'Walk-in'];
+
+const fmtDay = (value: string) =>
+    value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
+
+// A titled block of the booking form (gold bar + heading). Module level, not
+// inside the form, so typing doesn't remount the fields and drop focus.
+function Section({ title, extra, children }: { title: string; extra?: React.ReactNode; children: React.ReactNode }) {
+    return (
+        <section className="border-b border-border py-3 last:border-b-0">
+            <div className="mb-2 flex items-baseline gap-2">
+                <span className="h-3.5 w-1 self-center rounded-full bg-gold" aria-hidden />
+                <h3 className="text-xs font-bold uppercase tracking-wide text-foreground">{title}</h3>
+                {extra}
+            </div>
+            {children}
+        </section>
+    );
+}
+
+export type BookingFormProps = {
+    // 'modal' = opened over the calendar; 'page' = its own route.
+    variant?: 'page' | 'modal';
+    propertyId?: string;
+    bookingId?: string;
+    prefill?: { checkIn?: string; checkOut?: string; unitId?: string };
+    onClose?: () => void;
+    // A booking was created, updated or deleted - e.g. the calendar refreshes.
+    onChanged?: () => void;
 };
 
-const formatDate = (value: string) =>
-    new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date(value));
-
-function BookingFormPage() {
+function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, bookingId: bookingIdProp, prefill, onClose, onChanged }: BookingFormProps = {}) {
+    const isModal = variant === 'modal';
     const [properties, setProperties] = useState<Property[]>([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -77,17 +91,29 @@ function BookingFormPage() {
     const [searchParams] = useSearchParams();
     const [form, setForm] = useState(() => ({
         ...initialForm,
-        checkIn: searchParams.get('checkIn') ?? '',
-        checkOut: searchParams.get('checkOut') ?? '',
+        checkIn: prefill?.checkIn ?? searchParams.get('checkIn') ?? '',
+        checkOut: prefill?.checkOut ?? searchParams.get('checkOut') ?? '',
     }));
-    const prefillUnitIdRef = useRef<string | null>(searchParams.get('unitId'));
+    const prefillUnitIdRef = useRef<string | null>(prefill?.unitId ?? searchParams.get('unitId'));
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-    const [existingBookings, setExistingBookings] = useState<Booking[]>([]);
-    const [bookingsLoading, setBookingsLoading] = useState(false);
     const [units, setUnits] = useState<Unit[]>([]);
     const [unitsLoading, setUnitsLoading] = useState(false);
     const navigate = useNavigate();
-    const { id, bookingId } = useParams();
+    const params = useParams();
+    const id = propertyIdProp ?? params.id;
+    // State, not just the route: after creating a booking the form stays open
+    // on it (now in edit mode) so the invoice/WhatsApp actions can be used.
+    const [bookingId, setBookingId] = useState<string | undefined>(bookingIdProp ?? params.bookingId);
+    const routeBookingId = bookingIdProp ?? params.bookingId;
+    const [lastRouteBookingId, setLastRouteBookingId] = useState(routeBookingId);
+    if (routeBookingId !== lastRouteBookingId) {
+        setLastRouteBookingId(routeBookingId);
+        setBookingId(routeBookingId);
+    }
+    // A booking we just saved - its data is already in the form, so skip refetching it.
+    const skipReloadRef = useRef<string | null>(null);
+    // Unsaved edits since the booking was loaded or last saved.
+    const [dirty, setDirty] = useState(false);
     const isPropertyLocked = Boolean(id);
     const isEditMode = Boolean(bookingId);
     // While an existing booking's unitId is being restored, holds that value
@@ -130,6 +156,10 @@ function BookingFormPage() {
 
     useEffect(() => {
         if (!bookingId) return;
+        if (skipReloadRef.current === bookingId) {
+            skipReloadRef.current = null;
+            return;
+        }
         let cancelled = false;
 
         const loadBooking = async () => {
@@ -191,6 +221,7 @@ function BookingFormPage() {
                 setPendingUnitId(booking.unitId ?? '');
             }
             setBookingLoading(false);
+            setDirty(false);
         };
 
         loadBooking();
@@ -230,21 +261,6 @@ function BookingFormPage() {
     }, [form.guestCountry]);
 
     const relevantPropertyId = id ?? form.propertyId;
-
-    useEffect(() => {
-        const loadBookings = async () => {
-            if (!relevantPropertyId) {
-                setExistingBookings([]);
-                return;
-            }
-            setBookingsLoading(true);
-            const data = await getBookings(relevantPropertyId);
-            setExistingBookings(data);
-            setBookingsLoading(false);
-        };
-
-        loadBookings();
-    }, [relevantPropertyId]);
 
     useEffect(() => {
         // Clear any unit selected for a previously-chosen property so a stale
@@ -303,11 +319,6 @@ function BookingFormPage() {
         prefillUnitIdRef.current = null;
         setForm((prev) => ({ ...prev, unitId }));
     }, [units, isEditMode]);
-
-    const sortedBookings = useMemo(
-        () => [...existingBookings].sort((a, b) => new Date(a.checkIn).getTime() - new Date(b.checkIn).getTime()),
-        [existingBookings]
-    );
 
     const selectedProperty = useMemo(
         () => properties.find((p) => p._id === form.propertyId),
@@ -435,14 +446,9 @@ function BookingFormPage() {
 
     const isAdvanceUnlocked = form.status === 'Confirmed';
 
-    const timelineSteps: TimelineStep[] = [
-        { label: isEditMode ? 'Edit Booking' : 'Create Booking', subLabel: 'In Progress', state: 'current' },
-        { label: form.status === 'Confirmed' ? 'Create Invoice' : 'Create Proforma Invoice', state: 'upcoming' },
-        { label: 'Send to WhatsApp', state: 'upcoming' },
-    ];
-
     const handleChange = (field: keyof typeof initialForm, value: string) => {
         setForm((prev) => ({ ...prev, [field]: value }));
+        setDirty(true);
     };
 
     // A previous guest picked from the name suggestions - reuse their details.
@@ -458,9 +464,11 @@ function BookingFormPage() {
             guestCountry: country?.code ?? prev.guestCountry,
             guestPhone: local || prev.guestPhone,
         }));
+        setDirty(true);
     };
 
     const toggleUnitSelection = (unit: Unit) => {
+        setDirty(true);
         setSelectedUnitPrices((prev) => {
             if (prev[unit._id] !== undefined) {
                 const next = { ...prev };
@@ -473,31 +481,80 @@ function BookingFormPage() {
     };
 
     const updateUnitPrice = (unitId: string, value: string) => {
+        setDirty(true);
         setSelectedUnitPrices((prev) => (prev[unitId] === undefined ? prev : { ...prev, [unitId]: value }));
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const fullGuestPhone = (() => {
+        const dialCode = countries.find((c) => c.code === form.guestCountry)?.dialCode ?? '';
+        return form.guestPhone ? `${dialCode} ${form.guestPhone}` : form.guestPhone;
+    })();
+    const advancePaymentValue = isAdvanceUnlocked && form.advancePayment ? Number(form.advancePayment) : undefined;
+    const advancePaymentDateValue = isAdvanceUnlocked && form.advancePaymentDate ? form.advancePaymentDate : undefined;
+    const effectiveMealType = selectedProperty?.mealPlanEnabled ? (form.mealType || undefined) : undefined;
+    const selectedUnit = units.find((u) => u._id === form.unitId) ?? (activeUnits.length === 1 ? activeUnits[0] : undefined);
+
+    // Everything the invoice and WhatsApp messages need, from the saved booking.
+    const buildInvoiceState = (): InvoiceState => {
+        const base = {
+            propertyId: form.propertyId,
+            guestName: form.guestName,
+            guestEmail: form.guestEmail,
+            guestPhone: fullGuestPhone,
+            guests: form.guests ? Number(form.guests) : 0,
+            propertyTitle: selectedProperty?.title ?? '',
+            checkIn: form.checkIn,
+            checkOut: form.checkOut,
+            nights,
+            mealType: effectiveMealType,
+            currency: form.currency,
+            currencySymbol,
+            advancePayment: advancePaymentValue ?? 0,
+            advancePaymentDate: advancePaymentDateValue ?? '',
+            balanceDue,
+            status: form.status,
+            notes: form.notes,
+        };
+        if (isMultiUnit) {
+            return {
+                ...base,
+                unitName: multiUnitLineItems.map((i) => i.unitName).join(', '),
+                pricePerNight: 0,
+                subtotal: multiUnitSubtotal,
+                lineItems: multiUnitLineItems.map(({ unitName, pricePerNight, nights: n, rowTotal }) => ({ unitName, pricePerNight, nights: n, rowTotal })),
+                groupBookingIds: editingGroupBookingIds,
+            };
+        }
+        return {
+            ...base,
+            unitId: form.unitId,
+            unitName: selectedUnit?.name ?? '',
+            // Combined room rate + meal supplement - the invoice shows one
+            // per-night figure (e.g. 35,000 + 3,000 HB supplement = 38,000).
+            pricePerNight: (Number(form.pricePerNight) || 0) + mealSupplementPerNight,
+            subtotal,
+        };
+    };
+
+    const handleSubmit = async (e?: React.FormEvent) => {
+        e?.preventDefault();
 
         if (isMultiUnit) {
             if (!form.propertyId || multiUnitLineItems.length < 2 || !form.guestName || !form.checkIn || !form.checkOut) {
-                setMessage({ type: 'error', text: 'Please fill in all required fields and select at least 2 units.' });
+                setMessage({ type: 'error', text: 'Please fill in all required fields and select at least 2 rooms.' });
                 return;
             }
         } else if (!form.propertyId || (unitsRequired && !form.unitId) || !form.guestName || !form.checkIn || !form.checkOut) {
-            setMessage({ type: 'error', text: 'Please fill in all required fields, including a unit.' });
+            setMessage({ type: 'error', text: 'Please fill in the guest name, dates and room.' });
+            return;
+        }
+        if (nights < 1) {
+            setMessage({ type: 'error', text: 'Check-out must be after check-in.' });
             return;
         }
 
         setSubmitting(true);
         setMessage(null);
-
-        const dialCode = countries.find((c) => c.code === form.guestCountry)?.dialCode ?? '';
-        const fullGuestPhone = form.guestPhone ? `${dialCode} ${form.guestPhone}` : form.guestPhone;
-        const advancePaymentValue = isAdvanceUnlocked && form.advancePayment ? Number(form.advancePayment) : undefined;
-        const advancePaymentDateValue = isAdvanceUnlocked && form.advancePaymentDate ? form.advancePaymentDate : undefined;
-        const selectedUnitName = units.find((u) => u._id === form.unitId)?.name ?? '';
-        const effectiveMealType = selectedProperty?.mealPlanEnabled ? (form.mealType || undefined) : undefined;
 
         const payload = {
             propertyId: form.propertyId,
@@ -522,30 +579,14 @@ function BookingFormPage() {
             totalPrice: subtotal,
         };
 
-        const invoiceState = {
-            propertyId: form.propertyId,
-            unitId: form.unitId,
-            unitName: selectedUnitName,
-            guestName: form.guestName,
-            guestEmail: form.guestEmail,
-            guestPhone: fullGuestPhone,
-            guests: form.guests ? Number(form.guests) : 0,
-            propertyTitle: selectedProperty?.title ?? '',
-            checkIn: form.checkIn,
-            checkOut: form.checkOut,
-            nights,
-            // Combined room rate + meal supplement - the invoice shows one
-            // per-night figure (e.g. 35,000 + 3,000 HB supplement = 38,000).
-            pricePerNight: (Number(form.pricePerNight) || 0) + mealSupplementPerNight,
-            mealType: effectiveMealType,
-            currency: form.currency,
-            currencySymbol,
-            subtotal,
-            advancePayment: advancePaymentValue ?? 0,
-            advancePaymentDate: advancePaymentDateValue ?? '',
-            balanceDue,
-            status: form.status,
-            notes: form.notes,
+        // A brand-new booking: keep the form open on it (edit mode) so the
+        // invoice/WhatsApp actions appear, without refetching what's on screen.
+        const openSaved = (newId: string) => {
+            skipReloadRef.current = newId;
+            setBookingId(newId);
+            if (!isModal) {
+                navigate(id ? `/properties/${id}/bookings/${newId}/edit` : `/bookings/${newId}/edit`, { replace: true });
+            }
         };
 
         try {
@@ -575,91 +616,31 @@ function BookingFormPage() {
                     })),
                 };
 
-                const buildGroupInvoiceState = (groupBookingIds: string[]) => ({
-                    propertyId: form.propertyId,
-                    unitName: multiUnitLineItems.map((i) => i.unitName).join(', '),
-                    guestName: form.guestName,
-                    guestEmail: form.guestEmail,
-                    guestPhone: fullGuestPhone,
-                    guests: form.guests ? Number(form.guests) : 0,
-                    propertyTitle: selectedProperty?.title ?? '',
-                    checkIn: form.checkIn,
-                    checkOut: form.checkOut,
-                    nights,
-                    pricePerNight: 0,
-                    mealType: effectiveMealType,
-                    currency: form.currency,
-                    currencySymbol,
-                    subtotal: multiUnitSubtotal,
-                    advancePayment: advancePaymentValue ?? 0,
-                    advancePaymentDate: advancePaymentDateValue ?? '',
-                    balanceDue,
-                    status: form.status,
-                    notes: form.notes,
-                    lineItems: multiUnitLineItems.map(({ unitName, pricePerNight, nights: n, rowTotal }) => ({
-                        unitName, pricePerNight, nights: n, rowTotal,
-                    })),
-                    groupBookingIds,
-                });
-
                 if (isEditMode && editingGroupId) {
-                    const { bookings: updatedBookings } = await updateGroupBooking(editingGroupId, groupPayload);
-                    const firstBookingId = updatedBookings[0]?._id ?? bookingId;
-
-                    const wantsNewInvoice = window.confirm(
-                        'Booking updated. Create a new invoice reflecting these changes?'
-                    );
-                    if (wantsNewInvoice) {
-                        const invoicePath = id
-                            ? `/properties/${id}/bookings/${firstBookingId}/invoice`
-                            : `/bookings/${firstBookingId}/invoice`;
-                        navigate(invoicePath, {
-                            state: buildGroupInvoiceState(updatedBookings.map((b: { _id: string }) => b._id)),
-                        });
-                    } else {
-                        navigate(id ? `/properties/${id}/bookings` : '/bookings');
-                    }
-                    return;
-                }
-
-                const { bookings: createdBookings } = await createGroupBooking(groupPayload);
-                const firstBookingId = createdBookings[0]?._id;
-                const invoicePath = id
-                    ? `/properties/${id}/bookings/${firstBookingId}/invoice`
-                    : `/bookings/${firstBookingId}/invoice`;
-                navigate(invoicePath, {
-                    state: buildGroupInvoiceState(createdBookings.map((b: { _id: string }) => b._id)),
-                });
-                return;
-            }
-
-            if (isEditMode && bookingId) {
-                await updateBooking(bookingId, payload);
-
-                const wantsNewInvoice = window.confirm(
-                    'Booking updated. Create a new invoice reflecting these changes?'
-                );
-                if (wantsNewInvoice) {
-                    const invoicePath = id
-                        ? `/properties/${id}/bookings/${bookingId}/invoice`
-                        : `/bookings/${bookingId}/invoice`;
-                    navigate(invoicePath, { state: invoiceState });
+                    const { bookings: updated } = await updateGroupBooking(editingGroupId, groupPayload);
+                    setEditingGroupBookingIds(updated.map((b: { _id: string }) => b._id));
                 } else {
-                    navigate(id ? `/properties/${id}/bookings` : '/bookings');
+                    const { bookings: created } = await createGroupBooking(groupPayload);
+                    setEditingGroupId(created[0]?.groupId ?? null);
+                    setEditingGroupBookingIds(created.map((b: { _id: string }) => b._id));
+                    if (created[0]?._id) openSaved(created[0]._id);
                 }
-                return;
+            } else if (isEditMode && bookingId) {
+                await updateBooking(bookingId, payload);
+            } else {
+                const created = await createBooking(payload);
+                openSaved(created._id);
             }
 
-            const createdBooking = await createBooking(payload);
-
-            const invoicePath = id
-                ? `/properties/${id}/bookings/${createdBooking._id}/invoice`
-                : `/bookings/${createdBooking._id}/invoice`;
-
-            navigate(invoicePath, { state: invoiceState });
+            setDirty(false);
+            setMessage({
+                type: 'success',
+                text: isEditMode ? 'Changes saved.' : 'Booking created - you can now send the invoice and WhatsApp message.',
+            });
+            onChanged?.();
         } catch (error) {
             if (axios.isAxiosError(error) && error.response?.status === 409) {
-                setMessage({ type: 'error', text: error.response.data?.message ?? 'This unit is already booked for those dates.' });
+                setMessage({ type: 'error', text: error.response.data?.message ?? 'This room is already booked for those dates.' });
             } else {
                 setMessage({ type: 'error', text: `Error ${isEditMode ? 'updating' : 'creating'} booking. Please try again.` });
             }
@@ -668,317 +649,313 @@ function BookingFormPage() {
         }
     };
 
+    const close = () => {
+        if (isModal) onClose?.();
+        else navigate(id ? `/properties/${id}/bookings` : '/bookings');
+    };
+
     const handleDelete = async () => {
         if (!bookingId) return;
         const isGroup = editingGroupId && editingGroupBookingIds.length > 1;
         const confirmMessage = isGroup
-            ? `Delete this booking? It covers ${editingGroupBookingIds.length} units, all will be removed. This cannot be undone.`
+            ? `Delete this booking? It covers ${editingGroupBookingIds.length} rooms, all will be removed. This cannot be undone.`
             : 'Delete this booking? This cannot be undone.';
         if (!window.confirm(confirmMessage)) return;
 
         setDeleting(true);
         try {
             if (isGroup) {
-                await Promise.all(editingGroupBookingIds.map((id) => deleteBooking(id)));
+                await Promise.all(editingGroupBookingIds.map((bid) => deleteBooking(bid)));
             } else {
                 await deleteBooking(bookingId);
             }
-            navigate(id ? `/properties/${id}/bookings` : '/bookings');
-        } catch (error) {
+            onChanged?.();
+            close();
+        } catch {
             setMessage({ type: 'error', text: 'Error deleting booking. Please try again.' });
             setDeleting(false);
         }
     };
 
-    if (loading || bookingLoading) return <div className="p-4 text-muted-foreground">Loading bookings...</div>;
+    // Enter = next field, Ctrl/Cmd+Enter = save, Esc = close.
+    const formRef = useRef<HTMLFormElement>(null);
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+        if (e.defaultPrevented) return;
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            close();
+            return;
+        }
+        if (e.key !== 'Enter') return;
+        if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            handleSubmit();
+            return;
+        }
+        const target = e.target as HTMLElement;
+        if (target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
+        e.preventDefault();
+        const fields = [...(formRef.current?.querySelectorAll<HTMLElement>('input:not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled])') ?? [])].filter(
+            (el) => el.offsetParent !== null
+        );
+        const next = fields[fields.indexOf(target) + 1];
+        next?.focus();
+    };
 
-    return (
-        <div className="bg-card px-4 py-3 space-y-6 w-full sm:px-6">
-            <Timeline steps={timelineSteps} />
+    const [historyKey, setHistoryKey] = useState(0);
 
-            {message && (
-                <div
-                    className={[
-                        'border px-4 py-3 text-sm',
-                        message.type === 'success'
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                            : 'border-red-200 bg-red-50 text-red-700',
-                    ].join(' ')}
-                >
-                    {message.text}
+    const field =
+        'h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground';
+    const label = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground';
+
+    const money = (v: number) => `${form.currency} ${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const roomBadge = isMultiUnit
+        ? { title: `${multiUnitLineItems.length || 0} rooms`, sub: 'Group booking' }
+        : selectedUnit
+          ? { title: selectedUnit.name, sub: selectedUnit.type ?? selectedProperty?.title ?? '' }
+          : { title: selectedProperty?.title ?? 'Booking', sub: selectedProperty?.type ?? '' };
+    const guestsCount = Number(form.guests) || 0;
+    const setGuests = (n: number) => handleChange('guests', n > 0 ? String(n) : '');
+
+    const wrap = (content: React.ReactNode) =>
+        isModal ? (
+            // Scrolls as a whole; the inner min-h-full box centres the card when
+            // it fits and lets it start at the top when it's taller than the screen.
+            <div className="fixed inset-0 z-[80] overflow-y-auto bg-black/45 backdrop-blur-[1px]">
+                <div className="flex min-h-full items-center justify-center p-3 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+                    <div className="w-full max-w-5xl overflow-hidden rounded-xl border border-border bg-card shadow-2xl">{content}</div>
                 </div>
-            )}
+            </div>
+        ) : (
+            <div className="h-full overflow-y-auto bg-card">{content}</div>
+        );
 
-            <div className="flex flex-col xl:flex-row gap-6 w-full">
-                <form onSubmit={handleSubmit} className="flex-1 min-w-0 border border-border p-6 space-y-4">
-                    <div className="space-y-1">
-                        <label className="text-sm font-medium text-foreground">Property</label>
-                        {isPropertyLocked ? (
-                            <div className="flex items-center gap-2 w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
-                                <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                                {selectedProperty?.title ?? 'Loading property...'}
-                            </div>
-                        ) : (
-                            <select
-                                value={form.propertyId}
-                                onChange={(e) => handleChange('propertyId', e.target.value)}
-                                required
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            >
-                                <option value="">Select a property</option>
-                                {properties.map((p) => (
-                                    <option key={p._id} value={p._id}>{p.title}</option>
-                                ))}
-                            </select>
-                        )}
+    if (loading || bookingLoading) {
+        return wrap(<div className="p-8 text-sm text-muted-foreground">Loading booking…</div>);
+    }
+
+    return wrap(
+        <form ref={formRef} onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
+            {/* Header */}
+            <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5 sm:px-5">
+                <div className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-1.5">
+                    <BedDouble className="h-4 w-4 text-secondary-foreground" />
+                    <div className="leading-tight">
+                        <p className="text-sm font-bold text-secondary-foreground">{roomBadge.title}</p>
+                        {roomBadge.sub && <p className="text-[10px] font-semibold uppercase tracking-wide text-secondary-foreground/70">{roomBadge.sub}</p>}
                     </div>
+                </div>
+                <div className="min-w-0">
+                    <h2 className="text-base font-bold text-foreground">{isEditMode ? 'Edit booking' : 'New booking'}</h2>
+                    <p className="text-xs font-medium text-primary">
+                        {isEditMode ? form.guestName || 'Reservation' : 'Quick reservation'} · {fmtDay(form.checkIn)}
+                    </p>
+                </div>
+                <div className="ml-auto hidden items-center gap-3 text-xs text-muted-foreground lg:flex">
+                    <span><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-semibold text-foreground">Enter</kbd> next box</span>
+                    <span><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-semibold text-foreground">Ctrl</kbd>+<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-semibold text-foreground">Enter</kbd> save</span>
+                    <span><kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-semibold text-foreground">Esc</kbd> close</span>
+                </div>
+                <button type="button" onClick={close} aria-label="Close" className="ml-auto flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground lg:ml-0">
+                    <X className="h-4 w-4" />
+                </button>
+            </div>
 
-                    {unitsRequired && !isEditMode && (
-                        <label className="flex items-center gap-2 text-sm text-foreground">
-                            <input
-                                type="checkbox"
-                                checked={isMultiUnit}
-                                onChange={(e) => {
-                                    setIsMultiUnit(e.target.checked);
-                                    setSelectedUnitPrices({});
-                                }}
-                                className="h-4 w-4 rounded border-input"
-                            />
-                            This guest is booking multiple units
-                        </label>
-                    )}
-
-                    {unitsRequired && isMultiUnit && (
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Units * (combined into one invoice)</label>
-                            <div className="divide-y divide-border rounded-lg border border-input">
-                                {activeUnits.map((unit) => {
-                                    const checked = selectedUnitPrices[unit._id] !== undefined;
-                                    return (
-                                        <div key={unit._id} className="flex items-center gap-3 px-3 py-2">
-                                            <input
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={() => toggleUnitSelection(unit)}
-                                                className="h-4 w-4 shrink-0 rounded border-input"
-                                            />
-                                            <span className="flex-1 text-sm text-foreground">{unit.name}</span>
-                                            {checked && (
-                                                <div className="flex shrink-0 items-center rounded-lg border border-input">
-                                                    <span className="rounded-l-lg border-r border-input bg-muted px-2 py-1.5 text-xs text-muted-foreground">
-                                                        {form.currency}
-                                                    </span>
-                                                    <input
-                                                        type="number"
-                                                        min={0}
-                                                        step="0.01"
-                                                        value={selectedUnitPrices[unit._id]}
-                                                        onChange={(e) => updateUnitPrice(unit._id, e.target.value)}
-                                                        className="w-24 rounded-r-lg px-2 py-1.5 text-sm text-foreground outline-none"
-                                                    />
-                                                </div>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                            <p className="text-xs text-muted-foreground">
-                                {multiUnitLineItems.length} unit{multiUnitLineItems.length === 1 ? '' : 's'} selected - pick at least 2.
-                            </p>
+            <div className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
+                {/* Left: details */}
+                <div className="px-4 sm:px-5">
+                    {message && (
+                        <div
+                            className={`mt-3 rounded-md border px-3 py-2 text-sm ${
+                                message.type === 'success'
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300'
+                            }`}
+                        >
+                            {message.text}
                         </div>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        {unitsRequired && !isMultiUnit && (
-                            <div className="space-y-1">
-                                <label className="text-sm font-medium text-foreground">Unit *</label>
-                                <select
-                                    value={form.unitId}
-                                    onChange={(e) => handleChange('unitId', e.target.value)}
+                    <Section title="Stay" extra={<span className="text-sm font-semibold text-primary">· {nights} {nights === 1 ? 'night' : 'nights'}</span>}>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div>
+                                <label className={label}>Check-in</label>
+                                <input type="date" value={form.checkIn} onChange={(e) => handleChange('checkIn', e.target.value)} className={field} required />
+                            </div>
+                            <div>
+                                <label className={label}>Check-out</label>
+                                <input type="date" value={form.checkOut} min={form.checkIn || undefined} onChange={(e) => handleChange('checkOut', e.target.value)} className={field} required />
+                            </div>
+                        </div>
+                    </Section>
+
+                    <Section title="Guest" extra={<span className="ml-auto text-[11px] text-muted-foreground">Returning guests fill in as you type</span>}>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            <div className="sm:col-span-2">
+                                <label className={label}>Guest name *</label>
+                                <GuestNameInput
+                                    value={form.guestName}
+                                    onChange={(name) => handleChange('guestName', name)}
+                                    onPick={applyPreviousGuest}
+                                    guests={guestDirectory}
                                     required
-                                    disabled={!relevantPropertyId || unitsLoading}
-                                    className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-                                >
-                                    <option value="">
-                                        {!relevantPropertyId ? 'Select a property first' : unitsLoading ? 'Loading units...' : activeUnits.length === 0 ? 'No units available' : 'Select a unit'}
-                                    </option>
-                                    {activeUnits.map((unit) => (
-                                        <option key={unit._id} value={unit._id}>{unit.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Guest Name *</label>
-                            <GuestNameInput
-                                value={form.guestName}
-                                onChange={(name) => handleChange('guestName', name)}
-                                onPick={applyPreviousGuest}
-                                guests={guestDirectory}
-                                required
-                                placeholder="Start typing - previous guests will appear"
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Guest Email</label>
-                            <input
-                                type="email"
-                                value={form.guestEmail}
-                                onChange={(e) => handleChange('guestEmail', e.target.value)}
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                        </div>
-
-                        <CountryPhoneField
-                            countryCode={form.guestCountry}
-                            phone={form.guestPhone}
-                            onCountryChange={(code) => handleChange('guestCountry', code)}
-                            onPhoneChange={(value) => handleChange('guestPhone', value)}
-                        />
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Number of Guests</label>
-                            <input
-                                type="number"
-                                min={1}
-                                value={form.guests}
-                                onChange={(e) => handleChange('guests', e.target.value)}
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Check In *</label>
-                            <input
-                                type="date"
-                                value={form.checkIn}
-                                onChange={(e) => handleChange('checkIn', e.target.value)}
-                                required
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Check Out *</label>
-                            <input
-                                type="date"
-                                value={form.checkOut}
-                                onChange={(e) => handleChange('checkOut', e.target.value)}
-                                required
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">
-                                {isMultiUnit ? 'Currency' : 'Price per Night'}
-                            </label>
-                            {isMultiUnit ? (
-                                <select
-                                    value={form.currency}
-                                    onChange={(e) => handleChange('currency', e.target.value)}
-                                    className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                                >
-                                    {currencies.map((c) => (
-                                        <option key={c.code} value={c.code}>{c.code}</option>
-                                    ))}
-                                </select>
-                            ) : (
-                            <div className="flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
-                                <select
-                                    value={form.currency}
-                                    onChange={(e) => handleChange('currency', e.target.value)}
-                                    className="rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground outline-none"
-                                >
-                                    {currencies.map((c) => (
-                                        <option key={c.code} value={c.code}>{c.code}</option>
-                                    ))}
-                                </select>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    step="0.01"
-                                    value={form.pricePerNight}
-                                    onChange={(e) => handleChange('pricePerNight', e.target.value)}
-                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
+                                    autoFocus={!isEditMode}
+                                    placeholder="Full name"
+                                    className={field}
                                 />
                             </div>
-                            )}
-                        </div>
-
-                        {selectedProperty?.mealPlanEnabled && (
-                            <div className="space-y-1 sm:col-span-2">
-                                <label className="text-sm font-medium text-foreground">Meal Type</label>
-                                <div className="flex gap-2">
-                                    <select
-                                        value={form.mealType}
-                                        onChange={(e) => handleChange('mealType', e.target.value)}
-                                        className="w-28 shrink-0 rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                                    >
-                                        {MEAL_TYPES.map((mt) => (
-                                            <option key={mt} value={mt}>{mt}</option>
-                                        ))}
-                                    </select>
-                                    <div className="flex flex-1 rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
-                                        <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground">
-                                            {form.currency}
-                                        </span>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            step="0.01"
-                                            placeholder="Meal supplement per night"
-                                            value={form.mealSupplementPerNight}
-                                            onChange={(e) => handleChange('mealSupplementPerNight', e.target.value)}
-                                            className="w-full min-w-0 rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
-                                        />
-                                    </div>
+                            <div>
+                                <label className={label}>Guests</label>
+                                <div className="flex h-9 items-center rounded-md border border-input bg-card">
+                                    <button type="button" onClick={() => setGuests(guestsCount - 1)} aria-label="Fewer guests" className="flex h-full w-9 items-center justify-center text-primary hover:bg-muted">
+                                        <Minus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <input
+                                        type="number"
+                                        min={1}
+                                        value={form.guests}
+                                        onChange={(e) => handleChange('guests', e.target.value)}
+                                        className="h-full min-w-0 flex-1 bg-transparent text-center text-sm font-semibold text-foreground outline-none"
+                                        aria-label="Number of guests"
+                                    />
+                                    <button type="button" onClick={() => setGuests(guestsCount + 1)} aria-label="More guests" className="flex h-full w-9 items-center justify-center text-primary hover:bg-muted">
+                                        <Plus className="h-3.5 w-3.5" />
+                                    </button>
                                 </div>
                             </div>
-                        )}
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Source</label>
-                            <select
-                                value={form.source}
-                                onChange={(e) => handleChange('source', e.target.value)}
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            >
-                                <option value="Manual">Manual</option>
-                                <option value="Booking.com">Booking.com</option>
-                                <option value="Airbnb">Airbnb</option>
-                                <option value="Expedia">Expedia</option>
-                                <option value="Agoda">Agoda</option>
-                                <option value="Walk-in">Walk-in</option>
-                            </select>
+                            {/* Country + phone: the field's two parts become two grid cells. */}
+                            <div className="contents [&_input]:h-9 [&_input]:py-0 [&_label]:mb-1 [&_label]:block [&_label]:text-[11px] [&_label]:font-semibold [&_label]:uppercase [&_label]:tracking-wide [&_label]:text-muted-foreground">
+                                <CountryPhoneField
+                                    countryCode={form.guestCountry}
+                                    phone={form.guestPhone}
+                                    onCountryChange={(code) => handleChange('guestCountry', code)}
+                                    onPhoneChange={(value) => handleChange('guestPhone', value)}
+                                />
+                            </div>
+                            <div>
+                                <label className={label}>Email</label>
+                                <input type="email" value={form.guestEmail} onChange={(e) => handleChange('guestEmail', e.target.value)} placeholder="name@example.com" className={field} />
+                            </div>
                         </div>
+                    </Section>
 
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Status</label>
-                            <select
-                                value={form.status}
-                                onChange={(e) => handleChange('status', e.target.value)}
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            >
-                                <option value="Confirmed">Confirmed</option>
-                                <option value="Pending">Pending</option>
-                            </select>
+                    <Section title="Booking">
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            {!isPropertyLocked && (
+                                <div className="sm:col-span-3">
+                                    <label className={label}>Property *</label>
+                                    <select value={form.propertyId} onChange={(e) => handleChange('propertyId', e.target.value)} required className={field}>
+                                        <option value="">Select a property</option>
+                                        {properties.map((p) => (
+                                            <option key={p._id} value={p._id}>{p.title}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+                            {unitsRequired && !isEditMode && (
+                                <label className="flex items-center gap-2 text-sm text-foreground sm:col-span-3">
+                                    <input
+                                        type="checkbox"
+                                        checked={isMultiUnit}
+                                        onChange={(e) => {
+                                            setIsMultiUnit(e.target.checked);
+                                            setSelectedUnitPrices({});
+                                            setDirty(true);
+                                        }}
+                                        className="h-4 w-4 rounded border-input accent-[var(--primary)]"
+                                    />
+                                    This guest is booking more than one room
+                                </label>
+                            )}
+
+                            {unitsRequired && !isMultiUnit && (
+                                <div>
+                                    <label className={label}>Room *</label>
+                                    <select
+                                        value={form.unitId}
+                                        onChange={(e) => handleChange('unitId', e.target.value)}
+                                        required
+                                        disabled={!relevantPropertyId || unitsLoading}
+                                        className={field}
+                                    >
+                                        <option value="">{unitsLoading ? 'Loading rooms…' : 'Select a room'}</option>
+                                        {activeUnits.map((unit) => (
+                                            <option key={unit._id} value={unit._id}>{unit.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+
+                            {unitsRequired && isMultiUnit && (
+                                <div className="sm:col-span-3">
+                                    <label className={label}>Rooms * (one invoice)</label>
+                                    <div className="divide-y divide-border rounded-md border border-input">
+                                        {activeUnits.map((unit) => {
+                                            const checked = selectedUnitPrices[unit._id] !== undefined;
+                                            return (
+                                                <div key={unit._id} className="flex items-center gap-3 px-3 py-2">
+                                                    <input type="checkbox" checked={checked} onChange={() => toggleUnitSelection(unit)} className="h-4 w-4 shrink-0 accent-[var(--primary)]" />
+                                                    <span className="flex-1 text-sm text-foreground">{unit.name}</span>
+                                                    {checked && (
+                                                        <div className="flex shrink-0 items-center rounded-lg border border-input">
+                                                            <span className="rounded-l-lg border-r border-input bg-muted px-2 py-1.5 text-xs text-muted-foreground">{form.currency}</span>
+                                                            <input
+                                                                type="number"
+                                                                min={0}
+                                                                step="0.01"
+                                                                value={selectedUnitPrices[unit._id]}
+                                                                onChange={(e) => updateUnitPrice(unit._id, e.target.value)}
+                                                                aria-label={`${unit.name} rate per night`}
+                                                                className="w-28 rounded-r-lg bg-transparent px-2 py-1.5 text-right text-sm text-foreground outline-none"
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    <p className="mt-1 text-xs text-muted-foreground">{multiUnitLineItems.length} selected - pick at least 2.</p>
+                                </div>
+                            )}
+
+                            <div>
+                                <label className={label}>Source</label>
+                                <select value={form.source} onChange={(e) => handleChange('source', e.target.value)} className={field}>
+                                    {SOURCES.map((s) => (
+                                        <option key={s} value={s}>{s}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className={unitsRequired && !isMultiUnit ? '' : 'sm:col-span-2'}>
+                                <label className={label}>Status</label>
+                                <div role="radiogroup" aria-label="Status" className="grid h-9 grid-cols-2 rounded-md bg-muted p-0.5">
+                                    {['Confirmed', 'Pending'].map((st) => (
+                                        <button
+                                            key={st}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={form.status === st}
+                                            onClick={() => handleChange('status', st)}
+                                            className={`rounded text-sm font-semibold transition-colors ${
+                                                form.status === st
+                                                    ? st === 'Confirmed'
+                                                        ? 'bg-card text-emerald-700 shadow-sm dark:text-emerald-400'
+                                                        : 'bg-card text-amber-700 shadow-sm dark:text-amber-400'
+                                                    : 'text-muted-foreground hover:text-foreground'
+                                            }`}
+                                        >
+                                            {st === 'Pending' ? 'Tentative' : st}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
                         </div>
+                    </Section>
 
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Advance Payment</label>
-                            <div
-                                className={[
-                                    'flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring',
-                                    !isAdvanceUnlocked ? "bg-muted" : "",
-                                ].join(' ')}
-                            >
-                                <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground">
-                                    {form.currency}
-                                </span>
+                    <Section title="Advance & F&B" extra={<span className="ml-auto text-xs text-muted-foreground">Optional{!isAdvanceUnlocked && ' · advance only for confirmed bookings'}</span>}>
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            <div>
+                                <label className={label}>Advance amount</label>
                                 <input
                                     type="number"
                                     min={0}
@@ -986,164 +963,170 @@ function BookingFormPage() {
                                     disabled={!isAdvanceUnlocked}
                                     value={form.advancePayment}
                                     onChange={(e) => handleChange('advancePayment', e.target.value)}
-                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                                    placeholder="0.00"
+                                    className={`${field} text-right`}
                                 />
                             </div>
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">Advance Payment Date</label>
-                            <input
-                                type="date"
-                                disabled={!isAdvanceUnlocked}
-                                value={form.advancePaymentDate}
-                                onChange={(e) => handleChange('advancePaymentDate', e.target.value)}
-                                className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">F&amp;B Sale</label>
-                            <div className="flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
-                                <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground">
-                                    {form.currency}
-                                </span>
+                            <div>
+                                <label className={label}>Advance date</label>
+                                <input type="date" disabled={!isAdvanceUnlocked} value={form.advancePaymentDate} onChange={(e) => handleChange('advancePaymentDate', e.target.value)} className={field} />
+                            </div>
+                            <div>
+                                <label className={label}>F&amp;B sale</label>
                                 <input
                                     type="number"
                                     min={0}
                                     step="0.01"
                                     value={form.fnbSale}
                                     onChange={(e) => handleChange('fnbSale', e.target.value)}
-                                    placeholder="Food & beverage sold"
-                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
+                                    placeholder="0.00"
+                                    className={`${field} text-right`}
                                 />
+                            </div>
+                        </div>
+                        <div className="mt-3">
+                            <label className={label}>Notes</label>
+                            <textarea value={form.notes} onChange={(e) => handleChange('notes', e.target.value)} rows={1} className={`${field} h-auto resize-y py-1.5`} placeholder="Special requests, arrival time…" />
+                        </div>
+                    </Section>
+                </div>
+
+                {/* Right: tariff, summary, actions */}
+                <aside className="space-y-3 border-t border-border bg-muted/40 px-4 py-3 sm:px-5 lg:border-l lg:border-t-0">
+                    <div className="flex items-baseline gap-2">
+                        <span className="h-3.5 w-1 self-center rounded-full bg-gold" aria-hidden />
+                        <h3 className="text-xs font-bold uppercase tracking-wide text-foreground">Tariff</h3>
+                    </div>
+
+                    <div className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+                        <label className="text-sm font-medium text-primary">Currency</label>
+                        <select value={form.currency} onChange={(e) => handleChange('currency', e.target.value)} className={field}>
+                            {currencies.map((c) => (
+                                <option key={c.code} value={c.code}>{c.code}</option>
+                            ))}
+                        </select>
+                        {!isMultiUnit && (
+                            <>
+                                <label className="text-sm font-medium text-primary">Rate / night</label>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    step="0.01"
+                                    value={form.pricePerNight}
+                                    onChange={(e) => handleChange('pricePerNight', e.target.value)}
+                                    placeholder="0.00"
+                                    className={`${field} text-right font-semibold`}
+                                />
+                            </>
+                        )}
+                        {selectedProperty?.mealPlanEnabled && (
+                            <>
+                                <label className="text-sm font-medium text-primary">Meal plan</label>
+                                <div className="flex min-w-0 gap-2">
+                                    <select value={form.mealType} onChange={(e) => handleChange('mealType', e.target.value)} className={`${field.replace('w-full', '')} w-16 shrink-0 px-1.5`}>
+                                        {MEAL_TYPES.map((mt) => (
+                                            <option key={mt} value={mt}>{mt}</option>
+                                        ))}
+                                    </select>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        step="0.01"
+                                        value={form.mealSupplementPerNight}
+                                        onChange={(e) => handleChange('mealSupplementPerNight', e.target.value)}
+                                        placeholder="per night"
+                                        aria-label="Meal supplement per night"
+                                        className={`${field} min-w-0 text-right`}
+                                    />
+                                </div>
+                            </>
+                        )}
+                    </div>
+
+                    <div className="space-y-1 border-t border-dashed border-border pt-3 text-xs">
+                        {isMultiUnit ? (
+                            multiUnitLineItems.map((item) => (
+                                <div key={item.unitId} className="flex justify-between text-muted-foreground">
+                                    <span>{item.unitName} · {item.pricePerNight.toLocaleString()} × {item.nights}</span>
+                                    <span className="tabular-nums text-foreground">{money(item.rowTotal)}</span>
+                                </div>
+                            ))
+                        ) : (
+                            <>
+                                <div className="flex justify-between text-muted-foreground">
+                                    <span>Room rate · {(Number(form.pricePerNight) || 0).toLocaleString()} × {nights}</span>
+                                    <span className="tabular-nums text-foreground">{money((Number(form.pricePerNight) || 0) * nights)}</span>
+                                </div>
+                                {mealSupplementPerNight > 0 && (
+                                    <div className="flex justify-between text-muted-foreground">
+                                        <span>{form.mealType} supplement · {mealSupplementPerNight.toLocaleString()} × {nights}</span>
+                                        <span className="tabular-nums text-foreground">{money(mealSupplementPerNight * nights)}</span>
+                                    </div>
+                                )}
+                            </>
+                        )}
+                        {Number(form.fnbSale) > 0 && (
+                            <div className="flex justify-between text-muted-foreground">
+                                <span>F&amp;B sale (recorded separately)</span>
+                                <span className="tabular-nums text-foreground">{money(Number(form.fnbSale))}</span>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+                        <div className="flex items-baseline justify-between">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Total</span>
+                            <span className="text-lg font-bold tabular-nums text-foreground">{money(effectiveSubtotal)}</span>
+                        </div>
+                        <div className="mt-1.5 space-y-0.5 text-xs">
+                            <div className="flex justify-between text-muted-foreground">
+                                <span>Stay · {nights} {nights === 1 ? 'night' : 'nights'}</span>
+                                <span className="tabular-nums">{money(effectiveSubtotal)}</span>
+                            </div>
+                            <div className="flex justify-between text-muted-foreground">
+                                <span>Advance</span>
+                                <span className="tabular-nums">{advancePaymentAmount > 0 ? `− ${money(advancePaymentAmount)}` : money(0)}</span>
+                            </div>
+                            <div className="flex justify-between font-semibold text-foreground">
+                                <span>Balance due</span>
+                                <span className="tabular-nums">{money(balanceDue)}</span>
                             </div>
                         </div>
                     </div>
 
-                    <div className="space-y-1">
-                        <label className="text-sm font-medium text-foreground">Special Notes</label>
-                        <textarea
-                            value={form.notes}
-                            onChange={(e) => handleChange('notes', e.target.value)}
-                            rows={2}
-                            className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                        />
-                    </div>
+                    <button
+                        type="submit"
+                        disabled={submitting || deleting || (isEditMode && !dirty)}
+                        className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
+                    >
+                        {submitting ? 'Saving…' : isEditMode ? (dirty ? 'Save changes' : <><Check className="h-4 w-4" /> Saved</>) : isMultiUnit ? 'Reserve rooms' : 'Reserve'}
+                    </button>
 
-                    <div className="flex items-center justify-end gap-3">
-                        {isEditMode && (
+                    {isEditMode && bookingId && (
+                        <>
+                            <div className="border-t border-border pt-3">
+                                <BookingActions
+                                    invoice={buildInvoiceState()}
+                                    bookingId={bookingId}
+                                    disabled={dirty}
+                                    onInvoiceCreated={() => setHistoryKey((k) => k + 1)}
+                                />
+                            </div>
+                            <InvoiceHistoryCard key={historyKey} bookingId={bookingId} />
                             <button
                                 type="button"
                                 onClick={handleDelete}
                                 disabled={deleting || submitting}
-                                className="flex items-center gap-1.5 rounded-lg border border-destructive px-4 py-2 text-sm font-semibold text-destructive shadow-sm hover:bg-destructive/10 disabled:opacity-50"
+                                className="inline-flex items-center gap-1.5 text-sm font-medium text-destructive hover:underline disabled:opacity-50"
                             >
                                 <Trash2 className="h-4 w-4" />
-                                {deleting ? 'Deleting...' : 'Delete Booking'}
+                                {deleting ? 'Deleting…' : 'Delete booking'}
                             </button>
-                        )}
-                        <button
-                            type="submit"
-                            disabled={submitting || deleting}
-                            className="rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
-                        >
-                            {submitting
-                                ? (isEditMode ? 'Saving...' : 'Creating...')
-                                : isEditMode ? 'Save Changes' : isMultiUnit ? 'Create Bookings' : 'Create Booking'}
-                        </button>
-                    </div>
-                </form>
-
-                <aside className="w-full xl:w-72 shrink-0 space-y-4">
-                    <div className=" border border-border p-4 space-y-3">
-                        <p className="text-sm font-semibold text-foreground flex items-center gap-1.5">
-                            <CalendarClock className="h-4 w-4 text-muted-foreground" />
-                            Upcoming Bookings
-                        </p>
-
-                        {!relevantPropertyId ? (
-                            <p className="text-xs text-muted-foreground">Select a property to see its bookings.</p>
-                        ) : bookingsLoading ? (
-                            <p className="text-xs text-muted-foreground">Loading...</p>
-                        ) : sortedBookings.length === 0 ? (
-                            <p className="text-xs text-muted-foreground">No bookings yet for this property.</p>
-                        ) : (
-                            <ul className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                                {sortedBookings.slice(0, 5).map((booking) => (
-                                    <li key={booking._id} className="flex items-center justify-between gap-2 text-xs">
-                                        <div className="min-w-0">
-                                            <p className="truncate font-medium text-foreground">{booking.guestName}</p>
-                                            <p className="text-muted-foreground">
-                                                {formatDate(booking.checkIn)} - {formatDate(booking.checkOut)}
-                                            </p>
-                                        </div>
-                                        <span
-                                            className={[
-                                                'shrink-0 rounded-full px-2 py-0.5 font-medium',
-                                                statusStyles[booking.status] ?? 'bg-muted text-muted-foreground',
-                                            ].join(' ')}
-                                        >
-                                            {booking.status}
-                                        </span>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                        {sortedBookings.length > 6 && (
-                            <p className="text-xs text-muted-foreground">+{sortedBookings.length - 6} more</p>
-                        )}
-                    </div>
-
-                    {isEditMode && bookingId && <InvoiceHistoryCard bookingId={bookingId} />}
-
-                    <div className="rounded-lg border border-border p-4 space-y-3">
-                        <p className="text-sm font-semibold text-foreground">Booking Summary</p>
-
-                        <div className="flex items-center justify-between text-sm text-muted-foreground">
-                            <span className="flex items-center gap-1.5"><CalendarDays className="h-4 w-4 text-muted-foreground" /> Nights</span>
-                            <span>{nights || '-'}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-sm text-muted-foreground">
-                            <span className="flex items-center gap-1.5"><Users className="h-4 w-4 text-muted-foreground" /> Guests</span>
-                            <span>{form.guests || '-'}</span>
-                        </div>
-
-                        <div className="border-t border-border pt-3 space-y-1.5">
-                            {isMultiUnit ? (
-                                multiUnitLineItems.map((item) => (
-                                    <div key={item.unitId} className="flex items-center justify-between text-xs text-muted-foreground">
-                                        <span>{item.unitName} ({item.pricePerNight} x {item.nights})</span>
-                                        <span>{currencySymbol} {item.rowTotal.toFixed(2)}</span>
-                                    </div>
-                                ))
-                            ) : (
-                                <>
-                                    <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                        <span>Room Rate ({form.pricePerNight || 0} x {nights})</span>
-                                        <span>{currencySymbol} {((Number(form.pricePerNight) || 0) * nights).toFixed(2)}</span>
-                                    </div>
-                                    {mealSupplementPerNight > 0 && (
-                                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                            <span>Meal Supplement ({form.mealType}, {mealSupplementPerNight} x {nights})</span>
-                                            <span>{currencySymbol} {(mealSupplementPerNight * nights).toFixed(2)}</span>
-                                        </div>
-                                    )}
-                                </>
-                            )}
-                            <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                <span>Advance Payment</span>
-                                <span>{advancePaymentAmount > 0 ? `- ${currencySymbol} ${advancePaymentAmount.toFixed(2)}` : '-'}</span>
-                            </div>
-                            <div className="flex items-center justify-between text-sm font-semibold text-foreground">
-                                <span>Balance Due</span>
-                                <span className="text-emerald-600">{currencySymbol} {balanceDue.toFixed(2)}</span>
-                            </div>
-                        </div>
-                    </div>
+                        </>
+                    )}
                 </aside>
             </div>
-        </div>
+        </form>
     );
 }
 
