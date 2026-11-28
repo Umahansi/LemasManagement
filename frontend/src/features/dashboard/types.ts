@@ -9,6 +9,9 @@ export type DashboardBooking = {
     totalPrice?: number;
     pricePerNight?: number;
     currency?: string;
+    guestPhone?: string;
+    guests?: number;
+    groupId?: string;
 };
 
 export type DashboardGuest = {

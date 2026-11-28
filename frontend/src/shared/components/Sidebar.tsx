@@ -3,13 +3,12 @@ import {
     Building2,
     BriefcaseBusiness,
     CalendarDays,
-    CircleHelp,
     LayoutDashboard,
     PanelLeftClose,
     PanelLeftOpen,
     RefreshCw,
-    Settings,
     ShieldCheck,
+    SlidersHorizontal,
     Sparkles,
     Users,
     Wallet,
@@ -24,8 +23,9 @@ const propertyNav = [
     { label: 'Bookings', to: 'bookings', icon: BriefcaseBusiness },
     { label: 'Calendar', to: 'calendar', icon: CalendarDays },
     { label: 'Guest Details', to: 'guests', icon: Users },
-    { label: 'Income', to: 'income', icon: Wallet },
+    { label: 'Finance', to: 'finance', icon: Wallet },
     { label: 'Sync calendars', to: 'sync', icon: RefreshCw },
+    { label: 'Property settings', to: 'settings', icon: SlidersHorizontal },
 ]
 
 type SidebarProps = {
@@ -129,23 +129,14 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                         <SectionLabel collapsed={collapsed}>Property</SectionLabel>
                         {selectedProperty ? (
                             <div className="space-y-1">
-                                <NavLink
-                                    to={`/properties/${selectedProperty._id}`}
-                                    end
+                                {/* The selected property's name - its details live on Overview and Property settings. */}
+                                <div
                                     title={selectedProperty.title}
-                                    className={({ isActive }) =>
-                                        [
-                                            'mb-1 flex items-center gap-2.5 rounded-lg text-xs font-semibold transition-colors',
-                                            collapsed ? 'h-10 justify-center' : 'px-3 py-2',
-                                            isActive
-                                                ? 'bg-gold-soft/10 text-sidebar-primary ring-1 ring-inset ring-sidebar-primary/40'
-                                                : 'text-sidebar-foreground hover:bg-sidebar-accent/60',
-                                        ].join(' ')
-                                    }
+                                    className={`mb-1 flex items-center gap-2.5 rounded-lg text-xs font-semibold text-sidebar-primary ${collapsed ? 'h-10 justify-center' : 'px-3 py-2'}`}
                                 >
-                                    <Building2 className="h-4 w-4 shrink-0 text-sidebar-primary" />
+                                    <Building2 className="h-4 w-4 shrink-0" />
                                     {!collapsed && <span className="truncate">{selectedProperty.title}</span>}
-                                </NavLink>
+                                </div>
                                 {propertyNav.map(({ label, to, icon }) => (
                                     <NavItem key={to} to={`/properties/${selectedProperty._id}/${to}`} icon={icon} label={label} collapsed={collapsed} />
                                 ))}
@@ -168,13 +159,6 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                         </section>
                     )}
 
-                    <section>
-                        <SectionLabel collapsed={collapsed}>Support</SectionLabel>
-                        <div className="space-y-1">
-                            <NavItem to="/help" icon={CircleHelp} label="Help center" collapsed={collapsed} />
-                            <NavItem to="/settings" icon={Settings} label="Settings" collapsed={collapsed} />
-                        </div>
-                    </section>
                 </nav>
 
                 <div className={`space-y-2 border-t border-sidebar-border p-3 ${collapsed ? 'flex flex-col items-center' : ''}`}>

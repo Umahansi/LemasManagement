@@ -16,6 +16,8 @@ type Props<T> = {
     pagination?: boolean
     pageSize?: number
     autoHeight?: boolean
+    // A filter box under every column header (in addition to the ⋮ menu).
+    floatingFilters?: boolean
     // Breathing room around the grid; off for grids already inside a card.
     padded?: boolean
     quickFilter?: string
@@ -38,6 +40,7 @@ function DataGrid<T>({
     pagination = true,
     pageSize = 20,
     autoHeight = false,
+    floatingFilters = false,
     padded = true,
     quickFilter,
     onGridReady,
@@ -54,8 +57,9 @@ function DataGrid<T>({
             headerComponent: ColumnHeader,
             cellClass: 'flex items-center',
             minWidth: 90,
+            floatingFilter: floatingFilters,
         }),
-        []
+        [floatingFilters]
     )
 
     return (

@@ -36,7 +36,7 @@ function PropertyPage() {
     const [searchTerm, setSearchTerm] = useState('');
     const navigate = useNavigate();
     const { isAdmin } = useAuth();
-    const { refreshProperties } = useSelectedProperty();
+    const { refreshProperties, selectProperty } = useSelectedProperty();
 
     // DD/MM/YYYY, matching the actual calendar day the "Availability" column
     // reflects (see the Sri-Lanka-day-boundary fix in propertyRoute.ts).
@@ -257,7 +257,10 @@ function PropertyPage() {
                     getRowId={(p) => p._id}
                     rowHeight={64}
                     quickFilter={searchTerm}
-                    onRowClick={(p) => navigate(`/properties/${p._id}`)}
+                    onRowClick={(p) => {
+                        selectProperty(p._id);
+                        navigate('/');
+                    }}
                 />
             </div>
 

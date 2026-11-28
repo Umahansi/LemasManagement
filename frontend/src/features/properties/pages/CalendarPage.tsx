@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { BedDouble, CalendarDays, CalendarRange, ChevronLeft, ChevronRight, ExternalLink, GanttChart, Phone, Plus, Users, X } from 'lucide-react'
 import { getBookings } from '../../bookings/services/bookingService'
 import { getUnits, type Unit } from '../services/unitService'
 import StayOverviewGrid from '../components/StayOverviewGrid'
-import QuickBookingModal, { type QuickBookingDraft } from '../components/QuickBookingModal'
+import BookingFormPage from '../../bookings/pages/BookingFormPage'
+
+// What the booking pop-up opens on: dates/room picked on the grid, or an existing booking.
+type BookingDraft = { unitId?: string; checkIn?: Date; checkOut?: Date; bookingId?: string }
 import MonthCalendarView from '../components/MonthCalendarView'
 import ChannelMark from '../components/ChannelMark'
 import { CHANNELS, channelFor } from '../components/channels'
@@ -35,7 +38,6 @@ const NARROW_QUERY = '(max-width: 639px)'
 
 function CalendarPage() {
     const { id } = useParams()
-    const navigate = useNavigate()
     const [units, setUnits] = useState<Unit[]>([])
     const [bookings, setBookings] = useState<StayBooking[]>([])
     const [loading, setLoading] = useState(true)
@@ -47,7 +49,9 @@ function CalendarPage() {
         const v = localStorage.getItem(VIEW_STORAGE_KEY)
         return v === 'timeline' || v === 'calendar' ? v : null
     })
-    const [draft, setDraft] = useState<QuickBookingDraft | null>(null)
+    const [draft, setDraft] = useState<BookingDraft | null>(null)
+    // Bumped after the pop-up saves or deletes, so the grid reloads its bookings.
+    const [reloadKey, setReloadKey] = useState(0)
     const [selected, setSelected] = useState<{ booking: StayBooking; top: number; left: number } | null>(null)
     const [isNarrow, setIsNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches)
     const [containerWidth, setContainerWidth] = useState(0)
@@ -76,7 +80,7 @@ function CalendarPage() {
         return () => {
             cancelled = true
         }
-    }, [id])
+    }, [id, reloadKey])
 
     useEffect(() => {
         const mql = window.matchMedia(NARROW_QUERY)
@@ -352,17 +356,21 @@ function CalendarPage() {
             </div>
 
             {draft && id && (
-                <QuickBookingModal
+                <BookingFormPage
+                    variant="modal"
                     propertyId={id}
-                    units={units}
-                    bookings={bookings}
-                    draft={draft}
+                    bookingId={draft.bookingId}
+                    prefill={
+                        draft.bookingId
+                            ? undefined
+                            : {
+                                  checkIn: draft.checkIn ? toInputDate(draft.checkIn) : undefined,
+                                  checkOut: draft.checkOut ? toInputDate(draft.checkOut) : undefined,
+                                  unitId: draft.unitId,
+                              }
+                    }
                     onClose={() => setDraft(null)}
-                    onCreated={(booking) => {
-                        setBookings((prev) => [...prev, booking])
-                        setDraft(null)
-                    }}
-                    onFullForm={(params) => navigate(`/properties/${id}/bookings/new?${params.toString()}`)}
+                    onChanged={() => setReloadKey((k) => k + 1)}
                 />
             )}
 
@@ -373,7 +381,10 @@ function CalendarPage() {
                     top={selected.top}
                     left={selected.left}
                     onClose={() => setSelected(null)}
-                    onOpen={() => navigate(`/properties/${id}/bookings/${selected.booking._id}/edit`)}
+                    onOpen={() => {
+                        setDraft({ bookingId: selected.booking._id })
+                        setSelected(null)
+                    }}
                 />
             )}
         </div>

@@ -31,7 +31,7 @@ function Layout({ children }: LayoutProps) {
                 />
                 <div className="flex min-w-0 flex-1 flex-col">
                     <Topbar onOpenMobileNav={() => setIsMobileNavOpen(true)} />
-                    <main className="flex-1 overflow-y-auto bg-background">
+                    <main className="flex-1 overflow-y-auto bg-background pt-3">
                         {children}
                     </main>
                 </div>
