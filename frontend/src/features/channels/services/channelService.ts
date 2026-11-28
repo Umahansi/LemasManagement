@@ -31,9 +31,11 @@ export const saveChannelLink = async (input: {
 export const syncChannelsNow = async (propertyId: string): Promise<ChannelOverview> =>
     (await apiClient.post('/channels/sync', { propertyId })).data
 
-/** The link to paste into a site's "import calendar" setting. */
+/**
+ * The link to paste into a site's "import calendar" setting. A plain path
+ * ending in .ics with no "?" - Agoda's form rejects links with a query string.
+ */
 export const lemasExportLink = (propertyId: string, unitId: string | null, channel: ChannelKey) => {
-    const params = new URLSearchParams({ channel })
-    if (unitId) params.set('unitId', unitId)
-    return `${import.meta.env.VITE_API_URL}/properties/${propertyId}/ical-export.ics?${params.toString()}`
+    const site = channel === 'booking.com' ? 'booking' : channel
+    return `${import.meta.env.VITE_API_URL}/properties/${propertyId}/ical/${site}/${unitId ?? 'all'}.ics`
 }
