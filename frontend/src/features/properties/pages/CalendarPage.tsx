@@ -19,6 +19,7 @@ const VIEW_STORAGE_KEY = 'calendarViewMode'
 const CALENDAR_VIEW_MAX_UNITS = 4
 
 const VIEWS = [
+    { label: 'Week', days: 7 },
     { label: '2 weeks', days: 14 },
     { label: 'Month', days: 31 },
 ] as const
@@ -43,7 +44,8 @@ function CalendarPage() {
     const [loading, setLoading] = useState(true)
     // Start one day before today, so yesterday's check-outs are still in view.
     const [startDate, setStartDate] = useState(() => addDays(startOfDay(new Date()), -1))
-    const [dayCount, setDayCount] = useState<number>(14)
+    // A week fits a phone screen without sideways scrolling; 2 weeks elsewhere.
+    const [dayCount, setDayCount] = useState<number>(() => (window.matchMedia('(max-width: 639px)').matches ? 7 : 14))
     const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
     const [savedView, setSavedView] = useState<ViewMode | null>(() => {
         const v = localStorage.getItem(VIEW_STORAGE_KEY)
@@ -99,8 +101,8 @@ function CalendarPage() {
         return () => observer.disconnect()
     }, [loading])
 
-    const roomColumnWidth = isNarrow ? 92 : 160
-    const minDayWidth = isNarrow ? 40 : 46
+    const roomColumnWidth = isNarrow ? 96 : 160
+    const minDayWidth = isNarrow ? 36 : 46
     const dayWidth = Math.max(minDayWidth, Math.floor((containerWidth - roomColumnWidth) / dayCount) || minDayWidth)
 
     const viewMode: ViewMode = savedView ?? (units.length <= CALENDAR_VIEW_MAX_UNITS ? 'calendar' : 'timeline')
@@ -171,7 +173,7 @@ function CalendarPage() {
     return (
         <div className="flex h-full flex-col bg-card text-foreground">
             {/* Toolbar */}
-            <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-4 pt-5 sm:gap-3 sm:px-6 sm:pt-6">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-3 pt-3 sm:gap-3 sm:px-6 sm:pb-4 sm:pt-6">
                 <div role="tablist" aria-label="View" className="flex rounded-md bg-muted p-1">
                     {([
                         { v: 'calendar', label: 'Calendar', Icon: CalendarRange },
@@ -188,7 +190,7 @@ function CalendarPage() {
                             }`}
                         >
                             <Icon className="h-4 w-4" />
-                            {label}
+                            <span className="hidden sm:inline">{label}</span>
                         </button>
                     ))}
                 </div>
@@ -236,13 +238,13 @@ function CalendarPage() {
                             <ChevronLeft className="h-4 w-4" />
                         </button>
                         <label className="relative flex h-9 items-center gap-2 border-x border-border px-2 text-sm font-medium">
-                            <CalendarDays className="h-4 w-4 text-muted-foreground" />
+                            <CalendarDays className="hidden h-4 w-4 text-muted-foreground sm:block" />
                             <input
                                 type="date"
                                 value={toInputDate(startDate)}
                                 onChange={(e) => e.target.value && setStartDate(fromInputDate(e.target.value))}
                                 aria-label="Start date"
-                                className="bg-transparent text-sm outline-none"
+                                className="w-[7.5rem] bg-transparent text-sm outline-none sm:w-auto"
                             />
                         </label>
                         <button
@@ -283,26 +285,33 @@ function CalendarPage() {
                 )}
 
                 <span
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-3 text-sm font-semibold text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 text-sm font-semibold text-sky-900 sm:px-3 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
                     title={`${occupancy.bookedNights} of ${occupancy.totalNights} room-nights booked (${occupancy.rooms} ${occupancy.rooms === 1 ? 'room' : 'rooms'} × ${periodDays} days)`}
                 >
                     <BedDouble className="h-4 w-4" />
-                    {periodLabel} occupancy {occupancy.pct}% · {occupancy.bookedNights}/{occupancy.totalNights} room-nights
+                    {/* Short on phones ("Nov 10%"), full from sm up */}
+                    <span className="sm:hidden">
+                        {periodLabel.slice(0, 3)} {occupancy.pct}%
+                    </span>
+                    <span className="hidden sm:inline">
+                        {periodLabel} occupancy {occupancy.pct}% · {occupancy.bookedNights}/{occupancy.totalNights} room-nights
+                    </span>
                 </span>
 
                 <button
                     type="button"
                     onClick={() => openNewBooking()}
-                    title="Tip: click or drag across days on the calendar to book them"
-                    className="ml-auto inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+                    title="New booking - or click / drag across days on the calendar"
+                    aria-label="New booking"
+                    className="ml-auto inline-flex h-9 w-9 items-center justify-center gap-2 rounded-md bg-primary text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 sm:w-auto sm:px-4"
                 >
                     <Plus className="h-4 w-4" />
-                    New booking
+                    <span className="hidden sm:inline">New booking</span>
                 </button>
             </div>
 
             {/* Legend */}
-            <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-y border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground sm:px-6">
+            <div className="hidden shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-y border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground sm:flex sm:px-6">
                 {CHANNELS.map((c) => (
                     <span key={c.key} className="inline-flex items-center gap-1.5 font-medium text-foreground">
                         <span className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1" style={{ background: c.bg }}>
@@ -322,7 +331,7 @@ function CalendarPage() {
             </div>
 
             {/* Grid */}
-            <div className="min-h-0 flex-1 px-4 pb-4 pt-4 sm:px-6 sm:pb-6">
+            <div className="min-h-0 flex-1 px-2 pb-2 pt-1 sm:px-6 sm:pb-6 sm:pt-4">
             <div ref={scrollerRef} className="relative h-full overflow-auto rounded-xl border border-border bg-card">
                 {loading ? (
                     <div className="space-y-2 p-5" aria-busy="true">
@@ -333,6 +342,7 @@ function CalendarPage() {
                 ) : (
                     viewMode === 'calendar' ? (
                         <MonthCalendarView
+                            dense={isNarrow}
                             units={units}
                             bookings={bookings}
                             month={month}
@@ -401,6 +411,8 @@ type PopoverProps = {
 }
 
 function BookingPopover({ booking, unitName, top, left, onClose, onOpen }: PopoverProps) {
+    // On phones the details open as a bottom sheet instead of a box next to the bar.
+    const isSheet = window.matchMedia('(max-width: 639px)').matches
     const nights = Math.max(
         1,
         Math.round((startOfDay(new Date(booking.checkOut)).getTime() - startOfDay(new Date(booking.checkIn)).getTime()) / 86_400_000)
@@ -415,12 +427,13 @@ function BookingPopover({ booking, unitName, top, left, onClose, onOpen }: Popov
 
     return (
         <>
-            <div className="fixed inset-0 z-40" onClick={onClose} />
+            <div className={`fixed inset-0 z-40 ${isSheet ? 'bg-black/40' : ''}`} onClick={onClose} />
             <div
                 role="dialog"
                 aria-label={`Booking for ${booking.guestName}`}
-                className="fixed z-50 w-72 rounded-lg border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl"
-                style={{ top, left }}
+                // Phones: a sheet sliding up from the bottom; larger screens: next to the booking.
+                className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border border-border bg-popover p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-sm text-popover-foreground shadow-2xl sm:inset-x-auto sm:bottom-auto sm:w-72 sm:rounded-lg sm:p-4"
+                style={isSheet ? undefined : { top, left }}
             >
                 <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

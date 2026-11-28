@@ -17,14 +17,18 @@ type Props = {
     onBookingClick: (booking: StayBooking, rect: DOMRect) => void
     // Click (one night) or drag across days (several nights).
     onEmptyClick: (unitId: string | undefined, checkIn: Date, checkOut: Date) => void
+    // Phone layout: fits the screen width instead of scrolling sideways.
+    dense?: boolean
 }
 
 type Lane = { key: string; unitId?: string; label?: string; bookings: StayBooking[] }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const DAY_HEADER = 30
-const LANE_HEIGHT = 28
-const MIN_WEEK_HEIGHT = 112
+// Normal / phone ("dense") sizes.
+const SIZES = {
+    normal: { dayHeader: 30, lane: 28, minWeek: 112 },
+    dense: { dayHeader: 24, lane: 22, minWeek: 72 },
+}
 
 const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 
@@ -43,7 +47,8 @@ function packLanes(bookings: StayBooking[]): StayBooking[][] {
     return lanes.map((l) => l.items)
 }
 
-function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClick }: Props) {
+function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClick, dense = false }: Props) {
+    const { dayHeader: DAY_HEADER, lane: LANE_HEIGHT, minWeek: MIN_WEEK_HEIGHT } = dense ? SIZES.dense : SIZES.normal
     const year = month.getFullYear()
     const monthIdx = month.getMonth()
     const today = startOfDay(new Date()).getTime()
@@ -79,7 +84,7 @@ function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClic
 
     const activeUnits = units.filter((u) => u.status === 'Active')
     const singleUnitId = activeUnits.length === 1 ? activeUnits[0]._id : undefined
-    const showRoomPrefix = units.length > 1
+    const showRoomPrefix = units.length > 1 && !dense
     const weekHeight = Math.max(MIN_WEEK_HEIGHT, DAY_HEADER + lanes.length * LANE_HEIGHT + 10)
 
     useEffect(() => {
@@ -107,14 +112,14 @@ function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClic
     }
 
     return (
-        <div className="flex min-w-[640px] flex-col">
+        <div className={`flex flex-col ${dense ? '' : 'min-w-[640px]'}`}>
             <div className="sticky top-0 z-20 grid grid-cols-7 border-b border-border bg-card">
                 {WEEKDAYS.map((d, i) => (
                     <div
                         key={d}
                         className={`py-2 text-center text-xs font-semibold uppercase tracking-wide ${i >= 5 ? 'text-orange-600' : 'text-muted-foreground'}`}
                     >
-                        {d}
+                        {dense ? d.charAt(0) : d}
                     </div>
                 ))}
             </div>
@@ -154,9 +159,9 @@ function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClic
                                             : `hover:bg-accent/50 ${!inMonth ? 'bg-muted/60' : past ? 'bg-muted/25' : i >= 5 ? 'bg-orange-50/40 dark:bg-orange-500/5' : ''}`
                                     }`}
                                 >
-                                    <div className="flex items-center justify-between px-2" style={{ height: DAY_HEADER }}>
+                                    <div className={`flex items-center justify-between ${dense ? 'px-0.5' : 'px-2'}`} style={{ height: DAY_HEADER }}>
                                         <span
-                                            className={`flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-sm font-semibold tabular-nums ${
+                                            className={`flex items-center justify-center rounded-full font-semibold tabular-nums ${dense ? 'h-5 min-w-5 px-0.5 text-[11px]' : 'h-6 min-w-6 px-1 text-sm'} ${
                                                 isToday ? 'bg-sky-600 text-white' : inMonth ? 'text-foreground' : 'text-muted-foreground/60'
                                             }`}
                                         >
@@ -169,7 +174,7 @@ function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClic
                                                 }`}
                                                 title={`${free} of ${activeUnits.length} rooms free`}
                                             >
-                                                {free === 0 ? 'Full' : `${free} free`}
+                                                {dense ? free : free === 0 ? 'Full' : `${free} free`}
                                             </span>
                                         )}
                                     </div>
@@ -196,6 +201,7 @@ function MonthCalendarView({ units, bookings, month, onBookingClick, onEmptyClic
                                         <BookingBar
                                             booking={b}
                                             compact
+                                            dense={dense}
                                             continuesLeft={continuesLeft}
                                             continuesRight={continuesRight}
                                             prefix={showRoomPrefix ? lane.label : undefined}

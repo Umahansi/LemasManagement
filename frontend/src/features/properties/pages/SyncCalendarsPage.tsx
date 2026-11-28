@@ -281,7 +281,7 @@ function SyncCalendarsPage() {
                             <span className="font-medium">{'Site → Lemas'}</span> so its reservations come in, and paste the{' '}
                             <span className="font-medium">{'Lemas → Site'}</span> link into that site so dates booked anywhere else are closed there.
                         </p>
-                        <p className="text-muted-foreground">
+                        <p className="hidden text-muted-foreground sm:block">
                             Calendar links only share dates - sites don't send guest names or prices this way, so those are added on the booking. Sites
                             refresh imported calendars every 1-3 hours. While switching over you can keep the existing site-to-site links; Lemas won't
                             create the same stay twice.

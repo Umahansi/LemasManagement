@@ -30,11 +30,12 @@ function PropertySwitcher() {
     }
 
     return (
-        <div className="relative min-w-0">
+        <div className="relative shrink-0">
             <button
                 type="button"
                 onClick={() => setOpen((o) => !o)}
-                className="flex h-10 min-w-0 max-w-[11rem] items-center gap-2 rounded-md border border-border bg-card px-2.5 text-sm hover:bg-muted sm:max-w-[16rem]"
+                className="flex h-10 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-sm hover:bg-muted sm:max-w-[16rem] sm:gap-2 sm:px-2.5"
+                title={selectedProperty?.title ?? "Select property"}
                 aria-haspopup="listbox"
                 aria-expanded={open}
             >
@@ -43,10 +44,10 @@ function PropertySwitcher() {
                 ) : (
                     <Building2 className="h-4 w-4 shrink-0 text-muted-foreground" />
                 )}
-                <span className={['truncate', selectedProperty ? 'font-medium text-foreground' : 'text-muted-foreground'].join(' ')}>
+                <span className={['hidden truncate sm:inline', selectedProperty ? 'font-medium text-foreground' : 'text-muted-foreground'].join(' ')}>
                     {selectedProperty?.title ?? (loading ? 'Loading…' : 'Select property')}
                 </span>
-                <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-muted-foreground" />
+                <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground sm:ml-auto" />
             </button>
 
             {open && (

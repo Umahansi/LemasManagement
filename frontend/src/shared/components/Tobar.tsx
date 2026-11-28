@@ -52,9 +52,9 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
                 >
                     <Menu className="h-5 w-5" />
                 </button>
-                <h1 className='truncate text-lg font-semibold text-foreground sm:text-2xl'>{title}</h1>
+                <h1 className='truncate text-base font-semibold text-foreground sm:text-2xl'>{title}</h1>
             </div>
-            <div className='flex min-w-0 items-center gap-2 sm:gap-1'>
+            <div className='flex shrink-0 items-center gap-1'>
                 <PropertySwitcher />
                 <NotificationBell />
                 <button

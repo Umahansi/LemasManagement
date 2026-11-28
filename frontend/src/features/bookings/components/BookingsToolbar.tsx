@@ -23,7 +23,7 @@ function BookingsToolbar({ state, subtitle, onNewBooking, showProperty = false, 
     } = state
 
     return (
-        <div className="shrink-0 space-y-4 border-b border-border p-4 sm:p-5">
+        <div className="shrink-0 space-y-3 border-b border-border p-3 sm:space-y-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <p className="text-sm font-medium text-foreground">
@@ -42,7 +42,7 @@ function BookingsToolbar({ state, subtitle, onNewBooking, showProperty = false, 
 
             <div className="flex flex-wrap items-center gap-3">
                 {/* Status as tabs - one tap instead of opening a dropdown */}
-                <div role="tablist" aria-label="Filter by status" className="flex rounded-md bg-muted p-1">
+                <div role="tablist" aria-label="Filter by status" className="flex max-w-full overflow-x-auto rounded-md bg-muted p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {STATUS_OPTIONS.map((status) => {
                         const active = statusFilter === status
                         return (
@@ -52,7 +52,7 @@ function BookingsToolbar({ state, subtitle, onNewBooking, showProperty = false, 
                                 role="tab"
                                 aria-selected={active}
                                 onClick={() => setStatusFilter(status)}
-                                className={`inline-flex h-8 items-center gap-1.5 rounded px-3 text-sm font-medium transition-colors ${
+                                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-3 text-sm font-medium transition-colors ${
                                     active
                                         ? 'bg-card text-foreground shadow-sm'
                                         : 'text-muted-foreground hover:text-foreground'
@@ -73,7 +73,7 @@ function BookingsToolbar({ state, subtitle, onNewBooking, showProperty = false, 
                         type="search"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Search guest, phone or property"
+                        placeholder="Search guest, phone…"
                         aria-label="Search bookings"
                         className="h-10 w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
                     />

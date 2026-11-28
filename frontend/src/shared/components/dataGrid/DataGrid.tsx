@@ -63,7 +63,7 @@ function DataGrid<T>({
     )
 
     return (
-        <div className={`${autoHeight ? '' : 'h-full'} ${padded ? 'px-4 pb-4 pt-4 sm:px-5 sm:pb-5' : ''}`}>
+        <div className={`${autoHeight ? '' : 'h-full'} ${padded ? 'px-2 pb-2 pt-2 sm:px-5 sm:pb-5 sm:pt-4' : ''}`}>
         <AgGridReact<T>
             theme={gridTheme}
             rowData={rows}
