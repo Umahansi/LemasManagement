@@ -218,7 +218,7 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                                     style={{ width: roomColumnWidth, minWidth: roomColumnWidth }}
                                 >
                                     {isCollapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
-                                    <span className="truncate">{group.label}</span>
+                                    <span className="truncate" title={group.label}>{group.label}</span>
                                     {group.capacity > 0 && <span className="ml-auto font-medium text-muted-foreground">{group.capacity}</span>}
                                 </button>
                                 {days.map((d, i) => {
@@ -331,10 +331,10 @@ function UnitRow({ row, start, dayCount, dayWidth, roomColumnWidth, onBookingCli
     return (
         <div className="group/row flex border-b border-border/70" style={{ height: ROW_HEIGHT }}>
             <div
-                className="sticky left-0 z-20 flex items-center gap-2 border-r border-border bg-card px-3 text-sm font-semibold text-foreground group-hover/row:bg-muted"
+                className="sticky left-0 z-20 flex items-center gap-2 border-r border-border bg-card px-2 text-sm font-semibold text-foreground group-hover/row:bg-muted sm:px-3"
                 style={{ width: roomColumnWidth, minWidth: roomColumnWidth }}
             >
-                <span className="truncate">{row.label}</span>
+                <span className="line-clamp-2 break-words text-xs leading-tight sm:text-sm">{row.label}</span>
                 {row.inactive && <Ban className="ml-auto h-3.5 w-3.5 shrink-0 text-red-500" aria-label="Inactive" />}
             </div>
             <div
@@ -387,6 +387,7 @@ function UnitRow({ row, start, dayCount, dayWidth, roomColumnWidth, onBookingCli
                         <BookingBar
                             key={b._id}
                             booking={b}
+                            dense={dayWidth < 48}
                             continuesLeft={continuesLeft}
                             continuesRight={continuesRight}
                             onClick={onBookingClick}

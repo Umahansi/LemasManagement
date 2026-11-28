@@ -87,7 +87,8 @@ function BookingsTableControls({ state, showProperty, reportTitle }: Props) {
         <div className="flex items-center gap-2">
             {error && <span className="text-xs font-medium text-destructive">{error}</span>}
 
-            <div className="relative">
+            {/* Columns only change the desktop table - phones show booking cards */}
+            <div className="relative hidden md:block">
                 <button type="button" onClick={() => setColumnsOpen((o) => !o)} className={triggerClass} aria-expanded={columnsOpen}>
                     <Columns3 className="h-4 w-4" />
                     Columns

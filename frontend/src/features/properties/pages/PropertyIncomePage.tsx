@@ -386,7 +386,7 @@ function PropertyIncomePage() {
 
     return (
         <div className="flex h-full flex-col bg-card text-foreground">
-            <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border p-4 sm:p-5">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border p-3 sm:gap-3 sm:p-5">
                 <div role="tablist" aria-label="Period" className="flex rounded-md bg-muted p-1">
                     {(['month', 'year', 'custom'] as RangeMode[]).map((m) => (
                         <button
@@ -447,7 +447,7 @@ function PropertyIncomePage() {
                 </div>
             </div>
 
-            <p className="shrink-0 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:px-5">
+            <p className="hidden shrink-0 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:block sm:px-5">
                 Click an amount to record what was actually received - it saves when you press Enter or click away. Counted by check-in date. Use Columns to choose what's shown - Excel / PDF export exactly what the table shows.
             </p>
 

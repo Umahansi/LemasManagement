@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Sidebar from './Sidebar'
 import AiChatDrawer from '../../features/ai/components/AiChatDrawer'
 import Topbar from './Tobar'
+import MobileTabBar from './MobileTabBar'
 import { SelectedPropertyProvider } from '../SelectedPropertyContext'
 
 type LayoutProps = {
@@ -21,7 +22,7 @@ function Layout({ children }: LayoutProps) {
 
     return (
         <SelectedPropertyProvider>
-            <div className="flex h-screen w-full bg-background">
+            <div className="flex h-dvh w-full bg-background">
                 <Sidebar
                     collapsed={isSidebarCollapsed}
                     onToggleCollapse={toggleSidebar}
@@ -31,9 +32,10 @@ function Layout({ children }: LayoutProps) {
                 />
                 <div className="flex min-w-0 flex-1 flex-col">
                     <Topbar onOpenMobileNav={() => setIsMobileNavOpen(true)} />
-                    <main className="flex-1 overflow-y-auto bg-background pt-3">
+                    <main className="min-h-0 flex-1 overflow-y-auto bg-background pt-2 sm:pt-3">
                         {children}
                     </main>
+                    <MobileTabBar onOpenMenu={() => setIsMobileNavOpen(true)} />
                 </div>
                 <AiChatDrawer isOpen={isAiChatOpen} onClose={() => setIsAiChatOpen(false)} />
             </div>
