@@ -1,5 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useSelectedProperty } from '../../../shared/SelectedPropertyContext'
 import axios from 'axios'
 import { Plus, X, ImagePlus, Trash2 } from 'lucide-react'
 import { createProperty, uploadCoverImage } from '../services/propertyService'
@@ -18,6 +19,7 @@ const inputClass =
     'mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground outline-none focus:border-ring disabled:bg-muted disabled:text-muted-foreground'
 
 function NewPropertyPage() {
+    const { refreshProperties } = useSelectedProperty()
     const navigate = useNavigate()
     const [name, setName] = useState('')
     const [location, setLocation] = useState('')
@@ -155,6 +157,7 @@ function NewPropertyPage() {
                 }
             }
 
+            await refreshProperties()
             navigate(`/properties/${created._id}`, { state: coverImageWarning ? { coverImageWarning } : undefined })
         } catch (err) {
             if (axios.isAxiosError(err) && err.response?.data?.message) {

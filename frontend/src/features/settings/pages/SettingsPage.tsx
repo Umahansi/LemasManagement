@@ -38,11 +38,8 @@ function SettingsPage() {
     };
 
     return (
-        <div className="bg-card text-foreground p-4 h-full flex flex-col space-y-4">
-            <div>
-                <h1 className="text-xl font-semibold text-foreground">Settings</h1>
-                <p className="text-sm text-muted-foreground">Manage your notification preferences for this device.</p>
-            </div>
+        <div className="flex h-full flex-col space-y-4 bg-card p-4 text-foreground sm:p-5">
+            <p className="text-sm text-muted-foreground">Manage your notification preferences for this device.</p>
 
             <div className="border border-border bg-muted p-4 rounded-lg space-y-3 max-w-lg">
                 <div className="flex items-start gap-3">

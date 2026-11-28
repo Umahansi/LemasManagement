@@ -10,7 +10,8 @@ import guestRoutes from './features/guests/guestRoute';
 import invoiceRoutes from './features/invoices/invoiceRoute';
 import invoiceTemplateRoutes from './features/invoices/invoiceTemplateRoute';
 import unitRoutes from './features/properties/unitRoute';
-import { startIcalSync, syncIcalBookings } from './features/properties/icalSync'
+import { runAllCalendarSyncs, startCalendarSync } from './features/channels/channelSync'
+import channelRoutes from './features/channels/channelRoute'
 import aiRoutes from './features/ai/aiRoute'
 import authRoutes from './features/auth/authRoute'
 import adminRoutes from './features/auth/adminRoute'
@@ -47,12 +48,15 @@ app.use('/api/units', unitRoutes);
 app.use('/api/ai', aiRoutes)
 app.use('/api/notifications', notificationRoutes)
 app.use('/api/owner', ownerRoutes)
+app.use('/api/channels', channelRoutes)
 
 //swagger
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
 connectDB().then(seedAllowedEmails);
-syncIcalBookings()
-startIcalSync()
+// Airbnb / Expedia / Agoda direct links, then the existing Booking.com sync -
+// on startup and hourly.
+runAllCalendarSyncs()
+startCalendarSync()
 startPushCleanupCrons()
 startBookingReminderCron()
 

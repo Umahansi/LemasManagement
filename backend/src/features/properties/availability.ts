@@ -70,10 +70,19 @@ export async function findAvailableUnit(
  * taken - exporting them back would just create a second, redundant
  * "imported" block sitting on top of its own reservation on the same dates.
  */
+// Whether a booking came from the site the export feed is for. Booking.com
+// (the default, and the feed it already imports) keeps its original exact
+// match; per-channel feeds compare case-insensitively so a booking typed in
+// by staff as "Expedia" also counts as Expedia's own.
+const isFromChannel = (source: string | null | undefined, channel: string) =>
+    channel === 'booking.com' ? source === 'booking.com' : (source ?? '').toLowerCase() === channel;
+
 export async function getFullyOccupiedDateRanges(
     propertyId: string | mongoose.Types.ObjectId,
     rangeStart: Date,
-    rangeEnd: Date
+    rangeEnd: Date,
+    // The site this feed is pasted into - its own reservations aren't sent back to it.
+    forChannel: string = 'booking.com'
 ): Promise<DateRange[]> {
     const totalUnits = await Unit.countDocuments({ propertyId, status: "Active" });
     if (totalUnits === 0) return [];
@@ -96,7 +105,7 @@ export async function getFullyOccupiedDateRanges(
         );
 
         const isFullyOccupied = occupyingBookings.length >= totalUnits
-            && occupyingBookings.some((b) => b.source !== 'booking.com');
+            && occupyingBookings.some((b) => !isFromChannel(b.source, forChannel));
 
         if (isFullyOccupied && currentRangeStart === null) {
             currentRangeStart = dayStart;
@@ -129,11 +138,14 @@ export async function getFullyOccupiedDateRanges(
 export async function getUnitOccupiedDateRanges(
     unitId: string | mongoose.Types.ObjectId,
     rangeStart: Date,
-    rangeEnd: Date
+    rangeEnd: Date,
+    forChannel: string = 'booking.com'
 ): Promise<DateRange[]> {
     const bookings = await Booking.find({
         unitId,
-        source: { $ne: 'booking.com' },
+        source: forChannel === 'booking.com'
+            ? { $ne: 'booking.com' }
+            : { $not: new RegExp(`^${forChannel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
         checkIn: { $lt: rangeEnd },
         checkOut: { $gt: rangeStart },
     }).sort({ checkIn: 1 });

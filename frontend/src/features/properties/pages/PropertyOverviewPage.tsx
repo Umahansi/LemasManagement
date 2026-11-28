@@ -7,6 +7,7 @@ import { getUnits, createUnit, createUnitsBulk, updateUnit, type Unit } from '..
 import { uploadCoverImage, updateCoverImagePosition, checkAvailability } from '../services/propertyService'
 import { getTemplates, uploadTemplate, type InvoiceTemplate, type InvoiceTemplateKind, type InvoiceTemplateCurrency } from '../../invoices/services/invoiceTemplateService'
 import { useAuth } from '../../auth/AuthContext'
+import { useSelectedProperty } from '../../../shared/SelectedPropertyContext'
 
 // Local calendar-day formatting (not UTC) so the date picker's default
 // check-in/check-out always reflects the browser's own "today", matching
@@ -30,6 +31,7 @@ function PropertyOverviewPage() {
     const navigate = useNavigate()
     const location = useLocation()
     const { isAdmin } = useAuth()
+    const { refreshProperties } = useSelectedProperty()
     const [copied, setCopied] = useState(false)
     const [copiedUnitId, setCopiedUnitId] = useState<string | null>(null)
     const [units, setUnits] = useState<Unit[]>([])
@@ -199,6 +201,7 @@ function PropertyOverviewPage() {
         try {
             const updated = await uploadCoverImage(property._id, file)
             setCoverImageOverride(updated.coverImage ?? null)
+            refreshProperties()
         } catch {
             setCoverImageError('Could not upload the cover image. Make sure it is a JPG, PNG, or WEBP under 5MB.')
         } finally {

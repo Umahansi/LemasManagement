@@ -3,6 +3,16 @@ import { Menu, LogOut, Sun, Moon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
 import { useTheme } from '../ThemeContext'
+import PropertySwitcher from './PropertySwitcher'
+
+const SECTION_TITLES: Record<string, string> = {
+    bookings: 'Bookings',
+    calendar: 'Calendar',
+    guests: 'Guest Details',
+    income: 'Income',
+    sync: 'Sync calendars',
+    whatsapp: 'WhatsApp',
+}
 
 function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
 
@@ -15,7 +25,10 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
     const segments = location.pathname.split('/').filter(Boolean);
 
     const rawTitle = location.pathname === '/' ? 'Overview' : segments[0]
-    const title = rawTitle ? rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1) : rawTitle
+    const isPropertyDetail = segments[0] === 'properties' && segments[1] && segments[1] !== 'new'
+    const title = isPropertyDetail
+        ? SECTION_TITLES[segments[2]] ?? 'Property'
+        : rawTitle ? rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1) : rawTitle
 
     const initial = (user?.name || user?.email || 'U').charAt(0).toUpperCase()
 
@@ -26,19 +39,20 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
     }
 
     return(
-        <div className='flex items-center justify-between gap-3 px-4 py-3 border-b border-border bg-card sm:px-6'>
+        <div className='flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-3 sm:px-6'>
             <div className="flex min-w-0 items-center gap-2">
                 <button
                     type="button"
                     onClick={onOpenMobileNav}
-                    className="rounded-md p-1 text-muted-foreground hover:bg-muted md:hidden"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
                     aria-label="Open menu"
                 >
-                    <Menu className="h-6 w-6" />
+                    <Menu className="h-5 w-5" />
                 </button>
                 <h1 className='truncate text-lg font-semibold text-foreground sm:text-2xl'>{title}</h1>
             </div>
-            <div className='flex items-center gap-2 sm:gap-1'>
+            <div className='flex min-w-0 items-center gap-2 sm:gap-1'>
+                <PropertySwitcher />
                 <button
                     type="button"
                     onClick={toggleTheme}

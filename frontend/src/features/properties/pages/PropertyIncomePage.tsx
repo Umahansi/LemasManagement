@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { CellValueChangedEvent, ColDef, ICellRendererParams } from 'ag-grid-community'
+import DataGrid from '../../../shared/components/dataGrid/DataGrid'
+import { dateFilterParams, numberFilterParams } from '../../../shared/components/dataGrid/gridTheme'
 import { useOutletContext } from 'react-router-dom'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import { getBookings, updateBookingIncome } from '../../bookings/services/bookingService'
@@ -16,29 +19,24 @@ type Booking = {
 }
 
 type RangeMode = 'month' | 'year' | 'custom'
-type AmountField = 'lkr' | 'usd'
 type AmountState = { lkr: string; usd: string }
 
-// Shared between the scrollable header/body table and the fixed totals table
-// below it - identical <colgroup> widths on both is what keeps their columns
-// lined up despite being two separate <table> elements.
-const COLUMNS = [
-    { key: 'guest', width: '22%' },
-    { key: 'checkin', width: '13%' },
-    { key: 'checkout', width: '13%' },
-    { key: 'nights', width: '8%' },
-    { key: 'source', width: '12%' },
-    { key: 'usd', width: '16%' },
-    { key: 'lkr', width: '16%' },
-]
+type IncomeRow = {
+    _id: string
+    guestName: string
+    checkIn: Date | null
+    checkOut: Date | null
+    nights: number
+    source: string
+    usdEditable: boolean
+    usd: number | null
+    lkr: number | null
+    isTotal?: boolean
+}
 
-const ColGroup = () => (
-    <colgroup>
-        {COLUMNS.map((c) => (
-            <col key={c.key} style={{ width: c.width }} />
-        ))}
-    </colgroup>
-)
+const money = (cur: string, v: number | null) =>
+    v == null ? null : `${cur} ${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+const fmtDay = (d: Date | null) => (d ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '')
 
 const toDateInputValue = (d: Date) => {
     const year = d.getFullYear()
@@ -135,174 +133,210 @@ function PropertyIncomePage() {
         return { lkr, usd, nights }
     }, [filtered, amounts])
 
-    const handleAmountChange = (bookingId: string, field: AmountField, value: string) => {
-        setAmounts((prev) => ({ ...prev, [bookingId]: { ...prev[bookingId], [field]: value } }))
+    const toNum = (v: string | undefined) => (v ? Number(v) || 0 : null)
+    const rows = useMemo<IncomeRow[]>(
+        () =>
+            filtered.map((b) => {
+                const a = amounts[b._id]
+                return {
+                    _id: b._id,
+                    guestName: b.guestName,
+                    checkIn: new Date(b.checkIn),
+                    checkOut: new Date(b.checkOut),
+                    nights: nightsFor(b),
+                    source: b.source,
+                    usdEditable: b.source?.toLowerCase() === 'booking.com',
+                    usd: toNum(a?.usd),
+                    lkr: toNum(a?.lkr),
+                }
+            }),
+        [filtered, amounts]
+    )
+
+    if (loading) return <div className="p-5 text-sm text-muted-foreground">Loading income...</div>
+
+    const totalRow: IncomeRow = {
+        _id: 'total',
+        guestName: `Total · ${rows.length} ${rows.length === 1 ? 'booking' : 'bookings'}`,
+        checkIn: null,
+        checkOut: null,
+        nights: totals.nights,
+        source: '',
+        usdEditable: false,
+        usd: totals.usd,
+        lkr: totals.lkr,
+        isTotal: true,
     }
 
-    const handleAmountBlur = (bookingId: string, field: AmountField) => {
-        const raw = amounts[bookingId]?.[field] ?? ''
-        const parsed = raw === '' ? null : Number(raw)
-        if (parsed !== null && Number.isNaN(parsed)) return
-        const payload = field === 'lkr' ? { amountLKR: parsed } : { amountUSD: parsed }
-        updateBookingIncome(bookingId, payload).catch((err) => console.error('Failed to save income amount', err))
+    // Saved when a cell edit finishes (Enter / click away).
+    const handleCellChange = (e: CellValueChangedEvent<IncomeRow>) => {
+        const field = e.colDef.colId === 'usd' ? 'usd' : 'lkr'
+        const raw = e.newValue === null || e.newValue === undefined || e.newValue === '' ? null : Number(e.newValue)
+        if (raw !== null && Number.isNaN(raw)) return
+        setAmounts((prev) => ({ ...prev, [e.data._id]: { ...prev[e.data._id], [field]: raw === null ? '' : String(raw) } }))
+        const payload = field === 'lkr' ? { amountLKR: raw } : { amountUSD: raw }
+        updateBookingIncome(e.data._id, payload).catch((err) => console.error('Failed to save income amount', err))
     }
 
-    if (loading) return <div className="p-4 text-muted-foreground">Loading income...</div>
+    const amountCell = (cur: 'USD' | 'LKR', field: 'usd' | 'lkr') =>
+        function AmountCell({ data }: ICellRendererParams<IncomeRow>) {
+            if (!data) return null
+            if (data.isTotal) return <span className="font-bold tabular-nums text-foreground">{money(cur, data[field] ?? 0)}</span>
+            const editable = field === 'lkr' || data.usdEditable
+            if (!editable) return <span className="text-muted-foreground/60">—</span>
+            const text = money(cur, data[field])
+            return (
+                <span
+                    className="flex h-9 w-full items-center justify-end rounded-md border border-dashed border-input px-2 tabular-nums hover:border-primary hover:bg-accent/40"
+                    title="Click to edit"
+                >
+                    {text ?? <span className="text-muted-foreground">Add</span>}
+                </span>
+            )
+        }
+
+    const columns: ColDef<IncomeRow>[] = [
+        {
+            colId: 'guest',
+            headerName: 'Guest',
+            field: 'guestName',
+            flex: 1.5,
+            minWidth: 170,
+            cellRenderer: ({ data, value }: ICellRendererParams<IncomeRow>) => (
+                <span className={data?.isTotal ? 'font-bold text-foreground' : 'font-medium text-foreground'}>{value}</span>
+            ),
+        },
+        {
+            colId: 'checkIn',
+            headerName: 'Check-in',
+            field: 'checkIn',
+            filter: 'agDateColumnFilter',
+            filterParams: dateFilterParams,
+            sort: 'asc',
+            minWidth: 130,
+            flex: 1,
+            valueFormatter: (p) => fmtDay(p.value),
+        },
+        {
+            colId: 'checkOut',
+            headerName: 'Check-out',
+            field: 'checkOut',
+            filter: 'agDateColumnFilter',
+            filterParams: dateFilterParams,
+            minWidth: 130,
+            flex: 1,
+            valueFormatter: (p) => fmtDay(p.value),
+        },
+        {
+            colId: 'nights',
+            headerName: 'Nights',
+            field: 'nights',
+            filter: 'agNumberColumnFilter',
+            filterParams: numberFilterParams,
+            type: 'rightAligned',
+            width: 125,
+            cellClassRules: { 'font-bold': (p) => Boolean(p.data?.isTotal) },
+        },
+        { colId: 'source', headerName: 'Source', field: 'source', width: 140 },
+        {
+            colId: 'usd',
+            headerName: 'Amount USD',
+            field: 'usd',
+            filter: 'agNumberColumnFilter',
+            filterParams: numberFilterParams,
+            type: 'rightAligned',
+            minWidth: 150,
+            flex: 1,
+            editable: (p) => Boolean(p.data && !p.data.isTotal && p.data.usdEditable),
+            cellEditor: 'agNumberCellEditor',
+            cellEditorParams: { min: 0, precision: 2 },
+            headerTooltip: 'Editable for Booking.com bookings',
+            cellRenderer: amountCell('USD', 'usd'),
+        },
+        {
+            colId: 'lkr',
+            headerName: 'Amount LKR',
+            field: 'lkr',
+            filter: 'agNumberColumnFilter',
+            filterParams: numberFilterParams,
+            type: 'rightAligned',
+            minWidth: 150,
+            flex: 1,
+            editable: (p) => Boolean(p.data && !p.data.isTotal),
+            cellEditor: 'agNumberCellEditor',
+            cellEditorParams: { min: 0, precision: 2 },
+            cellRenderer: amountCell('LKR', 'lkr'),
+        },
+    ]
+
+    const rangeInput = 'h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring/20'
 
     return (
-        <div className="bg-card text-foreground p-4 h-full flex flex-col space-y-4">
-            <div className="flex flex-wrap items-end gap-3 border border-border bg-muted p-4">
-                <div className="flex border border-input bg-card overflow-hidden">
+        <div className="flex h-full flex-col bg-card text-foreground">
+            <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border p-4 sm:p-5">
+                <div role="tablist" aria-label="Period" className="flex rounded-md bg-muted p-1">
                     {(['month', 'year', 'custom'] as RangeMode[]).map((m) => (
                         <button
                             key={m}
                             type="button"
+                            role="tab"
+                            aria-selected={mode === m}
                             onClick={() => setMode(m)}
-                            className={[
-                                'px-4 py-2 text-sm font-medium capitalize',
-                                mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
-                            ].join(' ')}
+                            className={`h-8 rounded px-3 text-sm font-medium capitalize transition-colors ${
+                                mode === m ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                            }`}
                         >
-                            {m === 'custom' ? 'Custom Range' : m}
+                            {m === 'custom' ? 'Custom range' : m}
                         </button>
                     ))}
                 </div>
 
                 {mode === 'month' && (
-                    <div className="space-y-1">
-                        <label className="text-sm font-medium text-foreground px-6">Month</label>
-                        <input
-                            type="month"
-                            value={selectedMonth}
-                            onChange={(e) => setSelectedMonth(e.target.value)}
-                            className="h-10 border border-input bg-card px-3 text-sm text-foreground outline-none focus:border-ring"
-                        />
-                    </div>
+                    <input type="month" aria-label="Month" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} className={rangeInput} />
                 )}
-
                 {mode === 'year' && (
-                    <div className="space-y-1">
-                        <label className="text-sm font-medium text-foreground">Year</label>
-                        <input
-                            type="number"
-                            value={selectedYear}
-                            onChange={(e) => setSelectedYear(Number(e.target.value))}
-                            className="h-10 w-28 border border-input bg-card px-3 text-sm text-foreground outline-none focus:border-ring"
-                        />
+                    <input
+                        type="number"
+                        aria-label="Year"
+                        value={selectedYear}
+                        onChange={(e) => setSelectedYear(Number(e.target.value))}
+                        className={`${rangeInput} w-28`}
+                    />
+                )}
+                {mode === 'custom' && (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <input type="date" aria-label="From" value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} className={rangeInput} />
+                        to
+                        <input type="date" aria-label="To" value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} className={rangeInput} />
                     </div>
                 )}
 
-                {mode === 'custom' && (
-                    <>
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">From</label>
-                            <input
-                                type="date"
-                                value={rangeStart}
-                                onChange={(e) => setRangeStart(e.target.value)}
-                                className="h-10 border border-input bg-card px-3 text-sm text-foreground outline-none focus:border-ring"
-                            />
-                        </div>
-                        <div className="space-y-1">
-                            <label className="text-sm font-medium text-foreground">To</label>
-                            <input
-                                type="date"
-                                value={rangeEnd}
-                                onChange={(e) => setRangeEnd(e.target.value)}
-                                className="h-10 border border-input bg-card px-3 text-sm text-foreground outline-none focus:border-ring"
-                            />
-                        </div>
-                    </>
-                )}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-secondary px-3 py-2 text-sm font-semibold tabular-nums text-secondary-foreground">
+                        LKR {totals.lkr.toLocaleString()}
+                    </span>
+                    <span className="rounded-md bg-gold-soft px-3 py-2 text-sm font-semibold tabular-nums text-gold">USD {totals.usd.toLocaleString()}</span>
+                    <span className="rounded-md bg-muted px-3 py-2 text-sm font-medium tabular-nums text-muted-foreground">{totals.nights} nights</span>
+                </div>
             </div>
 
-            <div className="flex-1 min-h-0 flex flex-col border border-border">
-                <div className="flex-1 min-h-0 overflow-auto">
-                    <table className="w-full table-fixed border-collapse">
-                        <ColGroup />
-                        <thead className="sticky top-0 z-10">
-                            <tr className="bg-muted text-left text-sm text-muted-foreground">
-                                <th rowSpan={2} className="p-3 font-medium align-bottom">Guest</th>
-                                <th rowSpan={2} className="p-3 font-medium align-bottom">Check-in</th>
-                                <th rowSpan={2} className="p-3 font-medium align-bottom">Check-out</th>
-                                <th rowSpan={2} className="p-3 font-medium align-bottom">Nights</th>
-                                <th rowSpan={2} className="p-3 font-medium align-bottom">Source</th>
-                                <th colSpan={2} className="p-2 font-medium text-center border-b border-border">Amount</th>
-                            </tr>
-                            <tr className="bg-muted text-left text-sm text-muted-foreground">
-                                <th className="p-2 font-medium text-right">USD</th>
-                                <th className="p-2 font-medium text-right">LKR</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filtered.map((b) => {
-                                const isBookingCom = b.source?.toLowerCase() === 'booking.com'
-                                const a = amounts[b._id] ?? { lkr: '', usd: '' }
-                                return (
-                                    <tr key={b._id} className="border-b border-border">
-                                        <td className="p-3 text-sm font-medium text-foreground truncate">{b.guestName}</td>
-                                        <td className="p-3 text-sm text-muted-foreground">{new Date(b.checkIn).toLocaleDateString()}</td>
-                                        <td className="p-3 text-sm text-muted-foreground">{new Date(b.checkOut).toLocaleDateString()}</td>
-                                        <td className="p-3 text-sm text-muted-foreground">{nightsFor(b)}</td>
-                                        <td className="p-3 text-sm text-muted-foreground truncate">{b.source}</td>
-                                        <td className="p-1.5">
-                                            <input
-                                                type="number"
-                                                inputMode="decimal"
-                                                value={a.usd}
-                                                disabled={!isBookingCom}
-                                                placeholder={isBookingCom ? '0' : '—'}
-                                                onChange={(e) => handleAmountChange(b._id, 'usd', e.target.value)}
-                                                onBlur={() => handleAmountBlur(b._id, 'usd')}
-                                                className={[
-                                                    'w-full rounded-md border px-2 py-1.5 text-sm text-right outline-none',
-                                                    isBookingCom
-                                                        ? 'border-input bg-card text-foreground focus:border-ring'
-                                                        : 'border-transparent bg-muted text-muted-foreground cursor-not-allowed',
-                                                ].join(' ')}
-                                            />
-                                        </td>
-                                        <td className="p-1.5">
-                                            <input
-                                                type="number"
-                                                inputMode="decimal"
-                                                value={a.lkr}
-                                                placeholder="0"
-                                                onChange={(e) => handleAmountChange(b._id, 'lkr', e.target.value)}
-                                                onBlur={() => handleAmountBlur(b._id, 'lkr')}
-                                                className="w-full rounded-md border border-input bg-card px-2 py-1.5 text-sm text-right text-foreground outline-none focus:border-ring"
-                                            />
-                                        </td>
-                                    </tr>
-                                )
-                            })}
-                            {filtered.length === 0 && (
-                                <tr>
-                                    <td colSpan={7} className="p-3 text-center text-sm text-muted-foreground">
-                                        No bookings in this period.
-                                    </td>
-                                </tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+            <p className="shrink-0 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:px-5">
+                Click an amount to record what was actually received - it saves when you press Enter or click away. Income is counted by check-in date.
+            </p>
 
-                <table className="w-full table-fixed border-collapse shrink-0">
-                    <ColGroup />
-                    <tbody>
-                        <tr className="bg-primary/10 border-t-2 border-primary">
-                            <td colSpan={3} className="p-3 text-sm font-semibold text-foreground text-left">Total</td>
-                            <td className="p-3 text-sm font-semibold text-foreground">{totals.nights}</td>
-                            <td className="p-3" />
-                            <td className="p-3 text-sm font-semibold text-foreground text-right">
-                                USD {totals.usd.toLocaleString()}
-                            </td>
-                            <td className="p-3 text-sm font-semibold text-foreground text-right">
-                                LKR {totals.lkr.toLocaleString()}
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+            <div className="min-h-0 flex-1">
+                <DataGrid<IncomeRow>
+                    rows={rows}
+                    columns={columns}
+                    getRowId={(r) => r._id}
+                    gridProps={{
+                        pinnedBottomRowData: [totalRow],
+                        singleClickEdit: true,
+                        stopEditingWhenCellsLoseFocus: true,
+                        onCellValueChanged: handleCellChange,
+                        getRowClass: (p) => (p.data?.isTotal ? 'bg-secondary' : undefined),
+                    }}
+                />
             </div>
         </div>
     )
