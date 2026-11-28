@@ -7,6 +7,7 @@ import Booking from '../bookings/Booking'
 import { findAvailableUnit } from './availability'
 import { notifySyncChanges } from '../channels/syncNotifications'
 import { recordChannelStatus } from '../channels/ChannelConnection'
+import { DAY_MS, roundToDay, todayUtc } from '../channels/calendarDays'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -22,7 +23,6 @@ let isSyncRunning = false
 // by UID - matching by date range is the only signal available. A day of
 // slack absorbs timezone-of-day differences between how we store a date and
 // how Booking.com re-encodes an imported all-day block.
-const DATE_MATCH_TOLERANCE_MS = 24 * 60 * 60 * 1000
 
 // Booking.com's calendar only runs ~18 months ahead, and it exports the far
 // edge of that window as a "CLOSED - Not available" VEVENT with a fresh UID
@@ -44,20 +44,40 @@ const SYNC_HORIZON_MS = 365 * 24 * 60 * 60 * 1000
 
 const isBeyondHorizon = (checkIn: Date) => checkIn.getTime() - Date.now() > SYNC_HORIZON_MS
 
-async function isLikelySelfReflectedBooking(propertyId: Types.ObjectId, checkIn: Date, checkOut: Date): Promise<boolean> {
-    const existing = await Booking.findOne({
+/**
+ * True when every night of this Booking.com event is already booked in Lemas
+ * from another source - i.e. it's a date Booking.com closed because of another
+ * calendar (our own export, or an Airbnb/Expedia calendar it imports), not a
+ * Booking.com reservation. Checked night by night: Booking.com often closes
+ * only part of another stay (e.g. the first night of a 1-3 Jan Airbnb stay),
+ * which a whole-stay date comparison misses. A real Booking.com reservation
+ * can't sit entirely on nights already booked elsewhere without being a
+ * double booking, so skipping in that case never hides a genuine new stay.
+ */
+async function isLikelySelfReflectedBooking(
+    propertyId: Types.ObjectId,
+    unitId: Types.ObjectId | null,
+    checkIn: Date,
+    checkOut: Date
+): Promise<boolean> {
+    const others = await Booking.find({
         propertyId,
         source: { $ne: 'booking.com' },
-        checkIn: {
-            $gte: new Date(checkIn.getTime() - DATE_MATCH_TOLERANCE_MS),
-            $lte: new Date(checkIn.getTime() + DATE_MATCH_TOLERANCE_MS),
-        },
-        checkOut: {
-            $gte: new Date(checkOut.getTime() - DATE_MATCH_TOLERANCE_MS),
-            $lte: new Date(checkOut.getTime() + DATE_MATCH_TOLERANCE_MS),
-        },
-    })
-    return !!existing
+        status: { $not: /^cancelled$/i },
+        checkIn: { $lt: checkOut },
+        checkOut: { $gt: checkIn },
+        // A room's own feed is only covered by that room's bookings (or ones
+        // with no room assigned); the legacy property-wide feed by any.
+        ...(unitId ? { $or: [{ unitId }, { unitId: null }, { unitId: { $exists: false } }] } : {}),
+    }).select('checkIn checkOut').lean()
+    if (others.length === 0) return false
+    for (let night = checkIn.getTime(); night < checkOut.getTime(); night += DAY_MS) {
+        const covered = others.some(
+            (b) => roundToDay(b.checkIn as Date).getTime() <= night && roundToDay(b.checkOut as Date).getTime() > night
+        )
+        if (!covered) return false
+    }
+    return true
 }
 
 type FeedScope = {
@@ -109,10 +129,22 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
         eventsByUid.set(event.uid, event as ical.VEvent)
     }
 
+    // Booking.com closes everything past the end of its bookable window as one
+    // long "CLOSED - Not available" event at the end of the feed - that's the
+    // window edge, not a reservation (it was creating a months-long phantom
+    // "Booking.com Guest", which then closed those months on other sites).
+    const lastEnd = Math.max(0, ...[...eventsByUid.values()].map((e) => (e.end ? roundToDay(e.end as Date).getTime() : 0)))
+    const isWindowEdge = (checkIn: Date, checkOut: Date) =>
+        checkOut.getTime() === lastEnd &&
+        (checkOut.getTime() - checkIn.getTime()) / DAY_MS >= 7 &&
+        checkIn.getTime() - todayUtc() > 180 * DAY_MS
+
     for (const event of eventsByUid.values()) {
         try {
-            const checkIn = event.start as Date
-            const checkOut = event.end as Date
+            // Calendar days (UTC midnight), whatever timezone this server runs in.
+            const checkIn = roundToDay(event.start as Date)
+            const checkOut = roundToDay(event.end as Date)
+            if (checkOut <= checkIn) continue
 
             // Deliberately before seenUids.push: leaving these uids out means
             // the cleanup pass treats any already-stored phantom booking as
@@ -123,12 +155,20 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                 continue
             }
 
-            seenUids.push(event.uid)
-
-            if (await isLikelySelfReflectedBooking(propertyId, checkIn, checkOut)) {
-                console.log(`[iCal Sync]   ${label}: skipping event ${event.uid} - matches an existing non-booking.com booking for these dates, likely our own export reflected back`)
+            if (isWindowEdge(checkIn, checkOut)) {
+                console.log(`[iCal Sync]   ${label}: ignoring event ${event.uid} - closed run at the end of Booking.com's bookable window, not a reservation`)
                 continue
             }
+
+            // Before seenUids.push: a reflected event isn't Booking.com's own
+            // stay, so any copy already stored by an older version of this
+            // sync is left out of "seen" and removed by the cleanup pass.
+            if (await isLikelySelfReflectedBooking(propertyId, unitId, checkIn, checkOut)) {
+                console.log(`[iCal Sync]   ${label}: skipping event ${event.uid} - every night is already booked from another source, likely a reflected block`)
+                continue
+            }
+
+            seenUids.push(event.uid)
 
             // Looked up by {propertyId, source, icalUid} only - NOT scoped by
             // unitId. The unique index backing this data is {propertyId,

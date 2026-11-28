@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { roundToDay } from '../channels/calendarDays';
 import Booking from "../bookings/Booking";
 import Unit from "./Unit";
 
@@ -100,8 +101,10 @@ export async function getFullyOccupiedDateRanges(
     for (let t = rangeStart.getTime(); t < rangeEnd.getTime(); t += dayMs) {
         const dayStart = new Date(t);
         const dayEnd = new Date(t + dayMs);
+        // Calendar days, not raw times - a booking stored at 18:30 UTC (saved
+        // on Sri Lanka time) must not spill into the neighbouring day.
         const occupyingBookings = bookings.filter((b) =>
-            overlaps(b.checkIn, b.checkOut, dayStart, dayEnd)
+            overlaps(roundToDay(b.checkIn), roundToDay(b.checkOut), dayStart, dayEnd)
         );
 
         const isFullyOccupied = occupyingBookings.length >= totalUnits
