@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { CalendarClock, Users, CalendarDays, Lock, Trash2 } from 'lucide-react';
 import { createBooking, createGroupBooking, deleteBooking, getBooking, getBookingGroup, getBookings, updateBooking, updateGroupBooking } from '../services/bookingService';
 import { getProperties } from '../../properties/services/propertyService';
 import { getUnits, type Unit } from '../../properties/services/unitService';
 import CountryPhoneField from '../components/CountryPhoneField';
+import GuestNameInput from '../../guests/components/GuestNameInput';
+import { useGuestDirectory } from '../../guests/hooks/useGuestDirectory';
+import type { GuestRow } from '../../guests/utils/guestDirectory';
 import { countries, DEFAULT_COUNTRY_CODE } from '../../../shared/constants/countries';
 import { currencies, DEFAULT_CURRENCY_CODE } from '../constants/currencies';
 import Timeline, { type TimelineStep } from '../../../shared/components/Timeline';
@@ -52,6 +55,7 @@ const initialForm = {
     status: 'Confirmed',
     advancePayment: '',
     advancePaymentDate: '',
+    fnbSale: '',
     notes: '',
 };
 
@@ -68,7 +72,15 @@ function BookingFormPage() {
     const [properties, setProperties] = useState<Property[]>([]);
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
-    const [form, setForm] = useState(initialForm);
+    // ?checkIn=&checkOut=&unitId= - set when a booking is started by
+    // clicking an empty day on the calendar grid.
+    const [searchParams] = useSearchParams();
+    const [form, setForm] = useState(() => ({
+        ...initialForm,
+        checkIn: searchParams.get('checkIn') ?? '',
+        checkOut: searchParams.get('checkOut') ?? '',
+    }));
+    const prefillUnitIdRef = useRef<string | null>(searchParams.get('unitId'));
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     const [existingBookings, setExistingBookings] = useState<Booking[]>([]);
     const [bookingsLoading, setBookingsLoading] = useState(false);
@@ -150,6 +162,7 @@ function BookingFormPage() {
                 status: booking.status || 'Confirmed',
                 advancePayment: booking.advancePayment !== undefined && booking.advancePayment !== null ? String(booking.advancePayment) : '',
                 advancePaymentDate: booking.advancePaymentDate ? String(booking.advancePaymentDate).slice(0, 10) : '',
+                fnbSale: booking.fnbSale !== undefined && booking.fnbSale !== null ? String(booking.fnbSale) : '',
                 notes: booking.notes || '',
             });
 
@@ -281,6 +294,15 @@ function BookingFormPage() {
         lastAutoFilledUnitIdRef.current = pendingUnitId || null;
         setPendingUnitId(null);
     }, [pendingUnitId, unitsLoading]);
+
+    // Apply the calendar's prefilled room once that property's units have loaded
+    // (after the "clear unit on property change" effect above has run).
+    useEffect(() => {
+        const unitId = prefillUnitIdRef.current;
+        if (!unitId || isEditMode || !units.some((u) => u._id === unitId)) return;
+        prefillUnitIdRef.current = null;
+        setForm((prev) => ({ ...prev, unitId }));
+    }, [units, isEditMode]);
 
     const sortedBookings = useMemo(
         () => [...existingBookings].sort((a, b) => new Date(a.checkIn).getTime() - new Date(b.checkIn).getTime()),
@@ -423,6 +445,21 @@ function BookingFormPage() {
         setForm((prev) => ({ ...prev, [field]: value }));
     };
 
+    // A previous guest picked from the name suggestions - reuse their details.
+    const guestDirectory = useGuestDirectory();
+    const applyPreviousGuest = (g: GuestRow) => {
+        const country = countries.find((c) => c.code === g.country);
+        const raw = g.phone ?? '';
+        const local = country && raw.startsWith(country.dialCode) ? raw.slice(country.dialCode.length).trim() : raw;
+        setForm((prev) => ({
+            ...prev,
+            guestName: g.name,
+            guestEmail: g.email ?? prev.guestEmail,
+            guestCountry: country?.code ?? prev.guestCountry,
+            guestPhone: local || prev.guestPhone,
+        }));
+    };
+
     const toggleUnitSelection = (unit: Unit) => {
         setSelectedUnitPrices((prev) => {
             if (prev[unit._id] !== undefined) {
@@ -480,6 +517,7 @@ function BookingFormPage() {
             status: form.status,
             advancePayment: advancePaymentValue,
             advancePaymentDate: advancePaymentDateValue,
+            fnbSale: form.fnbSale !== '' ? Number(form.fnbSale) : null,
             notes: form.notes,
             totalPrice: subtotal,
         };
@@ -528,6 +566,7 @@ function BookingFormPage() {
                     status: form.status,
                     advancePayment: advancePaymentValue,
                     advancePaymentDate: advancePaymentDateValue,
+                    fnbSale: form.fnbSale !== '' ? Number(form.fnbSale) : null,
                     notes: form.notes,
                     units: multiUnitLineItems.map((item) => ({
                         unitId: item.unitId,
@@ -772,11 +811,13 @@ function BookingFormPage() {
 
                         <div className="space-y-1">
                             <label className="text-sm font-medium text-foreground">Guest Name *</label>
-                            <input
-                                type="text"
+                            <GuestNameInput
                                 value={form.guestName}
-                                onChange={(e) => handleChange('guestName', e.target.value)}
+                                onChange={(name) => handleChange('guestName', name)}
+                                onPick={applyPreviousGuest}
+                                guests={guestDirectory}
                                 required
+                                placeholder="Start typing - previous guests will appear"
                                 className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
@@ -909,6 +950,8 @@ function BookingFormPage() {
                                 <option value="Manual">Manual</option>
                                 <option value="Booking.com">Booking.com</option>
                                 <option value="Airbnb">Airbnb</option>
+                                <option value="Expedia">Expedia</option>
+                                <option value="Agoda">Agoda</option>
                                 <option value="Walk-in">Walk-in</option>
                             </select>
                         </div>
@@ -957,6 +1000,24 @@ function BookingFormPage() {
                                 onChange={(e) => handleChange('advancePaymentDate', e.target.value)}
                                 className="w-full rounded-lg border border-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                             />
+                        </div>
+
+                        <div className="space-y-1">
+                            <label className="text-sm font-medium text-foreground">F&amp;B Sale</label>
+                            <div className="flex rounded-lg border border-input focus-within:ring-2 focus-within:ring-ring">
+                                <span className="flex items-center rounded-l-lg border-r border-input bg-muted px-2 text-sm text-muted-foreground">
+                                    {form.currency}
+                                </span>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    step="0.01"
+                                    value={form.fnbSale}
+                                    onChange={(e) => handleChange('fnbSale', e.target.value)}
+                                    placeholder="Food & beverage sold"
+                                    className="w-full rounded-r-lg px-3 py-2 text-sm text-foreground outline-none"
+                                />
+                            </div>
                         </div>
                     </div>
 

@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import axios from 'axios';
+import type { ColDef, ICellRendererParams } from 'ag-grid-community';
+import DataGrid from '../../../shared/components/dataGrid/DataGrid';
 import { CheckCircle2, Clock3, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { getProperties } from '../../properties/services/propertyService';
@@ -144,183 +146,200 @@ function AdminUsersPage() {
         }
     };
 
-    if (loading) return <div className="p-4 text-muted-foreground">Loading...</div>;
+    if (loading) return <div className="p-5 text-sm text-muted-foreground">Loading...</div>;
 
-    return (
-        <div className="bg-card text-foreground p-4 h-full flex flex-col space-y-4">
-            <div>
-                <h1 className="text-xl font-semibold text-foreground">Admin</h1>
-                <p className="text-sm text-muted-foreground">
-                    Manage who can register and sign in, and who gets admin access.
-                </p>
-            </div>
+    const roleLabel: Record<Role, string> = { staff: 'Staff', admin: 'Admin', owner: 'Property owner' };
 
-            <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3 border border-border bg-muted p-4 rounded-lg">
-                <div className="flex-1 min-w-[220px] space-y-1">
-                    <label className="text-sm font-medium text-foreground">Email</label>
-                    <input
-                        type="email"
-                        value={newEmail}
-                        onChange={(e) => setNewEmail(e.target.value)}
-                        required
-                        placeholder="name@example.com"
-                        className="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
-                    />
-                </div>
-                <div className="space-y-1">
-                    <label className="text-sm font-medium text-foreground">Role</label>
+    const columns: ColDef<AllowedEmail>[] = [
+        {
+            colId: 'email',
+            headerName: 'Email',
+            field: 'email',
+            flex: 1.4,
+            minWidth: 230,
+            cellRenderer: ({ data }: ICellRendererParams<AllowedEmail>) =>
+                data ? (
+                    <span className="truncate font-medium text-foreground">
+                        {data.email}
+                        {data.email === user?.email && <span className="ml-2 text-xs font-normal text-muted-foreground">(you)</span>}
+                    </span>
+                ) : null,
+        },
+        {
+            colId: 'role',
+            headerName: 'Role',
+            valueGetter: (p) => (p.data ? roleLabel[p.data.role] : ''),
+            width: 190,
+            cellRenderer: ({ data }: ICellRendererParams<AllowedEmail>) =>
+                data ? (
                     <select
-                        value={newRole}
-                        onChange={(e) => setNewRole(e.target.value as Role)}
-                        className="h-10 rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none focus:border-ring"
+                        value={data.role}
+                        disabled={data.email === user?.email || busyId === data._id}
+                        onChange={(e) => handleRoleChange(data, e.target.value as Role)}
+                        aria-label={`Role for ${data.email}`}
+                        className="h-9 rounded-md border border-border bg-card px-2 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <option value="staff">Staff</option>
                         <option value="admin">Admin</option>
                         <option value="owner">Property owner</option>
                     </select>
-                </div>
-                {newRole === 'owner' && (
-                    <div className="w-full space-y-1">
-                        <label className="text-sm font-medium text-foreground">Properties this owner can see</label>
-                        <div className="flex flex-wrap gap-3 rounded-lg border border-input bg-card p-3">
-                            {properties.map((property) => (
-                                <label key={property._id} className="flex items-center gap-2 text-sm text-foreground">
-                                    <input
-                                        type="checkbox"
-                                        checked={newPropertyIds.includes(property._id)}
-                                        onChange={() => togglePropertyId(property._id)}
-                                    />
-                                    {property.title}
-                                </label>
-                            ))}
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                            They'll get a single-use invite code to register with. Send it to them yourself.
-                        </p>
-                    </div>
-                )}
-                <button
-                    type="submit"
-                    disabled={adding}
-                    className="flex h-10 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
-                >
-                    <Plus className="h-4 w-4" />
-                    {adding ? 'Adding...' : 'Add Email'}
-                </button>
-            </form>
-
-            {error && (
-                <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                    {error}
-                </p>
-            )}
-
-            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-border">
-                <table className="w-full min-w-[640px] border-collapse">
-                    <thead className="sticky top-0">
-                        <tr className="bg-muted text-left text-sm text-muted-foreground">
-                            <th className="p-3 font-medium">Email</th>
-                            <th className="p-3 font-medium">Role</th>
-                            <th className="p-3 font-medium">Access</th>
-                            <th className="p-3 font-medium">Status</th>
-                            <th className="p-3 font-medium"></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {entries.map((entry) => {
-                            const isSelf = entry.email === user?.email;
-                            const rowBusy = busyId === entry._id;
-                            return (
-                                <tr key={entry._id} className="border-b border-border">
-                                    <td className="p-3 text-sm font-medium text-foreground">
-                                        {entry.email}
-                                        {isSelf && <span className="ml-2 text-xs text-muted-foreground">(you)</span>}
-                                    </td>
-                                    <td className="p-3 text-sm">
-                                        <select
-                                            value={entry.role}
-                                            disabled={isSelf || rowBusy}
-                                            onChange={(e) => handleRoleChange(entry, e.target.value as Role)}
-                                            className="rounded-lg border border-input bg-card px-2 py-1 text-sm text-foreground outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                            <option value="staff">Staff</option>
-                                            <option value="admin">Admin</option>
-                                            <option value="owner">Property owner</option>
-                                        </select>
-                                    </td>
-                                    <td className="p-3 text-sm text-muted-foreground">
-                                        {entry.role === 'owner' ? (
-                                            <div className="space-y-1">
-                                                <p className="text-foreground">{propertyTitles(entry.propertyIds) || 'No property'}</p>
-                                                {!entry.registered && entry.inviteCode && (
-                                                    <div className="space-y-1">
-                                                        <p className="font-mono text-xs">
-                                                            Code: <span className="font-semibold text-foreground">{entry.inviteCode}</span>
-                                                        </p>
-                                                        {/* The owner's own registration form only shows the
-                                                            code field when they arrive through this link, so
-                                                            send the link rather than the code on its own. */}
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleCopyInvite(entry)}
-                                                            className="flex items-center gap-1 text-xs text-primary hover:underline"
-                                                        >
-                                                            <Copy className="h-3 w-3" />
-                                                            {copiedId === entry._id ? 'Link copied' : 'Copy invite link'}
-                                                        </button>
-                                                    </div>
-                                                )}
-                                                {!entry.registered && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleReissue(entry)}
-                                                        disabled={rowBusy}
-                                                        className="flex items-center gap-1 text-xs text-primary hover:underline disabled:opacity-50"
-                                                    >
-                                                        <KeyRound className="h-3 w-3" />
-                                                        New code
-                                                    </button>
-                                                )}
-                                            </div>
-                                        ) : (
-                                            <span>All properties</span>
-                                        )}
-                                    </td>
-                                    <td className="p-3 text-sm text-muted-foreground">
-                                        {entry.registered ? (
-                                            <span className="flex items-center gap-1.5 text-emerald-600">
-                                                <CheckCircle2 className="h-4 w-4" />
-                                                Registered{entry.name ? ` - ${entry.name}` : ''}
-                                            </span>
-                                        ) : (
-                                            <span className="flex items-center gap-1.5">
-                                                <Clock3 className="h-4 w-4" />
-                                                Pending
-                                            </span>
-                                        )}
-                                    </td>
-                                    <td className="p-3">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRemove(entry)}
-                                            disabled={isSelf || rowBusy}
-                                            className="text-destructive hover:text-destructive/80 disabled:cursor-not-allowed disabled:opacity-50"
-                                        >
-                                            <Trash2 size={16} />
+                ) : null,
+        },
+        {
+            colId: 'access',
+            headerName: 'Access',
+            valueGetter: (p) => (p.data?.role === 'owner' ? propertyTitles(p.data.propertyIds) || 'No property' : 'All properties'),
+            flex: 1.4,
+            minWidth: 240,
+            autoHeight: true,
+            cellRenderer: ({ data, value }: ICellRendererParams<AllowedEmail>) => {
+                if (!data) return null;
+                if (data.role !== 'owner') return <span className="text-muted-foreground">{value}</span>;
+                return (
+                    <div className="space-y-1 py-2 leading-tight">
+                        <p className="text-foreground">{value}</p>
+                        {!data.registered && (
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                                {data.inviteCode && (
+                                    <>
+                                        <span className="font-mono text-muted-foreground">
+                                            Code: <span className="font-semibold text-foreground">{data.inviteCode}</span>
+                                        </span>
+                                        {/* The owner's registration form only shows the code field when
+                                            they arrive through this link, so send the link, not the code. */}
+                                        <button type="button" onClick={() => handleCopyInvite(data)} className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                                            <Copy className="h-3 w-3" />
+                                            {copiedId === data._id ? 'Link copied' : 'Copy invite link'}
                                         </button>
-                                    </td>
-                                </tr>
-                            );
-                        })}
-                        {entries.length === 0 && (
-                            <tr>
-                                <td colSpan={5} className="p-3 text-center text-sm text-muted-foreground">
-                                    No allowed emails yet.
-                                </td>
-                            </tr>
+                                    </>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => handleReissue(data)}
+                                    disabled={busyId === data._id}
+                                    className="inline-flex items-center gap-1 font-medium text-primary hover:underline disabled:opacity-50"
+                                >
+                                    <KeyRound className="h-3 w-3" />
+                                    New code
+                                </button>
+                            </div>
                         )}
-                    </tbody>
-                </table>
+                    </div>
+                );
+            },
+        },
+        {
+            colId: 'status',
+            headerName: 'Status',
+            valueGetter: (p) => (p.data?.registered ? 'Registered' : 'Pending'),
+            minWidth: 180,
+            flex: 1,
+            cellRenderer: ({ data }: ICellRendererParams<AllowedEmail>) =>
+                data?.registered ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Registered{data.name ? ` · ${data.name}` : ''}
+                    </span>
+                ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-400">
+                        <Clock3 className="h-3.5 w-3.5" />
+                        Pending
+                    </span>
+                ),
+        },
+        {
+            colId: 'actions',
+            headerName: '',
+            sortable: false,
+            filter: false,
+            resizable: false,
+            pinned: 'right',
+            width: 72,
+            minWidth: 72,
+            cellRenderer: ({ data }: ICellRendererParams<AllowedEmail>) =>
+                data ? (
+                    <button
+                        type="button"
+                        onClick={() => handleRemove(data)}
+                        disabled={data.email === user?.email || busyId === data._id}
+                        title="Revoke access"
+                        aria-label={`Revoke access for ${data.email}`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                        <Trash2 className="h-4 w-4" />
+                    </button>
+                ) : null,
+        },
+    ];
+
+    return (
+        <div className="flex h-full flex-col bg-card text-foreground">
+            <div className="shrink-0 space-y-4 border-b border-border p-4 sm:p-5">
+                <p className="text-sm text-muted-foreground">Manage who can register and sign in, and who gets admin access.</p>
+
+                <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
+                    <div className="min-w-[240px] flex-1 space-y-1 sm:max-w-sm">
+                        <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Email</label>
+                        <input
+                            type="email"
+                            value={newEmail}
+                            onChange={(e) => setNewEmail(e.target.value)}
+                            required
+                            placeholder="name@example.com"
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring/20"
+                        />
+                    </div>
+                    <div className="space-y-1">
+                        <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Role</label>
+                        <select
+                            value={newRole}
+                            onChange={(e) => setNewRole(e.target.value as Role)}
+                            className="h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring/20"
+                        >
+                            <option value="staff">Staff</option>
+                            <option value="admin">Admin</option>
+                            <option value="owner">Property owner</option>
+                        </select>
+                    </div>
+                    <button
+                        type="submit"
+                        disabled={adding}
+                        className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-50"
+                    >
+                        <Plus className="h-4 w-4" />
+                        {adding ? 'Adding…' : 'Add user'}
+                    </button>
+                    {newRole === 'owner' && (
+                        <div className="w-full space-y-1">
+                            <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Properties this owner can see</label>
+                            <div className="flex flex-wrap gap-2">
+                                {properties.map((property) => {
+                                    const on = newPropertyIds.includes(property._id);
+                                    return (
+                                        <label
+                                            key={property._id}
+                                            className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors ${
+                                                on ? 'border-primary bg-accent text-accent-foreground' : 'border-border text-foreground hover:bg-muted'
+                                            }`}
+                                        >
+                                            <input type="checkbox" checked={on} onChange={() => togglePropertyId(property._id)} className="accent-[var(--primary)]" />
+                                            {property.title}
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                            <p className="text-xs text-muted-foreground">They'll get a single-use invite code to register with. Send it to them yourself.</p>
+                        </div>
+                    )}
+                </form>
+
+                {error && (
+                    <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
+                )}
+            </div>
+
+            <div className="min-h-0 flex-1">
+                <DataGrid<AllowedEmail> rows={entries} columns={columns} getRowId={(e) => e._id} rowHeight={60} />
             </div>
         </div>
     );

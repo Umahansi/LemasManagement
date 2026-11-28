@@ -4,6 +4,7 @@ import PropertyPage from '../features/properties/pages/propertyPage'
 import PropertyDetailLayout from '../features/properties/components/PropertyDetailLayout'
 import PropertyOverviewPage from '../features/properties/pages/PropertyOverviewPage'
 import PropertyIncomePage from '../features/properties/pages/PropertyIncomePage'
+import SyncCalendarsPage from '../features/properties/pages/SyncCalendarsPage'
 import CalendarPage from '../features/properties/pages/CalendarPage'
 import BookingPage from '../features/bookings/pages/BookingPage'
 import BookingFormPage from '../features/bookings/pages/BookingFormPage'
@@ -79,6 +80,7 @@ function App() {
                                         <Route path="calendar" element={<CalendarPage />} />
                                         <Route path="guests" element={<GuestDetailsPage />} />
                                         <Route path="income" element={<PropertyIncomePage />} />
+                                        <Route path="sync" element={<SyncCalendarsPage />} />
                                     </Route>
                                     <Route path="/booking" element={<BookingPage />} />
                                     <Route path="/bookings/new" element={<BookingFormPage />} />

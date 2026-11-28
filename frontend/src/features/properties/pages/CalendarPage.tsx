@@ -1,513 +1,483 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { BedDouble, CalendarDays, CalendarRange, ChevronLeft, ChevronRight, ExternalLink, GanttChart, Phone, Plus, Users, X } from 'lucide-react'
 import { getBookings } from '../../bookings/services/bookingService'
-import { getProperties } from '../services/propertyService'
 import { getUnits, type Unit } from '../services/unitService'
-import RoomsGrid, {
-    type BookingRecord,
-    ROOM_COLUMN_WIDTH,
-    ROOM_COLUMN_WIDTH_NARROW,
-    DAY_COLUMN_WIDTH,
-    DAY_COLUMN_WIDTH_NARROW,
-} from '../../../shared/components/RoomsGrid'
+import StayOverviewGrid from '../components/StayOverviewGrid'
+import QuickBookingModal, { type QuickBookingDraft } from '../components/QuickBookingModal'
+import MonthCalendarView from '../components/MonthCalendarView'
+import ChannelMark from '../components/ChannelMark'
+import { CHANNELS, channelFor } from '../components/channels'
+import { addDays, isPending, startOfDay, type StayBooking } from '../components/stayOverview'
 
-import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
-import { addMonths, format, getDay, parse, startOfWeek, subMonths } from 'date-fns'
-import 'react-big-calendar/lib/css/react-big-calendar.css'
-import './CalendarPage.css'
+type ViewMode = 'timeline' | 'calendar'
+const VIEW_STORAGE_KEY = 'calendarViewMode'
+// Few rooms -> the month calendar reads better; many rooms -> the timeline.
+const CALENDAR_VIEW_MAX_UNITS = 4
 
+const VIEWS = [
+    { label: '2 weeks', days: 14 },
+    { label: 'Month', days: 31 },
+] as const
 
-type PropertyRecord = {
-    _id: string
-    price: number
+const toInputDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+const fromInputDate = (value: string) => {
+    const [y, m, d] = value.split('-').map(Number)
+    return new Date(y, m - 1, d)
 }
 
-type CalendarEvent = {
-    title: string
-    start: Date
-    end: Date
-    resource: BookingRecord
-}
+const formatDay = (value: string | Date) =>
+    new Date(value).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 
-type RoomTabsProps = {
-    units: Unit[]
-    selectedTab: string
-    onTabChange: (tab: string) => void
-}
-
-// The "All Rooms" / per-room tab switcher, shared between the month-view
-// toolbar (individual rooms, and single/zero-unit properties where it never
-// renders) and the range-view toolbar (the All Rooms grid).
-function RoomTabs({ units, selectedTab, onTabChange }: RoomTabsProps) {
-    if (units.length <= 1) return null
-    return (
-        <div className="flex flex-wrap gap-1.5">
-            <button
-                type="button"
-                onClick={() => onTabChange('all')}
-                className={[
-                    'h-10 shrink-0 rounded-lg border px-3 text-sm font-medium shadow-sm transition sm:h-11 sm:px-4',
-                    selectedTab === 'all'
-                        ? 'border-ring bg-accent text-accent-foreground'
-                        : 'border-border bg-card text-foreground hover:border-ring',
-                ].join(' ')}
-            >
-                All Rooms
-            </button>
-            {units.map((unit) => (
-                <button
-                    key={unit._id}
-                    type="button"
-                    onClick={() => onTabChange(unit._id)}
-                    className={[
-                        'h-10 shrink-0 rounded-lg border px-3 text-sm font-medium shadow-sm transition sm:h-11 sm:px-4',
-                        selectedTab === unit._id
-                            ? 'border-ring bg-accent text-accent-foreground'
-                            : 'border-border bg-card text-foreground hover:border-ring',
-                    ].join(' ')}
-                >
-                    {unit.name}
-                </button>
-            ))}
-        </div>
-    )
-}
-
-type CalendarToolbarProps = {
-    date: Date
-    onNavigate: (action: 'PREV' | 'NEXT' | 'TODAY' | 'DATE', newDate?: Date) => void
-    units: Unit[]
-    selectedTab: string
-    onTabChange: (tab: string) => void
-}
-
-const monthOptions = Array.from({ length: 12 }, (_, monthIndex) => monthIndex)
-
-// The month-based toolbar - unchanged behavior, used for individual room
-// tabs and single/zero-unit properties (requirement: "keep existing monthly
-// calendar view unchanged").
-function CustomToolbar({ date, onNavigate, units, selectedTab, onTabChange }: CalendarToolbarProps) {
-    const selectedMonth = date.getMonth()
-    const selectedYear = date.getFullYear()
-
-    return (
-        <div className="mb-4 flex flex-wrap items-center gap-2 sm:gap-3">
-            <label className="relative inline-flex min-w-[130px] flex-1 items-center sm:min-w-[150px] sm:flex-none">
-                <select
-                    className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-border bg-card px-3 pr-10 text-sm shadow-sm outline-none ring-0 transition focus:border-ring sm:h-11"
-                    value={`${selectedMonth}-${selectedYear}`}
-                    onChange={(event) => {
-                        const [monthValue, yearValue] = event.target.value.split('-')
-                        const nextDate = new Date(date)
-                        nextDate.setMonth(Number(monthValue))
-                        nextDate.setFullYear(Number(yearValue))
-                        onNavigate('DATE', nextDate)
-                    }}
-                >
-                    {monthOptions.map((monthIndex) => (
-                        <option key={monthIndex} value={`${monthIndex}-${selectedYear}`}>
-                            {format(new Date(selectedYear, monthIndex, 1), 'MMMM yyyy')}
-                        </option>
-                    ))}
-                </select>
-            </label>
-
-            <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-                <button
-                    type="button"
-                    className="flex h-10 w-10 items-center justify-center text-foreground transition hover:bg-muted sm:h-11 sm:w-12"
-                    onClick={() => onNavigate('PREV')}
-                    aria-label="Previous month"
-                >
-                    ‹
-                </button>
-                <button
-                    type="button"
-                    className="flex h-10 w-10 items-center justify-center border-l border-border text-foreground transition hover:bg-muted sm:h-11 sm:w-12"
-                    onClick={() => onNavigate('NEXT')}
-                    aria-label="Next month"
-                >
-                    ›
-                </button>
-            </div>
-
-            <button
-                type="button"
-                className="h-10 shrink-0 rounded-lg border border-border bg-card px-3 text-sm font-medium text-foreground shadow-sm transition hover:border-ring hover:bg-muted sm:h-11 sm:px-4"
-                onClick={(e) => {
-                    e.stopPropagation()
-                    onNavigate('TODAY')
-                }}
-            >
-                Today
-            </button>
-
-            <RoomTabs units={units} selectedTab={selectedTab} onTabChange={onTabChange} />
-        </div>
-    )
-}
-
-
-/**
- * A drag-to-resize grip below the calendar area - lets the user grow/shrink
- * how much vertical space the calendar takes up instead of it being fixed.
- * Tracks the drag on window listeners (not just the handle itself) so a fast
- * drag that outruns the cursor's exact pixel doesn't drop the gesture.
- */
-function ResizeHandle({ onDrag }: { onDrag: (deltaY: number) => void }) {
-    const draggingRef = useRef(false)
-    const lastYRef = useRef(0)
-
-    useEffect(() => {
-        const handleMove = (clientY: number) => {
-            if (!draggingRef.current) return
-            onDrag(clientY - lastYRef.current)
-            lastYRef.current = clientY
-        }
-        const handleMouseMove = (e: MouseEvent) => handleMove(e.clientY)
-        // preventDefault so dragging the handle doesn't also scroll the page
-        // on a touchscreen - passive: false is required for that.
-        const handleTouchMove = (e: TouchEvent) => {
-            if (!draggingRef.current) return
-            e.preventDefault()
-            const touch = e.touches[0]
-            if (touch) handleMove(touch.clientY)
-        }
-        const stopDragging = () => {
-            draggingRef.current = false
-            document.body.style.cursor = ''
-            document.body.style.userSelect = ''
-        }
-        window.addEventListener('mousemove', handleMouseMove)
-        window.addEventListener('mouseup', stopDragging)
-        window.addEventListener('touchmove', handleTouchMove, { passive: false })
-        window.addEventListener('touchend', stopDragging)
-        window.addEventListener('touchcancel', stopDragging)
-        return () => {
-            window.removeEventListener('mousemove', handleMouseMove)
-            window.removeEventListener('mouseup', stopDragging)
-            window.removeEventListener('touchmove', handleTouchMove)
-            window.removeEventListener('touchend', stopDragging)
-            window.removeEventListener('touchcancel', stopDragging)
-        }
-    }, [onDrag])
-
-    const startDragging = (e: React.MouseEvent) => {
-        draggingRef.current = true
-        lastYRef.current = e.clientY
-        document.body.style.cursor = 'row-resize'
-        document.body.style.userSelect = 'none'
-    }
-
-    const startTouchDragging = (e: React.TouchEvent) => {
-        const touch = e.touches[0]
-        if (!touch) return
-        draggingRef.current = true
-        lastYRef.current = touch.clientY
-    }
-
-    return (
-        <div
-            onMouseDown={startDragging}
-            onTouchStart={startTouchDragging}
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Drag to resize the calendar"
-            className="group flex h-6 w-full shrink-0 cursor-row-resize touch-none items-center justify-center sm:h-4"
-        >
-            <div className="h-1 w-12 rounded-full bg-border transition group-hover:bg-primary" />
-        </div>
-    )
-}
-
-const CALENDAR_MIN_HEIGHT = 340
-const CALENDAR_MAX_HEIGHT = 1400
-const COLUMN_MIN_WIDTH = 22
-const COLUMN_MAX_WIDTH = 160
-
-const localizer = dateFnsLocalizer({
-    format,
-    parse,
-    startOfWeek,
-    getDay,
-    locales: {}
-})
-
-// Below this, phones don't have enough width for the desktop defaults - a
-// narrower room-label column and day columns let a useful few days show up
-// without the user having to manually drag-resize before the grid is usable.
-const NARROW_VIEWPORT_QUERY = '(max-width: 639px)'
-const isNarrowViewport = () => typeof window !== 'undefined' && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+const NARROW_QUERY = '(max-width: 639px)'
 
 function CalendarPage() {
     const { id } = useParams()
-    const [bookings, setBookings] = useState<BookingRecord[]>([])
+    const navigate = useNavigate()
     const [units, setUnits] = useState<Unit[]>([])
-    const [selectedTab, setSelectedTab] = useState('all')
-    const [propertyPrice, setPropertyPrice] = useState<number | null>(null)
-    const [selectedEvent, setSelectedEvent] = useState<BookingRecord | null>(null)
-    const [currentDate, setCurrentDate] = useState(() => new Date())
-    const [calendarHeight, setCalendarHeight] = useState(() => (isNarrowViewport() ? 420 : 560))
-    const [columnWidth, setColumnWidth] = useState(() => (isNarrowViewport() ? DAY_COLUMN_WIDTH_NARROW : DAY_COLUMN_WIDTH))
-    // Not user-draggable (unlike columnWidth/calendarHeight above), so this
-    // stays reactive to viewport changes (e.g. rotating the phone) instead of
-    // only being read once at mount.
-    const [roomColumnWidth, setRoomColumnWidth] = useState(() => (isNarrowViewport() ? ROOM_COLUMN_WIDTH_NARROW : ROOM_COLUMN_WIDTH))
-    // Highlights today's column in the All Rooms grid right after "Today" is
-    // clicked; cleared by the click-anywhere-else handler on the page wrapper.
-    const [highlightToday, setHighlightToday] = useState(false)
+    const [bookings, setBookings] = useState<StayBooking[]>([])
+    const [loading, setLoading] = useState(true)
+    // Start one day before today, so yesterday's check-outs are still in view.
+    const [startDate, setStartDate] = useState(() => addDays(startOfDay(new Date()), -1))
+    const [dayCount, setDayCount] = useState<number>(14)
+    const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+    const [savedView, setSavedView] = useState<ViewMode | null>(() => {
+        const v = localStorage.getItem(VIEW_STORAGE_KEY)
+        return v === 'timeline' || v === 'calendar' ? v : null
+    })
+    const [draft, setDraft] = useState<QuickBookingDraft | null>(null)
+    const [selected, setSelected] = useState<{ booking: StayBooking; top: number; left: number } | null>(null)
+    const [isNarrow, setIsNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches)
+    const [containerWidth, setContainerWidth] = useState(0)
+    const scrollerRef = useRef<HTMLDivElement>(null)
+    const [loadedFor, setLoadedFor] = useState(id)
+    if (loadedFor !== id) {
+        setLoadedFor(id)
+        setLoading(true)
+        setSelected(null)
+    }
 
     useEffect(() => {
-        const mql = window.matchMedia(NARROW_VIEWPORT_QUERY)
-        const handleChange = (e: MediaQueryList | MediaQueryListEvent) => {
-            setRoomColumnWidth(e.matches ? ROOM_COLUMN_WIDTH_NARROW : ROOM_COLUMN_WIDTH)
+        if (!id) return
+        let cancelled = false
+        Promise.all([getBookings(id), getUnits(id)])
+            .then(([bookingData, unitData]) => {
+                if (cancelled) return
+                setBookings(
+                    (bookingData as StayBooking[]).filter((b) => (b.status ?? '').toLowerCase() !== 'cancelled')
+                )
+                setUnits(unitData)
+            })
+            .finally(() => {
+                if (!cancelled) setLoading(false)
+            })
+        return () => {
+            cancelled = true
         }
-        handleChange(mql)
-        mql.addEventListener('change', handleChange)
-        return () => mql.removeEventListener('change', handleChange)
-    }, [])
-
-    const handleResize = (deltaY: number) => {
-        setCalendarHeight((h) => Math.min(CALENDAR_MAX_HEIGHT, Math.max(CALENDAR_MIN_HEIGHT, h + deltaY)))
-    }
-
-    const handleColumnResize = (deltaX: number) => {
-        setColumnWidth((w) => Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, w + deltaX)))
-    }
-
-    const unitNameById = useMemo(() => {
-        const map: Record<string, string> = {}
-        units.forEach((unit) => { map[unit._id] = unit.name })
-        return map
-    }, [units])
-
-    const handleNavigate = (action: 'PREV' | 'NEXT' | 'TODAY' | 'DATE', newDate?: Date) => {
-        if (action === 'PREV') {
-            setHighlightToday(false)
-            setCurrentDate((date) => subMonths(date, 1))
-            return
-        }
-
-        if (action === 'NEXT') {
-            setHighlightToday(false)
-            setCurrentDate((date) => addMonths(date, 1))
-            return
-        }
-
-        if (action === 'TODAY') {
-            setCurrentDate(new Date())
-            setHighlightToday(true)
-            return
-        }
-
-        if (newDate) {
-            setHighlightToday(false)
-            setCurrentDate(newDate)
-        }
-    }
-
-    const showRoomsGrid = units.length > 1 && selectedTab === 'all'
-
-    const events = useMemo(
-        () =>
-            bookings
-                .filter((booking) => selectedTab === 'all' || booking.unitId === selectedTab)
-                .map((booking) => {
-                    // checkOut is always an exclusive boundary (the guest leaves that
-                    // morning, doesn't occupy that night) regardless of source -
-                    // Booking.com's own iCal DTEND uses the same convention, so this
-                    // shift back to the last occupied night applies uniformly.
-                    const endDate = new Date(booking.checkOut)
-                    endDate.setDate(endDate.getDate() - 1)
-                    const unitName = booking.unitId ? unitNameById[booking.unitId] : undefined
-                    return {
-                        title: unitName ? `${unitName} - ${booking.guestName}` : booking.guestName,
-                        start: new Date(booking.checkIn),
-                        end: endDate,
-                        resource: booking
-                    }
-                }) as CalendarEvent[],
-        [bookings, selectedTab, unitNameById]
-    )
-
-    const formatDate = (value: string | Date) =>
-        new Intl.DateTimeFormat('en-US', {
-            year: 'numeric',
-            month: 'short',
-            day: 'numeric'
-        }).format(new Date(value))
-
-    useEffect(() => {
-        const fetchBookings = async () => {
-            if (!id) return
-
-            const [bookingData, propertyData, unitData] = await Promise.all([
-                getBookings(id),
-                getProperties(),
-                getUnits(id)
-            ])
-
-            setBookings(bookingData as BookingRecord[])
-            setUnits(unitData)
-            setSelectedTab('all')
-
-            const property = (propertyData as PropertyRecord[]).find((item) => item._id === id)
-            setPropertyPrice(property?.price ?? null)
-        }
-
-        fetchBookings()
     }, [id])
 
+    useEffect(() => {
+        const mql = window.matchMedia(NARROW_QUERY)
+        const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches)
+        mql.addEventListener('change', onChange)
+        return () => mql.removeEventListener('change', onChange)
+    }, [])
+
+    // Fit the chosen range to the available width; it only scrolls
+    // sideways once days would get narrower than readable.
+    useLayoutEffect(() => {
+        const el = scrollerRef.current
+        if (!el) return
+        const observer = new ResizeObserver(([entry]) => setContainerWidth(entry.contentRect.width))
+        observer.observe(el)
+        return () => observer.disconnect()
+    }, [loading])
+
+    const roomColumnWidth = isNarrow ? 92 : 160
+    const minDayWidth = isNarrow ? 40 : 46
+    const dayWidth = Math.max(minDayWidth, Math.floor((containerWidth - roomColumnWidth) / dayCount) || minDayWidth)
+
+    const viewMode: ViewMode = savedView ?? (units.length <= CALENDAR_VIEW_MAX_UNITS ? 'calendar' : 'timeline')
+    const chooseView = (v: ViewMode) => {
+        setSavedView(v)
+        localStorage.setItem(VIEW_STORAGE_KEY, v)
+    }
+    // Monthly occupancy: booked room-nights out of (rooms x days in the month).
+    // Always the whole month (the one shown in Calendar view, the current month
+    // otherwise) - the timeline's 2-week / month range doesn't change it.
+    // Calendar view: the month on screen. Timeline: the month of the focus day
+    // (the timeline starts one lead-in day earlier), so moving the dates with
+    // the arrows or the date picker moves the occupancy to that month too.
+    const occupancyMonth = useMemo(() => {
+        if (viewMode === 'calendar') return month
+        const focus = addDays(startDate, 1)
+        return new Date(focus.getFullYear(), focus.getMonth(), 1)
+    }, [viewMode, month, startDate])
+    const periodStart = occupancyMonth
+    const periodDays = new Date(occupancyMonth.getFullYear(), occupancyMonth.getMonth() + 1, 0).getDate()
+    const periodStartMs = periodStart.getTime()
+    const occupancy = useMemo(() => {
+        const startMs = periodStartMs
+        const endMs = addDays(new Date(startMs), periodDays).getTime()
+        const activeUnits = units.filter((u) => u.status === 'Active')
+        const rooms = Math.max(1, activeUnits.length)
+        const inactiveIds = new Set(units.filter((u) => u.status !== 'Active').map((u) => u._id))
+        let bookedNights = 0
+        bookings.forEach((b) => {
+            if (b.unitId && inactiveIds.has(b.unitId)) return
+            const from = Math.max(startMs, startOfDay(new Date(b.checkIn)).getTime())
+            const to = Math.min(endMs, startOfDay(new Date(b.checkOut)).getTime())
+            if (to > from) bookedNights += Math.round((to - from) / 86_400_000)
+        })
+        const totalNights = rooms * periodDays
+        bookedNights = Math.min(bookedNights, totalNights)
+        return { rooms, bookedNights, totalNights, pct: Math.round((bookedNights / totalNights) * 100) }
+    }, [bookings, units, periodStartMs, periodDays])
+    const periodLabel = occupancyMonth.toLocaleDateString(undefined, {
+        month: 'long',
+        ...(occupancyMonth.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+    })
+
+    const shiftMonth = (n: number) => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + n, 1))
+    const goToday = () => {
+        setStartDate(addDays(startOfDay(new Date()), -1))
+        setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
+    }
+    const showPopover = (booking: StayBooking, rect: DOMRect) => {
+        const width = 288
+        const left = Math.min(window.innerWidth - width - 12, Math.max(12, rect.left))
+        const top = rect.bottom + 260 > window.innerHeight ? Math.max(12, rect.top - 250) : rect.bottom + 6
+        setSelected((cur) => (cur?.booking._id === booking._id ? null : { booking, top, left }))
+    }
+
+    const unitName = (unitId?: string) => units.find((u) => u._id === unitId)?.name
+
+    const shift = (days: number) => setStartDate((d) => addDays(d, days))
+
+    // Clicking or dragging across days opens the quick reservation popup.
+    const openNewBooking = (unitId?: string, checkIn?: Date, checkOut?: Date) => {
+        const from = checkIn ?? startOfDay(new Date())
+        setSelected(null)
+        setDraft({ unitId, checkIn: from, checkOut: checkOut ?? addDays(from, 1) })
+    }
+
+
     return (
-        <div
-            onClick={() => setHighlightToday(false)}
-            className={[
-                'flex w-full flex-col gap-4 px-4 pb-4 text-foreground',
-                showRoomsGrid ? '' : 'mx-auto max-w-[1700px] xl:h-full xl:min-h-0 xl:flex-row',
-            ].join(' ')}
-        >
-            <div className="flex min-w-0 flex-col bg-card p-4 sm:p-3 xl:flex-1 xl:min-h-0">
-                <div className="flex min-h-[400px] flex-col xl:flex-1">
-                    <CustomToolbar
-                        date={currentDate}
-                        onNavigate={handleNavigate}
-                        units={units}
-                        selectedTab={selectedTab}
-                        onTabChange={setSelectedTab}
-                    />
-                    {showRoomsGrid ? (
-                        <>
-                            <div style={{ height: calendarHeight }} className="overflow-y-auto">
-                                <RoomsGrid
-                                    date={currentDate}
-                                    units={units}
-                                    bookings={bookings}
-                                    height={calendarHeight}
-                                    columnWidth={columnWidth}
-                                    onColumnResize={handleColumnResize}
-                                    highlightToday={highlightToday}
-                                    roomColumnWidth={roomColumnWidth}
-                                />
-                            </div>
-                            <ResizeHandle onDrag={handleResize} />
-                        </>
-                    ) : (
-                        <div className="h-[420px] xl:h-auto xl:flex-1 xl:min-h-0">
-                            <Calendar
-                                localizer={localizer}
-                                events={events}
-                                startAccessor="start"
-                                endAccessor="end"
-                                defaultView="month"
-                                views={[Views.MONTH]}
-                                toolbar={false}
-                                date={currentDate}
-                                onSelectEvent={(event) => setSelectedEvent(event.resource)}
-                                style={{ height: '100%' }}
-                            />
-                        </div>
-                    )}
+        <div className="flex h-full flex-col bg-card text-foreground">
+            {/* Toolbar */}
+            <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-4 pt-5 sm:gap-3 sm:px-6 sm:pt-6">
+                <div role="tablist" aria-label="View" className="flex rounded-md bg-muted p-1">
+                    {([
+                        { v: 'calendar', label: 'Calendar', Icon: CalendarRange },
+                        { v: 'timeline', label: 'Timeline', Icon: GanttChart },
+                    ] as const).map(({ v, label, Icon }) => (
+                        <button
+                            key={v}
+                            type="button"
+                            role="tab"
+                            aria-selected={viewMode === v}
+                            onClick={() => chooseView(v)}
+                            className={`inline-flex h-7 items-center gap-1.5 rounded px-3 text-sm font-medium transition-colors ${
+                                viewMode === v ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            <Icon className="h-4 w-4" />
+                            {label}
+                        </button>
+                    ))}
                 </div>
+
+                {viewMode === 'calendar' ? (
+                    <>
+                        <div className="flex items-center rounded-md border border-border bg-card shadow-sm">
+                            <button
+                                type="button"
+                                onClick={() => shiftMonth(-1)}
+                                aria-label="Previous month"
+                                className="flex h-9 w-9 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                                <ChevronLeft className="h-4 w-4" />
+                            </button>
+                            <span className="flex h-9 min-w-36 items-center justify-center border-x border-border px-3 text-sm font-semibold">
+                                {month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => shiftMonth(1)}
+                                aria-label="Next month"
+                                className="flex h-9 w-9 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                                <ChevronRight className="h-4 w-4" />
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={goToday}
+                            className="h-9 rounded-md border border-border bg-card px-3 text-sm font-medium shadow-sm hover:bg-muted"
+                        >
+                            Today
+                        </button>
+                    </>
+                ) : (
+                    <>
+                    <div className="flex items-center rounded-md border border-border bg-card shadow-sm">
+                        <button
+                            type="button"
+                            onClick={() => shift(-7)}
+                            aria-label="Previous week"
+                            className="flex h-9 w-9 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                            <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <label className="relative flex h-9 items-center gap-2 border-x border-border px-2 text-sm font-medium">
+                            <CalendarDays className="h-4 w-4 text-muted-foreground" />
+                            <input
+                                type="date"
+                                value={toInputDate(startDate)}
+                                onChange={(e) => e.target.value && setStartDate(fromInputDate(e.target.value))}
+                                aria-label="Start date"
+                                className="bg-transparent text-sm outline-none"
+                            />
+                        </label>
+                        <button
+                            type="button"
+                            onClick={() => shift(7)}
+                            aria-label="Next week"
+                            className="flex h-9 w-9 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                            <ChevronRight className="h-4 w-4" />
+                        </button>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={goToday}
+                        className="h-9 rounded-md border border-border bg-card px-3 text-sm font-medium shadow-sm hover:bg-muted"
+                    >
+                        Today
+                    </button>
+
+                    <div role="tablist" aria-label="Range" className="flex rounded-md bg-muted p-1">
+                        {VIEWS.map((v) => (
+                            <button
+                                key={v.days}
+                                type="button"
+                                role="tab"
+                                aria-selected={dayCount === v.days}
+                                onClick={() => setDayCount(v.days)}
+                                className={`h-7 rounded px-3 text-sm font-medium transition-colors ${
+                                    dayCount === v.days ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                            >
+                                {v.label}
+                            </button>
+                        ))}
+                    </div>
+                    </>
+                )}
+
+                <span
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-3 text-sm font-semibold text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
+                    title={`${occupancy.bookedNights} of ${occupancy.totalNights} room-nights booked (${occupancy.rooms} ${occupancy.rooms === 1 ? 'room' : 'rooms'} × ${periodDays} days)`}
+                >
+                    <BedDouble className="h-4 w-4" />
+                    {periodLabel} occupancy {occupancy.pct}% · {occupancy.bookedNights}/{occupancy.totalNights} room-nights
+                </span>
+
+                <button
+                    type="button"
+                    onClick={() => openNewBooking()}
+                    title="Tip: click or drag across days on the calendar to book them"
+                    className="ml-auto inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+                >
+                    <Plus className="h-4 w-4" />
+                    New booking
+                </button>
             </div>
 
-            {!showRoomsGrid && (
-            <aside className="w-full space-y-4 bg-card p-4 sm:p-5 xl:sticky xl:top-4 xl:w-[520px]">
-                <div className=" border border-border bg-muted p-4">
-                    <label className="mb-2 block text-sm font-medium text-foreground">
-                        Guest name
-                    </label>
-                    <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
-                        {selectedEvent?.guestName ?? 'No booking selected'}
-                    </div>
+            {/* Legend */}
+            <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-y border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground sm:px-6">
+                {CHANNELS.map((c) => (
+                    <span key={c.key} className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1" style={{ background: c.bg }}>
+                            <ChannelMark channel={c} size={14} />
+                        </span>
+                        {c.label}
+                    </span>
+                ))}
+                <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-4 rounded-sm bg-muted outline-2 -outline-offset-2 outline-dashed outline-amber-400" />
+                    Pending
+                </span>
+                {viewMode === 'timeline' && (
+                    <span className="hidden sm:inline">· Numbers in each room-type row = rooms still free that night</span>
+                )}
+                <span className="ml-auto hidden md:inline">Click or drag across empty days to add a booking</span>
+            </div>
 
-                    {units.length > 0 && (
-                        <>
-                            <label className="mb-2 mt-4 block text-sm font-medium text-foreground">
-                                Unit
-                            </label>
-                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
-                                {selectedEvent?.unitId ? (unitNameById[selectedEvent.unitId] ?? 'Unassigned') : selectedEvent ? 'Unassigned' : 'Select a booking'}
-                            </div>
-                        </>
-                    )}
-
-                    <div className="mt-4 grid gap-3">
-                        <div>
-                            <label className="mb-2 block text-sm font-medium text-foreground">
-                                Check in
-                            </label>
-                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
-                                {selectedEvent ? formatDate(selectedEvent.checkIn) : 'Select a booking'}
-                            </div>
-                        </div>
-                        <div>
-                            <label className="mb-2 block text-sm font-medium text-foreground">
-                                Check out
-                            </label>
-                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
-                                {selectedEvent ? formatDate(selectedEvent.checkOut) : 'Select a booking'}
-                            </div>
-                        </div>
-                        <div>
-                            <label className="mb-2 block text-sm font-medium text-foreground">
-                                Price
-                            </label>
-                            <div className="rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground">
-                                {(() => {
-                                    // Prefer the booking's own recorded price (what it was
-                                    // actually sold for) over the property's legacy fallback
-                                    // price, which is only ever a placeholder for bookings
-                                    // that never got their own totalPrice/pricePerNight (e.g.
-                                    // synced-but-priceless Booking.com events).
-                                    const bookingAmount = selectedEvent?.totalPrice ?? selectedEvent?.pricePerNight
-                                    if (bookingAmount !== undefined) {
-                                        return `${selectedEvent?.currency ?? 'LKR'} ${bookingAmount.toLocaleString()}`
-                                    }
-                                    return propertyPrice !== null ? `$${propertyPrice}` : 'N/A'
-                                })()}
-                            </div>
-                        </div>
+            {/* Grid */}
+            <div className="min-h-0 flex-1 px-4 pb-4 pt-4 sm:px-6 sm:pb-6">
+            <div ref={scrollerRef} className="relative h-full overflow-auto rounded-xl border border-border bg-card">
+                {loading ? (
+                    <div className="space-y-2 p-5" aria-busy="true">
+                        {Array.from({ length: 8 }).map((_, i) => (
+                            <div key={i} className="h-9 animate-pulse rounded bg-muted" />
+                        ))}
                     </div>
-                </div>
+                ) : (
+                    viewMode === 'calendar' ? (
+                        <MonthCalendarView
+                            units={units}
+                            bookings={bookings}
+                            month={month}
+                            onBookingClick={showPopover}
+                            onEmptyClick={openNewBooking}
+                        />
+                    ) : (
+                        <StayOverviewGrid
+                            units={units}
+                            bookings={bookings}
+                            startDate={startDate}
+                            dayCount={dayCount}
+                            dayWidth={dayWidth}
+                            roomColumnWidth={roomColumnWidth}
+                            onBookingClick={showPopover}
+                            onEmptyClick={openNewBooking}
+                        />
+                    )
+                )}
+            </div>
+            </div>
 
-                <div className=" border border-border p-4 space-y-4 text-sm text-foreground">
-                    <div>
-                        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                            Open or close for bookings
-                        </p>
-                        <div className="flex items-center gap-4">
-                            <label className="flex items-center gap-2">
-                                <input type="radio" name="availability" defaultChecked />
-                                <span>Open</span>
-                            </label>
-                            <label className="flex items-center gap-2">
-                                <input type="radio" name="availability" />
-                                <span>Closed</span>
-                            </label>
-                        </div>
-                    </div>
+            {draft && id && (
+                <QuickBookingModal
+                    propertyId={id}
+                    units={units}
+                    bookings={bookings}
+                    draft={draft}
+                    onClose={() => setDraft(null)}
+                    onCreated={(booking) => {
+                        setBookings((prev) => [...prev, booking])
+                        setDraft(null)
+                    }}
+                    onFullForm={(params) => navigate(`/properties/${id}/bookings/new?${params.toString()}`)}
+                />
+            )}
 
-                    <div>
-                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                            Minimum length of stay
-                        </label>
-                        <div className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
-                            1 night
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className="mb-2 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                            Minimum advance reservation
-                        </label>
-                        <div className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground">
-                            None
-                        </div>
-                    </div>
-                </div>
-            </aside>
+            {selected && (
+                <BookingPopover
+                    booking={selected.booking}
+                    unitName={unitName(selected.booking.unitId)}
+                    top={selected.top}
+                    left={selected.left}
+                    onClose={() => setSelected(null)}
+                    onOpen={() => navigate(`/properties/${id}/bookings/${selected.booking._id}/edit`)}
+                />
             )}
         </div>
+    )
+}
+
+type PopoverProps = {
+    booking: StayBooking
+    unitName?: string
+    top: number
+    left: number
+    onClose: () => void
+    onOpen: () => void
+}
+
+function BookingPopover({ booking, unitName, top, left, onClose, onOpen }: PopoverProps) {
+    const nights = Math.max(
+        1,
+        Math.round((startOfDay(new Date(booking.checkOut)).getTime() - startOfDay(new Date(booking.checkIn)).getTime()) / 86_400_000)
+    )
+    const channel = channelFor(booking.source)
+
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [onClose])
+
+    return (
+        <>
+            <div className="fixed inset-0 z-40" onClick={onClose} />
+            <div
+                role="dialog"
+                aria-label={`Booking for ${booking.guestName}`}
+                className="fixed z-50 w-72 rounded-lg border border-border bg-popover p-4 text-sm text-popover-foreground shadow-xl"
+                style={{ top, left }}
+            >
+                <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                        <p className="truncate text-base font-semibold">{booking.guestName}</p>
+                        <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded px-0.5" style={{ background: channel.bg }}>
+                                <ChannelMark channel={channel} size={12} />
+                            </span>
+                            {channel.label} · {booking.status || 'Confirmed'}
+                            {isPending(booking) && <span className="font-semibold text-amber-600"> (awaiting confirmation)</span>}
+                        </p>
+                    </div>
+                    <button type="button" onClick={onClose} aria-label="Close" className="text-muted-foreground hover:text-foreground">
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+
+                <dl className="mt-3 space-y-1.5 text-sm">
+                    <div className="flex justify-between gap-3">
+                        <dt className="text-muted-foreground">Check-in</dt>
+                        <dd className="font-medium">{formatDay(booking.checkIn)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                        <dt className="text-muted-foreground">Check-out</dt>
+                        <dd className="font-medium">{formatDay(booking.checkOut)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                        <dt className="text-muted-foreground">Room</dt>
+                        <dd className="font-medium">{unitName ?? 'Not assigned'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                        <dt className="text-muted-foreground">Nights</dt>
+                        <dd className="font-medium">{nights}</dd>
+                    </div>
+                    {booking.totalPrice != null && (
+                        <div className="flex justify-between gap-3">
+                            <dt className="text-muted-foreground">Total</dt>
+                            <dd className="font-medium tabular-nums">
+                                {booking.currency ?? ''} {booking.totalPrice.toLocaleString()}
+                            </dd>
+                        </div>
+                    )}
+                </dl>
+
+                {(booking.guests || booking.guestPhone) && (
+                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+                        {booking.guests ? (
+                            <span className="inline-flex items-center gap-1">
+                                <Users className="h-3.5 w-3.5" /> {booking.guests} guests
+                            </span>
+                        ) : null}
+                        {booking.guestPhone && (
+                            <a href={`tel:${booking.guestPhone}`} className="inline-flex items-center gap-1 hover:text-foreground">
+                                <Phone className="h-3.5 w-3.5" /> {booking.guestPhone}
+                            </a>
+                        )}
+                    </div>
+                )}
+
+                <button
+                    type="button"
+                    onClick={onOpen}
+                    className="mt-4 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                >
+                    Open booking <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+            </div>
+        </>
     )
 }
 

@@ -35,6 +35,10 @@ const booking = new mongoose.Schema({
     amountUSD : {type:Number, default: null},
     advancePayment : {type:Number},
     advancePaymentDate : {type:Date},
+    // Food & beverage sold to this reservation (restaurant/bar/room service),
+    // in the booking's currency - recorded by staff from the booking page and
+    // shown as an optional column in the bookings list/report.
+    fnbSale : {type:Number, default:null},
     notes : {type:String},
     source : {type:String},
     status : {type:String},

@@ -1,162 +1,234 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { Search } from 'lucide-react'
-import { getGuests } from '../services/guestService'
-import Pagination from '../../../shared/components/Pagination'
+import { useNavigate, useParams } from 'react-router-dom'
+import type { ColDef, ICellRendererParams } from 'ag-grid-community'
+import { Mail, Phone, Search, UserRound, X } from 'lucide-react'
+import { getBookings } from '../../bookings/services/bookingService'
 import { countries } from '../../../shared/constants/countries'
+import DataGrid from '../../../shared/components/dataGrid/DataGrid'
+import { dateFilterParams, numberFilterParams } from '../../../shared/components/dataGrid/gridTheme'
+import { guestsFromBookings, type GuestRow, type GuestSourceBooking } from '../utils/guestDirectory'
 
-type Booking = {
-    _id: string
-    propertyId: string
-    guestName: string
-    checkIn: string
-    checkOut: string
-    country: string
-    email: string
-}
+const fmtDate = (d?: Date) => (d ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '-')
+
+const countryName = (code?: string) => (code ? countries.find((c) => c.code === code)?.name ?? code : undefined)
+const spentText = (spent: Record<string, number>) =>
+    Object.entries(spent)
+        .map(([cur, amt]) => `${cur} ${amt.toLocaleString(undefined, { maximumFractionDigits: 2 })}`)
+        .join(' · ')
 
 function GuestDetailsPage() {
     const { id } = useParams()
-    const [bookings, setBookings] = useState<Booking[]>([])
+    const navigate = useNavigate()
+    const [bookings, setBookings] = useState<GuestSourceBooking[]>([])
     const [loading, setLoading] = useState(true)
-    const [itemsPerPage, setItemsPerPage] = useState(10)
-    const [currentPage, setCurrentPage] = useState(1)
-    const [searchTerm, setSearchTerm] = useState('')
-    const [statusFilter, setStatusFilter] = useState('All')
-    const [sourceFilter, setSourceFilter] = useState('All')
+    const [search, setSearch] = useState('')
+    const [loadedFor, setLoadedFor] = useState(id)
+    if (loadedFor !== id) {
+        setLoadedFor(id)
+        setLoading(true)
+    }
 
     useEffect(() => {
-        const load = async () => {
-            setLoading(true)
-            const data = await getGuests(id)
-            // sort by most recently created (_id contains timestamp)
-            const sorted = [...data].sort((a: any, b: any) => 
-                new Date(b.checkIn).getTime() - new Date(a.checkIn).getTime()
-            )
-            setBookings(sorted)
-            setLoading(false)
+        let cancelled = false
+        getBookings(id)
+            .then((data: GuestSourceBooking[]) => {
+                if (!cancelled) setBookings(data)
+            })
+            .finally(() => {
+                if (!cancelled) setLoading(false)
+            })
+        return () => {
+            cancelled = true
         }
-
-        load()
     }, [id])
 
-    const filteredBookings = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase()
-    return bookings.filter((booking) => {
-        const matchesSearch = term.length === 0 || 
-            booking.guestName.toLowerCase().includes(term) ||
-            booking.email?.toLowerCase().includes(term)
-        return matchesSearch
-    })
-    }, [bookings, searchTerm])
+    const guests = useMemo(() => guestsFromBookings(bookings), [bookings])
+    const repeat = guests.filter((g) => g.stays > 1).length
+    const withContact = guests.filter((g) => g.phone || g.email).length
 
-    const totalItems = filteredBookings.length
-    const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage))
-
-    const paginatedBookings = useMemo(() => {
-        const startIndex = (currentPage - 1) * itemsPerPage
-        return filteredBookings.slice(startIndex, startIndex + itemsPerPage)
-    }, [bookings, currentPage, itemsPerPage])
-
-    useEffect(() => {
-        setCurrentPage(1)
-    }, [itemsPerPage])
-
-    useEffect(() => {
-        if (currentPage > totalPages) {
-            setCurrentPage(totalPages)
-        }
-    }, [currentPage, totalPages])
-
-    if (loading) return <div className="p-6 text-sm text-muted-foreground">Loading guest details...</div>
+    const columns = useMemo<ColDef<GuestRow>[]>(
+        () => [
+            {
+                colId: 'name',
+                headerName: 'Guest',
+                field: 'name',
+                flex: 1.6,
+                minWidth: 200,
+                cellRenderer: ({ data }: ICellRendererParams<GuestRow>) =>
+                    data ? (
+                        <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">
+                                {data.name
+                                    .split(/\s+/)
+                                    .filter(Boolean)
+                                    .slice(0, 2)
+                                    .map((p) => p[0]?.toUpperCase())
+                                    .join('') || <UserRound className="h-4 w-4" />}
+                            </span>
+                            <span className="truncate font-medium text-foreground">{data.name}</span>
+                            {data.stays > 1 && (
+                                <span className="shrink-0 rounded-full bg-gold-soft px-2 py-0.5 text-[11px] font-semibold text-gold">Repeat</span>
+                            )}
+                        </div>
+                    ) : null,
+            },
+            {
+                colId: 'phone',
+                headerName: 'Phone',
+                field: 'phone',
+                minWidth: 160,
+                flex: 1,
+                cellRenderer: ({ data }: ICellRendererParams<GuestRow>) =>
+                    data?.phone ? (
+                        <a href={`tel:${data.phone}`} className="inline-flex items-center gap-1.5 text-foreground hover:text-primary">
+                            <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+                            {data.phone}
+                        </a>
+                    ) : (
+                        <span className="text-muted-foreground">-</span>
+                    ),
+            },
+            {
+                colId: 'email',
+                headerName: 'Email',
+                field: 'email',
+                minWidth: 200,
+                flex: 1.3,
+                cellRenderer: ({ data }: ICellRendererParams<GuestRow>) =>
+                    data?.email ? (
+                        <a href={`mailto:${data.email}`} className="inline-flex min-w-0 items-center gap-1.5 text-foreground hover:text-primary">
+                            <Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{data.email}</span>
+                        </a>
+                    ) : (
+                        <span className="text-muted-foreground">-</span>
+                    ),
+            },
+            {
+                colId: 'country',
+                headerName: 'Country',
+                valueGetter: (p) => countryName(p.data?.country) ?? '',
+                width: 150,
+                cellRenderer: ({ value }: ICellRendererParams<GuestRow>) => value || <span className="text-muted-foreground">-</span>,
+            },
+            {
+                colId: 'stays',
+                headerName: 'Stays',
+                field: 'stays',
+                filter: 'agNumberColumnFilter',
+                filterParams: numberFilterParams,
+                type: 'rightAligned',
+                width: 120,
+            },
+            {
+                colId: 'nights',
+                headerName: 'Nights',
+                field: 'nights',
+                filter: 'agNumberColumnFilter',
+                filterParams: numberFilterParams,
+                type: 'rightAligned',
+                width: 125,
+            },
+            {
+                colId: 'lastStay',
+                headerName: 'Last stay',
+                valueGetter: (p) => p.data?.lastCheckIn ?? null,
+                filter: 'agDateColumnFilter',
+                filterParams: dateFilterParams,
+                sort: 'desc',
+                minWidth: 200,
+                cellRenderer: ({ data }: ICellRendererParams<GuestRow>) =>
+                    data ? (
+                        <span className="whitespace-nowrap">
+                            {fmtDate(data.lastCheckIn)} – {fmtDate(data.lastCheckOut)}
+                        </span>
+                    ) : null,
+            },
+            {
+                colId: 'nextStay',
+                headerName: 'Upcoming',
+                valueGetter: (p) => p.data?.nextCheckIn ?? null,
+                filter: 'agDateColumnFilter',
+                filterParams: dateFilterParams,
+                width: 150,
+                cellRenderer: ({ data }: ICellRendererParams<GuestRow>) =>
+                    data?.nextCheckIn ? (
+                        <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-foreground">{fmtDate(data.nextCheckIn)}</span>
+                    ) : (
+                        <span className="text-muted-foreground">-</span>
+                    ),
+            },
+            {
+                colId: 'source',
+                headerName: 'Source',
+                field: 'source',
+                width: 140,
+            },
+            {
+                colId: 'spent',
+                headerName: 'Total spent',
+                valueGetter: (p) => (p.data ? Object.values(p.data.spent).reduce((a, b) => a + b, 0) : 0),
+                filter: 'agNumberColumnFilter',
+                filterParams: numberFilterParams,
+                type: 'rightAligned',
+                minWidth: 160,
+                cellRenderer: ({ data }: ICellRendererParams<GuestRow>) =>
+                    data && Object.keys(data.spent).length ? (
+                        <span className="tabular-nums">{spentText(data.spent)}</span>
+                    ) : (
+                        <span className="text-muted-foreground">-</span>
+                    ),
+            },
+        ],
+        []
+    )
 
     return (
-        <div className="flex h-full flex-col  ">
-
-                <div className="flex flex-wrap items-end gap-3 p-4 sm:p-5">
-                    <div className="w-full space-y-1 sm:w-auto">
-                        <div className="flex h-10 items-center gap-2 bg-card px-3 shadow-sm focus-within:border-ring">
-                            <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-                            <input
-                                type="text"
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                                placeholder="Search..."
-                                className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground sm:w-64"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="space-y-1">
-                        <select
-                            value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
-                            className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
-                        >
-                            <option value="All">All</option>
-                            <option value="Confirmed">Confirmed</option>
-                            <option value="Pending">Pending</option>
-                            <option value="Cancelled">Cancelled</option>
-                        </select>
-                    </div>
-
-                    <div className="space-y-1">
-                        <select
-                            value={sourceFilter}
-                            onChange={(e) => setSourceFilter(e.target.value)}
-                            className="h-10 bg-card px-5 text-sm text-foreground shadow-sm outline-none focus:border-ring"
-                        >
-                            <option value="All">All</option>
-                            <option value="Manual">Manual</option>
-                            <option value="Booking.com">Booking.com</option>
-                            <option value="Airbnb">Airbnb</option>
-                        </select>
-                    </div>
+        <div className="flex h-full flex-col bg-card">
+            <div className="shrink-0 space-y-4 border-b border-border p-4 sm:p-5">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <p className="text-sm font-medium text-foreground">
+                        {guests.length} {guests.length === 1 ? 'guest' : 'guests'}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                        <span className="font-semibold text-gold">{repeat}</span> repeat ·{' '}
+                        <span className="font-semibold text-foreground">{withContact}</span> with contact details
+                    </p>
                 </div>
-
-            <div className="flex-1 min-h-0 overflow-auto">
-                <table className="w-full min-w-[640px] border-collapse">
-                    <thead className="sticky top-0">
-                        <tr className="bg-muted text-left text-sm text-muted-foreground">
-                            <th className="p-3 font-medium">Guest Name</th>
-                            <th className="p-3 font-medium">Country</th>
-                            <th className="p-3 font-medium">Contact Details</th>
-                            <th className="p-3 font-medium">Check In</th>
-                            <th className="p-3 font-medium">Check Out</th>
-                            <th className="p-3 font-medium">No. Nights</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {paginatedBookings.map((booking) => (
-                            <tr key={booking._id} className="border-b border-border hover:bg-muted">
-                                <td className="p-3 text-sm text-foreground">{booking.guestName}</td>
-                                <td className="p-3 text-sm text-foreground">
-                                    {countries.find(c => c.code === booking.country)?.name ?? booking.country ?? 'N/A'}
-                                </td>                                <td className="p-3 text-sm text-foreground">{booking.email ?? 'N/A'}</td>
-                                <td className="p-3 text-sm text-foreground">{new Date(booking.checkIn).toLocaleDateString()}</td>
-                                <td className="p-3 text-sm text-foreground">{new Date(booking.checkOut).toLocaleDateString()}</td>
-                            </tr>
-                        ))}
-                        {paginatedBookings.length === 0 && (
-                            <tr>
-                                <td colSpan={5} className="p-3 text-center text-sm text-muted-foreground">
-                                    No guest bookings found.
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
+                <div className="flex min-w-[220px] max-w-sm items-center gap-2 rounded-md border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring/20">
+                    <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <input
+                        type="search"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search name, phone, email or country"
+                        aria-label="Search guests"
+                        className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+                    />
+                    {search && (
+                        <button type="button" onClick={() => setSearch('')} aria-label="Clear search" className="text-muted-foreground hover:text-foreground">
+                            <X className="h-4 w-4" />
+                        </button>
+                    )}
+                </div>
             </div>
 
-            <div className="shrink-0">
-                <Pagination
-                    currentPage={currentPage}
-                    totalPages={totalPages}
-                    totalItems={totalItems}
-                    itemsPerPage={itemsPerPage}
-                    onPageChange={setCurrentPage}
-                    onItemsPerPageChange={setItemsPerPage}
-                />
+            <div className="min-h-0 flex-1">
+                {loading ? (
+                    <div className="space-y-2 p-5" aria-busy="true">
+                        {Array.from({ length: 8 }).map((_, i) => (
+                            <div key={i} className="h-10 animate-pulse rounded bg-muted" />
+                        ))}
+                    </div>
+                ) : (
+                    <DataGrid<GuestRow>
+                        rows={guests}
+                        columns={columns}
+                        getRowId={(g) => g.key}
+                        quickFilter={search}
+                        onRowClick={(g) => navigate(`/properties/${id ?? g.latestPropertyId}/bookings/${g.latestBookingId}/edit`)}
+                    />
+                )}
             </div>
         </div>
     )

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import type { ColDef, ICellRendererParams } from 'ag-grid-community';
+import DataGrid from '../../../shared/components/dataGrid/DataGrid';
 import axios from 'axios';
 import { getProperties, updateProperty, deleteProperty, type Property } from '../services/propertyService';
-import { Building2, Edit, Plus, Search, Trash } from 'lucide-react';
+import { Building2, Edit, Plus, Search, Trash, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import Pagination from '../../../shared/components/Pagination';
 import PropertyTypeSelect from '../components/PropertyTypeSelect';
 import { useAuth } from '../../auth/AuthContext';
+import { useSelectedProperty } from '../../../shared/SelectedPropertyContext';
 import { formatAvailability, formatSyncStatus, isFullyBookedToday } from '../utils/propertyDisplay';
 
 const editInputClass =
@@ -32,11 +34,9 @@ function PropertyPage() {
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
-    const [statusFilter, setStatusFilter] = useState('All');
-    const [itemsPerPage, setItemsPerPage] = useState(10);
-    const [currentPage, setCurrentPage] = useState(1);
     const navigate = useNavigate();
     const { isAdmin } = useAuth();
+    const { refreshProperties } = useSelectedProperty();
 
     // DD/MM/YYYY, matching the actual calendar day the "Availability" column
     // reflects (see the Sri-Lanka-day-boundary fix in propertyRoute.ts).
@@ -55,35 +55,6 @@ function PropertyPage() {
 
         fetchProperties();
     }, []);
-
-    const filteredProperties = useMemo(() => {
-        const term = searchTerm.trim().toLowerCase();
-
-        return properties.filter((property) => {
-            const matchesSearch = term.length === 0 || property.title.toLowerCase().includes(term);
-            const matchesStatus = statusFilter === 'All' || property.status === statusFilter;
-
-            return matchesSearch && matchesStatus;
-        });
-    }, [properties, searchTerm, statusFilter]);
-
-    const totalItems = filteredProperties.length;
-    const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage));
-
-    const paginatedProperties = useMemo(() => {
-        const startIndex = (currentPage - 1) * itemsPerPage;
-        return filteredProperties.slice(startIndex, startIndex + itemsPerPage);
-    }, [currentPage, filteredProperties, itemsPerPage]);
-
-    useEffect(() => {
-        setCurrentPage(1);
-    }, [searchTerm, statusFilter, itemsPerPage]);
-
-    useEffect(() => {
-        if (currentPage > totalPages) {
-            setCurrentPage(totalPages);
-        }
-    }, [currentPage, totalPages]);
 
     const openEdit = (property: Property) => {
         setEditingProperty(property);
@@ -121,6 +92,7 @@ function PropertyPage() {
             });
             setProperties((prev) => prev.map((p) => (p._id === updated._id ? { ...p, ...updated } : p)));
             setEditingProperty(null);
+            refreshProperties();
         } catch (err) {
             setEditError(axios.isAxiosError(err) && err.response?.data?.message
                 ? err.response.data.message
@@ -138,6 +110,7 @@ function PropertyPage() {
         try {
             await deleteProperty(property._id);
             setProperties((prev) => prev.filter((p) => p._id !== property._id));
+            refreshProperties();
         } catch (err) {
             setDeleteError(axios.isAxiosError(err) && err.response?.data?.message
                 ? err.response.data.message
@@ -149,150 +122,144 @@ function PropertyPage() {
 
     if (loading) return <div className="p-4">Loading properties...</div>;
 
-    return (
-        <div className="bg-card text-foreground p-4 h-full flex flex-col space-y-4">
-            <div className="flex flex-wrap items-end gap-3">
-                <div className="w-full space-y-1 sm:w-auto">
-                    <div className="flex h-10 items-center gap-2 bg-card px-3 shadow-sm focus-within:border-ring">
-                        <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-                        <input
-                            type="text"
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            placeholder="Search guest or property"
-                            className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground sm:w-64"
-                        />
+    const admin = isAdmin();
+    const columns: ColDef<Property>[] = [
+        {
+            colId: 'cover',
+            headerName: '',
+            sortable: false,
+            filter: false,
+            resizable: false,
+            width: 84,
+            minWidth: 84,
+            cellRenderer: ({ data }: ICellRendererParams<Property>) =>
+                data?.coverImage ? (
+                    <img src={data.coverImage} alt="" className="h-11 w-11 rounded-lg object-cover" />
+                ) : (
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+                        <Building2 className="h-5 w-5" />
                     </div>
-                </div>
+                ),
+        },
+        {
+            colId: 'title',
+            headerName: 'Name',
+            field: 'title',
+            flex: 1.4,
+            minWidth: 200,
+            cellRenderer: ({ value }: ICellRendererParams<Property>) => <span className="font-medium text-foreground">{value}</span>,
+        },
+        { colId: 'location', headerName: 'Location', field: 'location', flex: 1, minWidth: 140 },
+        { colId: 'type', headerName: 'Type', field: 'type', width: 140 },
+        {
+            colId: 'units',
+            headerName: 'Units',
+            valueGetter: (p) => p.data?.unitsSummary?.count ?? null,
+            filter: 'agNumberColumnFilter',
+            width: 110,
+            cellRenderer: ({ value }: ICellRendererParams<Property>) => (value != null ? `${value} units` : 'N/A'),
+        },
+        {
+            colId: 'availability',
+            headerName: `Availability (${todayLabel})`,
+            valueGetter: (p) => formatAvailability(p.data?.unitsSummary),
+            flex: 1,
+            minWidth: 190,
+            cellRenderer: ({ data, value }: ICellRendererParams<Property>) => (
+                <span className={isFullyBookedToday(data?.unitsSummary) ? 'font-semibold text-destructive' : 'text-foreground'}>{value}</span>
+            ),
+        },
+        { colId: 'sync', headerName: 'iCal sync', valueGetter: (p) => formatSyncStatus(p.data?.unitsSummary), flex: 1, minWidth: 170 },
+        ...(admin
+            ? [
+                  {
+                      colId: 'actions',
+                      headerName: '',
+                      sortable: false,
+                      filter: false,
+                      resizable: false,
+                      pinned: 'right' as const,
+                      width: 104,
+                      minWidth: 104,
+                      cellRenderer: ({ data }: ICellRendererParams<Property>) =>
+                          data ? (
+                              <div className="flex items-center gap-1">
+                                  <button
+                                      type="button"
+                                      title="Edit"
+                                      aria-label={`Edit ${data.title}`}
+                                      onClick={() => openEdit(data)}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  >
+                                      <Edit className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                      type="button"
+                                      title="Delete"
+                                      aria-label={`Delete ${data.title}`}
+                                      disabled={deletingId === data._id}
+                                      onClick={() => handleDelete(data)}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                                  >
+                                      <Trash className="h-4 w-4" />
+                                  </button>
+                              </div>
+                          ) : null,
+                  } satisfies ColDef<Property>,
+              ]
+            : []),
+    ];
 
-                <div className="space-y-1">
-                    <select
-                        value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value)}
-                        className="h-10 bg-card px-3 text-sm text-foreground shadow-sm outline-none focus:border-ring"
-                    >
-                        <option value="All">All</option>
-                        <option value="Confirmed">Confirmed</option>
-                        <option value="Pending">Pending</option>
-                        <option value="Cancelled">Cancelled</option>
-                    </select>
+    return (
+        <div className="flex h-full flex-col bg-card text-foreground">
+            <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border p-4 sm:p-5">
+                <p className="text-sm font-medium">
+                    {properties.length} {properties.length === 1 ? 'property' : 'properties'}
+                </p>
+                <div className="flex min-w-[220px] max-w-sm flex-1 items-center gap-2 rounded-md border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring/20">
+                    <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <input
+                        type="search"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        placeholder="Search properties"
+                        aria-label="Search properties"
+                        className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+                    />
+                    {searchTerm && (
+                        <button type="button" onClick={() => setSearchTerm('')} aria-label="Clear search" className="text-muted-foreground hover:text-foreground">
+                            <X className="h-4 w-4" />
+                        </button>
+                    )}
                 </div>
-
-                {isAdmin() && (
+                {admin && (
                     <button
                         type="button"
                         onClick={() => navigate('/properties/new')}
-                        className="ml-auto flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+                        className="ml-auto inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
                     >
                         <Plus className="h-4 w-4" />
-                        New Property
+                        New property
                     </button>
                 )}
             </div>
 
             {deleteError && (
-                <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <p className="mx-4 mt-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive sm:mx-5">
                     {deleteError}
                 </p>
             )}
 
-            <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-border">
-                <table className="w-full min-w-[920px] border-collapse">
-                    <thead className="sticky top-0">
-                        <tr className="bg-muted text-left text-sm text-muted-foreground">
-                            <th className="p-3 font-medium"></th>
-                            <th className="p-3 font-medium">Name</th>
-                            <th className="p-3 font-medium">Location</th>
-                            <th className="p-3 font-medium">Type</th>
-                            <th className="p-3 font-medium">Units</th>
-                            <th className="p-3 font-medium">Availability ({todayLabel})</th>
-                            <th className="p-3 font-medium">iCal Sync</th>
-                            <th className="p-3 font-medium"></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {paginatedProperties.map((property) => (
-                            <tr
-                                key={property._id}
-                                onClick={() => navigate(`/properties/${property._id}`)}
-                                className="border-b border-border hover:bg-muted cursor-pointer"
-                            >
-                                <td className="p-3">
-                                    {property.coverImage ? (
-                                        <img
-                                            src={property.coverImage}
-                                            alt=""
-                                            className="h-12 w-12 rounded-lg object-cover"
-                                        />
-                                    ) : (
-                                        <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                                            <Building2 className="h-5 w-5" />
-                                        </div>
-                                    )}
-                                </td>
-                                <td className="p-3 text-sm font-medium text-foreground">{property.title}</td>
-                                <td className="p-3 text-sm text-foreground">{property.location}</td>
-                                <td className="p-3 text-sm text-foreground">{property.type}</td>
-                                <td className="p-3 text-sm text-foreground">
-                                    {property.unitsSummary ? `${property.unitsSummary.count} units` : 'N/A'}
-                                </td>
-                                <td
-                                    className={[
-                                        'p-3 text-sm',
-                                        isFullyBookedToday(property.unitsSummary) ? 'font-medium text-destructive' : 'text-foreground',
-                                    ].join(' ')}
-                                >
-                                    {formatAvailability(property.unitsSummary)}
-                                </td>
-                                <td className="p-3 text-sm text-foreground">{formatSyncStatus(property.unitsSummary)}</td>
-                                <td className="p-3">
-                                    <div className="flex gap-2">
-                                        {isAdmin() && (
-                                            <button
-                                                className="text-muted-foreground hover:text-foreground"
-                                                onClick={(e) => {
-                                                    e.stopPropagation()
-                                                    openEdit(property)
-                                                }}
-                                            >
-                                                <Edit size={16} />
-                                            </button>
-                                        )}
-                                        {isAdmin() && (
-                                            <button
-                                                className="text-destructive hover:text-destructive/80 disabled:cursor-not-allowed disabled:opacity-50"
-                                                disabled={deletingId === property._id}
-                                                onClick={(e) => {
-                                                    e.stopPropagation()
-                                                    handleDelete(property)
-                                                }}
-                                            >
-                                                <Trash size={16} />
-                                            </button>
-                                        )}
-                                    </div>
-                                </td>
-                            </tr>
-                        ))}
-                        {filteredProperties.length === 0 && (
-                            <tr>
-                                <td colSpan={8} className="p-3 text-center text-sm text-muted-foreground">
-                                    No properties found.
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
+            <div className="min-h-0 flex-1">
+                <DataGrid<Property>
+                    rows={properties}
+                    columns={columns}
+                    getRowId={(p) => p._id}
+                    rowHeight={64}
+                    quickFilter={searchTerm}
+                    onRowClick={(p) => navigate(`/properties/${p._id}`)}
+                />
             </div>
-
-            <Pagination
-                currentPage={currentPage}
-                totalPages={totalPages}
-                totalItems={totalItems}
-                itemsPerPage={itemsPerPage}
-                onPageChange={setCurrentPage}
-                onItemsPerPageChange={setItemsPerPage}
-            />
 
             {editingProperty && (
                 <>

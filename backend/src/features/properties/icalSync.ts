@@ -6,6 +6,7 @@ import Unit from './Unit'
 import Booking from '../bookings/Booking'
 import { findAvailableUnit } from './availability'
 import { sendPushToAllUsers } from '../notifications/pushService'
+import { recordChannelStatus } from '../channels/ChannelConnection'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -189,6 +190,9 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
         }
     }
 
+    // Status for the Sync calendars page only - doesn't affect the sync.
+    await recordChannelStatus(propertyId, unitId, 'booking.com', { ok: true, eventCount: seenUids.length })
+
     return { unitId, propertyId, seenUids, hadEvents: eventsByUid.size > 0, created, updated }
 }
 
@@ -223,6 +227,7 @@ export const syncIcalBookings = async () => {
                         results.push(result)
                     } catch (error) {
                         console.error(`Failed to sync unit "${unit.name}" (${unit._id}) of property ${property._id}:`, error)
+                        await recordChannelStatus(property._id, unit._id, 'booking.com', { ok: false, error: (error as Error)?.message ?? 'Could not read this calendar link' })
                     }
                 }
             } else if (property.icalUrl) {
@@ -240,6 +245,7 @@ export const syncIcalBookings = async () => {
                     results.push(result)
                 } catch (error) {
                     console.error(`Failed to sync property ${property._id}:`, error)
+                    await recordChannelStatus(property._id, null, 'booking.com', { ok: false, error: (error as Error)?.message ?? 'Could not read this calendar link' })
                 }
             } else {
                 continue

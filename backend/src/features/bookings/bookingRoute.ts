@@ -98,7 +98,7 @@ router.post('/', async (req: Request, res: Response) => {
         const {
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
             checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
-            advancePayment, advancePaymentDate, notes, source, status,
+            advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
         // unitId is only required for property types that actually have the
@@ -116,7 +116,7 @@ router.post('/', async (req: Request, res: Response) => {
         const newBooking = new Booking({
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
             checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
-            advancePayment, advancePaymentDate, notes, source, status,
+            advancePayment, advancePaymentDate, fnbSale, notes, source, status,
             createdBy: req.user?.email,
         });
         await newBooking.save();
@@ -220,7 +220,7 @@ router.post('/group', async (req: Request, res: Response) => {
     try {
         const {
             propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, mealType, mealSupplementPerNight, currency, advancePayment, advancePaymentDate,
+            checkIn, checkOut, mealType, mealSupplementPerNight, currency, advancePayment, advancePaymentDate, fnbSale,
             notes, source, status, units,
         } = req.body as any;
 
@@ -253,7 +253,7 @@ router.post('/group', async (req: Request, res: Response) => {
                         propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                         checkIn: checkInDate, checkOut: checkOutDate,
                         pricePerNight: u.pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice: u.totalPrice,
-                        advancePayment, advancePaymentDate, notes, source, status, groupId,
+                        advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
                         createdBy: req.user?.email,
                     })),
                     { session, ordered: true }
@@ -400,7 +400,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         const groupId = req.params.groupId as string;
         const {
             propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, mealType, mealSupplementPerNight, currency, advancePayment, advancePaymentDate,
+            checkIn, checkOut, mealType, mealSupplementPerNight, currency, advancePayment, advancePaymentDate, fnbSale,
             notes, source, status, units,
         } = req.body as any;
 
@@ -452,7 +452,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                             propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
                             checkIn: checkInDate, checkOut: checkOutDate,
                             pricePerNight: u.pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice: u.totalPrice,
-                            advancePayment, advancePaymentDate, notes, source, status,
+                            advancePayment, advancePaymentDate, fnbSale, notes, source, status,
                         },
                         { session }
                     );
@@ -474,7 +474,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                             propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                             checkIn: checkInDate, checkOut: checkOutDate,
                             pricePerNight: u.pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice: u.totalPrice,
-                            advancePayment, advancePaymentDate, notes, source, status, groupId,
+                            advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
                             createdBy: req.user?.email,
                         })),
                         { session, ordered: true }
@@ -604,7 +604,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         const {
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
             checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
-            advancePayment, advancePaymentDate, notes, source, status,
+            advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
         if (unitId) {
@@ -620,7 +620,7 @@ router.put('/:id', async (req: Request, res: Response) => {
             {
                 propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                 checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
-                advancePayment, advancePaymentDate, notes, source, status,
+                advancePayment, advancePaymentDate, fnbSale, notes, source, status,
             },
             { new: true }
         );

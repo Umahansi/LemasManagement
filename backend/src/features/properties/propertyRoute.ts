@@ -8,7 +8,7 @@ import cloudinary from '../../config/cloudinary';
 import { buildIcsFeed } from './icalExport';
 import { getFullyOccupiedDateRanges, getUnitOccupiedDateRanges } from './availability';
 import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
-import { syncIcalBookings } from './icalSync';
+import { runAllCalendarSyncs } from '../channels/channelSync';
 import { authenticate, requireAdmin, requireStaff } from '../auth/auth';
 
 const router = Router();
@@ -78,6 +78,10 @@ router.get('/:id/ical-export.ics', async (req, res) => {
 
         let unitId = req.query.unitId;
         if (Array.isArray(unitId)) unitId = unitId[0];
+        // ?channel=airbnb|expedia|agoda|booking.com - the site this link is
+        // pasted into. Defaults to booking.com, the original behaviour.
+        const rawChannel = String(Array.isArray(req.query.channel) ? req.query.channel[0] : req.query.channel ?? 'booking.com').toLowerCase();
+        const forChannel = ['booking.com', 'airbnb', 'expedia', 'agoda'].includes(rawChannel) ? rawChannel : 'booking.com';
 
         let closedRanges;
         if (unitId) {
@@ -88,14 +92,14 @@ router.get('/:id/ical-export.ics', async (req, res) => {
             }
             // Per-unit occupancy is just that one unit's own bookings - no
             // "how many units are taken" threshold needed.
-            closedRanges = await getUnitOccupiedDateRanges(unit._id, rangeStart, rangeEnd);
+            closedRanges = await getUnitOccupiedDateRanges(unit._id, rangeStart, rangeEnd, forChannel);
         } else {
             // A date only counts as "closed" once every unit is taken - a single
             // booking no longer closes a multi-unit property. Booking.com-sourced
             // bookings still count toward that "every unit taken" threshold, but
             // a day fully occupied purely by its own reservations is never
             // exported back to it - see getFullyOccupiedDateRanges.
-            closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd);
+            closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd, forChannel);
         }
 
         const ics = buildIcsFeed(closedRanges.map((range) => ({
@@ -138,7 +142,8 @@ router.get('/sync-ical', async (req, res) => {
     }
 
     try {
-        await syncIcalBookings();
+        // Airbnb / Expedia / Agoda direct links, then the Booking.com sync.
+        await runAllCalendarSyncs();
         res.json({ message: 'iCal sync complete' });
     } catch (error) {
         res.status(500).json({ message: 'Error running iCal sync' });
