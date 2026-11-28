@@ -1,3 +1,5 @@
+import { roundToDay } from '../channels/calendarDays';
+
 export type ExportableBooking = {
     _id: unknown;
     checkIn: Date;
@@ -12,7 +14,10 @@ function pad(value: number): string {
 // doesn't depend on the server's local timezone - checkIn/checkOut are stored
 // as UTC midnight of the intended calendar day (matching how `new Date("YYYY-MM-DD")`
 // parses a plain date string), so UTC getters recover that date exactly.
-function formatIcsDate(date: Date): string {
+function formatIcsDate(raw: Date): string {
+    // Nearest UTC midnight - a booking saved by a server on Sri Lanka time
+    // (5 Jan stored as 4 Jan 18:30 UTC) must still go out as 5 Jan.
+    const date = roundToDay(raw);
     return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}`;
 }
 

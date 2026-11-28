@@ -6,6 +6,7 @@ import Booking from '../bookings/Booking'
 import { findAvailableUnit } from '../properties/availability'
 import { syncIcalBookings } from '../properties/icalSync'
 import { notifySyncChanges } from './syncNotifications'
+import { DAY_MS, roundToDay, todayUtc } from './calendarDays'
 import ChannelConnection, { CHANNEL_LABELS, recordChannelStatus, type ChannelKey } from './ChannelConnection'
 
 /**
@@ -71,12 +72,10 @@ type ConnectionDoc = {
     importUrl?: string | null
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000
-
 // iCal dates arrive at midnight in the feed's own timezone (Expedia sends Sri
-// Lanka midnight = 18:30 UTC the day before). Bookings are stored at UTC
-// midnight of the calendar day, so round to the nearest UTC midnight.
-const toDay = (d: Date) => Math.round(d.getTime() / DAY_MS) * DAY_MS
+// Lanka midnight = 18:30 UTC the day before); bookings are stored at UTC
+// midnight of the calendar day - see calendarDays.ts.
+const toDay = (d: Date) => roundToDay(d).getTime()
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
@@ -108,15 +107,25 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     if (nights.size > 0) {
         const first = Math.min(...nights.keys())
         const last = Math.max(...nights.keys()) + DAY_MS
-        // Everything Lemas already knows for this room on those dates, except
-        // what this very link created earlier.
+        // What already owns these nights. Airbnb labels real reservations
+        // ("Reserved") apart from closed dates, so only bookings entered in
+        // Lemas itself (direct/manual) can take its nights - never another
+        // site's synced stay, which may just be an echo of this Airbnb one.
+        // Expedia/Agoda can't tell the difference, so anything Lemas already
+        // has, except what this very link created, takes precedence.
+        const ownerFilter =
+            channel === 'airbnb'
+                ? { $or: [{ icalUid: { $exists: false } }, { icalUid: null }] }
+                : { $or: [{ icalUid: { $exists: false } }, { icalUid: null }, { icalUid: { $not: new RegExp(`^${escapeRegex(prefix)}`) } }] }
         const known = await Booking.find({
             propertyId: conn.propertyId,
             checkIn: { $lt: new Date(last) },
             checkOut: { $gt: new Date(first) },
             status: { $not: /^cancelled$/i },
-            ...(unitId ? { $and: [{ $or: [{ unitId }, { unitId: null }, { unitId: { $exists: false } }] }] } : {}),
-            $or: [{ icalUid: { $exists: false } }, { icalUid: null }, { icalUid: { $not: new RegExp(`^${escapeRegex(prefix)}`) } }],
+            $and: [
+                ownerFilter,
+                ...(unitId ? [{ $or: [{ unitId }, { unitId: null }, { unitId: { $exists: false } }] }] : []),
+            ],
         }).select('checkIn checkOut').lean()
         for (const b of known) {
             for (let d = toDay(b.checkIn as Date); d < toDay(b.checkOut as Date); d += DAY_MS) nights.delete(d)
@@ -124,7 +133,7 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     }
 
     // Past nights are never new bookings - sites mark them unavailable anyway.
-    const today = Math.floor(Date.now() / DAY_MS) * DAY_MS
+    const today = todayUtc()
     const lastFeedNight = nights.size ? Math.max(...nights.keys()) : 0
     for (const d of [...nights.keys()]) if (d < today) nights.delete(d)
 
@@ -209,10 +218,10 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     return { eventCount: seen.length }
 }
 
-/** Syncs every Airbnb / Expedia / Agoda link (optionally for one property). */
-export async function syncDirectChannels(propertyId?: string) {
+/** Syncs the given direct links (default: all Airbnb / Expedia / Agoda), optionally for one property. */
+export async function syncDirectChannels(propertyId?: string, channels: ChannelKey[] = ['airbnb', 'expedia', 'agoda']) {
     const conns = await ChannelConnection.find({
-        channel: { $ne: 'booking.com' },
+        channel: { $in: channels },
         importUrl: { $exists: true, $nin: [null, ''] },
         ...(propertyId ? { propertyId } : {}),
     }).lean<ConnectionDoc[]>()
@@ -238,9 +247,13 @@ export async function syncDirectChannels(propertyId?: string) {
 }
 
 /**
- * Direct OTA links first, so a stay is attributed to the site it was really
- * booked on; then the existing Booking.com sync, whose own guard skips stays
- * already known from another source.
+ * Order matters while sites still import each other's calendars, since a
+ * stay can then appear in several feeds:
+ *  1. Airbnb - its feed tells real reservations ("Reserved") apart from
+ *     closed dates, so its stays are the most trustworthy.
+ *  2. Booking.com - skips anything already booked from another source.
+ *  3. Expedia, Agoda - list every closed night the same way, so they only
+ *     claim nights nobody else has.
  */
 export async function runAllCalendarSyncs() {
     if (isRunning) {
@@ -249,13 +262,12 @@ export async function runAllCalendarSyncs() {
     }
     isRunning = true
     try {
-        await syncDirectChannels()
-    } catch (err) {
-        console.error('[Channel Sync] direct channels failed', err)
+        await syncDirectChannels(undefined, ['airbnb']).catch((err) => console.error('[Channel Sync] Airbnb failed', err))
+        await syncIcalBookings().catch((err) => console.error('[Channel Sync] Booking.com failed', err))
+        await syncDirectChannels(undefined, ['expedia', 'agoda']).catch((err) => console.error('[Channel Sync] Expedia/Agoda failed', err))
     } finally {
         isRunning = false
     }
-    await syncIcalBookings()
 }
 
 // Every 15 minutes - with Lemas as the hub a booking travels site -> Lemas ->
