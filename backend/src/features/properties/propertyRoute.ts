@@ -1,4 +1,4 @@
-import {Router} from 'express';
+import {Router, type Response} from 'express';
 import mongoose from 'mongoose';
 import multer from 'multer';
 import Property from './property';
@@ -66,7 +66,34 @@ function validateUnitsList(unitsList: UnitListInput[]): string | null {
  *      500:
  *        description: Error generating the feed
  */
+const EXPORT_CHANNELS = ['booking.com', 'airbnb', 'expedia', 'agoda'];
+
+// "booking", "bookingcom" and "booking.com" all mean Booking.com.
+const normalizeExportChannel = (raw: unknown) => {
+    const value = String(raw ?? 'booking.com').toLowerCase();
+    const key = value === 'booking' || value === 'bookingcom' ? 'booking.com' : value;
+    return EXPORT_CHANNELS.includes(key) ? key : 'booking.com';
+};
+
 router.get('/:id/ical-export.ics', async (req, res) => {
+    let unitId = req.query.unitId;
+    if (Array.isArray(unitId)) unitId = unitId[0];
+    const channel = Array.isArray(req.query.channel) ? req.query.channel[0] : req.query.channel;
+    await sendIcalExport(req.params.id, unitId ? String(unitId) : undefined, normalizeExportChannel(channel), res);
+});
+
+/**
+ * @swagger
+ * /api/properties/{id}/ical/{channel}/{scope}.ics:
+ *  get:
+ *    summary: Same feed as ical-export.ics, as a plain path ending in .ics with no query string - some sites (e.g. Agoda) reject calendar links that contain "?". scope is a unit id, or "all" for the whole property.
+ */
+router.get('/:id/ical/:channel/:scope.ics', async (req, res) => {
+    const scope = String(req.params.scope);
+    await sendIcalExport(req.params.id, scope === 'all' ? undefined : scope, normalizeExportChannel(req.params.channel), res);
+});
+
+async function sendIcalExport(propertyId: string, unitId: string | undefined, forChannel: string, res: Response) {
     try {
         // Built with Date.UTC rather than setHours(0,0,0,0) - the latter zeroes
         // to the *server's local* midnight, which drifts from the UTC-midnight
@@ -76,16 +103,12 @@ router.get('/:id/ical-export.ics', async (req, res) => {
         const rangeStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
         const rangeEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + EXPORT_WINDOW_MONTHS, now.getUTCDate()));
 
-        let unitId = req.query.unitId;
-        if (Array.isArray(unitId)) unitId = unitId[0];
-        // ?channel=airbnb|expedia|agoda|booking.com - the site this link is
-        // pasted into. Defaults to booking.com, the original behaviour.
-        const rawChannel = String(Array.isArray(req.query.channel) ? req.query.channel[0] : req.query.channel ?? 'booking.com').toLowerCase();
-        const forChannel = ['booking.com', 'airbnb', 'expedia', 'agoda'].includes(rawChannel) ? rawChannel : 'booking.com';
+        // forChannel = the site this link is pasted into (default booking.com,
+        // the original behaviour); its own reservations aren't sent back to it.
 
         let closedRanges;
         if (unitId) {
-            const unit = await Unit.findOne({ _id: unitId as string, propertyId: req.params.id });
+            const unit = await Unit.findOne({ _id: unitId, propertyId });
             if (!unit) {
                 res.status(404).json({ message: 'Unit not found for this property' });
                 return;
@@ -99,7 +122,7 @@ router.get('/:id/ical-export.ics', async (req, res) => {
             // bookings still count toward that "every unit taken" threshold, but
             // a day fully occupied purely by its own reservations is never
             // exported back to it - see getFullyOccupiedDateRanges.
-            closedRanges = await getFullyOccupiedDateRanges(req.params.id, rangeStart, rangeEnd, forChannel);
+            closedRanges = await getFullyOccupiedDateRanges(propertyId, rangeStart, rangeEnd, forChannel);
         }
 
         const ics = buildIcsFeed(closedRanges.map((range) => ({
@@ -112,7 +135,7 @@ router.get('/:id/ical-export.ics', async (req, res) => {
     } catch (error) {
         res.status(500).json({ message: 'Error generating iCal export' });
     }
-});
+}
 
 /**
  * @swagger
