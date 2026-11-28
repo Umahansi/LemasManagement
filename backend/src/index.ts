@@ -54,7 +54,7 @@ app.use('/api/channels', channelRoutes)
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
 connectDB().then(seedAllowedEmails);
 // Airbnb / Expedia / Agoda direct links, then the existing Booking.com sync -
-// on startup and hourly.
+// on startup and every 15 minutes.
 runAllCalendarSyncs()
 startCalendarSync()
 startPushCleanupCrons()

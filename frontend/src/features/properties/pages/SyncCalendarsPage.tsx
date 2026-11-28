@@ -259,7 +259,7 @@ function SyncCalendarsPage() {
                         {connected} {connected === 1 ? 'calendar' : 'calendars'} connected
                         {failing > 0 && <span className="ml-2 font-semibold text-destructive">· {failing} need attention</span>}
                     </p>
-                    <p className="text-xs text-muted-foreground">Lemas checks every connected calendar every hour.</p>
+                    <p className="text-xs text-muted-foreground">Lemas checks every connected calendar every 15 minutes.</p>
                 </div>
                 <button
                     type="button"

@@ -15,21 +15,23 @@ import ChannelConnection, { CHANNEL_LABELS, recordChannelStatus, type ChannelKey
  * which runs right after this one (see runAllCalendarSyncs).
  *
  * Safety rules, because the same database holds every live reservation:
- *  - Every booking created here gets icalUid "<channel>:<connectionId>:<uid>".
+ *  - Every booking created here gets icalUid "<channel>:<connectionId>:<first night>".
  *    Cleanup only ever deletes bookings carrying that exact connection prefix,
  *    so manually entered bookings (even ones typed in with source "Expedia")
  *    and other connections' bookings can never be removed by it.
  *  - Cleanup is skipped when a fetch returns no events (a failed/blank fetch
  *    must never wipe live bookings) and never touches past stays.
- *  - A stay that already exists in Lemas from another route on the same dates
- *    (our own export reflected back by the OTA, or the same reservation that
- *    reached us via Booking.com) is skipped instead of duplicated.
+ *  - Feeds are read night by night: a night Lemas already has from anywhere
+ *    else (our own export reflected back, or another site's stay that this
+ *    site closed) never becomes a booking here. Sites like Expedia list every
+ *    closed night as "Unavailable" and can't tell their own reservations from
+ *    nights closed by another calendar, so this is the only reliable signal.
+ *  - Past nights, a lone "tonight" (same-day cut-off) and the closed run at
+ *    the end of a site's bookable window are ignored.
  */
 
 let isRunning = false
 
-// Same reasoning as icalSync.ts: a day of slack for timezone re-encoding.
-const DATE_MATCH_TOLERANCE_MS = 24 * 60 * 60 * 1000
 // Calendar-window edge blocks sit far in the future - ignore beyond a year.
 const SYNC_HORIZON_MS = 365 * 24 * 60 * 60 * 1000
 
@@ -69,6 +71,14 @@ type ConnectionDoc = {
     importUrl?: string | null
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// iCal dates arrive at midnight in the feed's own timezone (Expedia sends Sri
+// Lanka midnight = 18:30 UTC the day before). Bookings are stored at UTC
+// midnight of the calendar day, so round to the nearest UTC midnight.
+const toDay = (d: Date) => Math.round(d.getTime() / DAY_MS) * DAY_MS
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
 async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     const channel = conn.channel as ChannelKey
     const label = CHANNEL_LABELS[channel]
@@ -76,49 +86,89 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     const unitId = conn.unitId ?? null
 
     const events = await ical.async.fromURL(conn.importUrl!)
-    const byUid = new Map<string, ical.VEvent>()
+    const vevents: ical.VEvent[] = []
     for (const event of Object.values(events)) {
-        if (!event || event.type !== 'VEVENT' || !event.uid) continue
-        byUid.set(event.uid, event as ical.VEvent)
+        if (event && event.type === 'VEVENT' && event.uid) vevents.push(event as ical.VEvent)
     }
+
+    // Work night by night. Sites like Expedia list every closed night as its
+    // own one-night event, and can't tell their own reservations apart from
+    // nights they closed because of another site's calendar - so a night only
+    // counts as this site's booking if Lemas doesn't already have it.
+    const nights = new Map<number, ical.VEvent>()
+    for (const event of vevents) {
+        if (!event.start || !event.end) continue
+        if (BLOCK_SUMMARY[channel]?.test(String(event.summary ?? ''))) continue
+        const start = toDay(event.start as Date)
+        const end = toDay(event.end as Date)
+        if (end <= start || start - Date.now() > SYNC_HORIZON_MS) continue
+        for (let d = start; d < end; d += DAY_MS) if (!nights.has(d)) nights.set(d, event)
+    }
+
+    if (nights.size > 0) {
+        const first = Math.min(...nights.keys())
+        const last = Math.max(...nights.keys()) + DAY_MS
+        // Everything Lemas already knows for this room on those dates, except
+        // what this very link created earlier.
+        const known = await Booking.find({
+            propertyId: conn.propertyId,
+            checkIn: { $lt: new Date(last) },
+            checkOut: { $gt: new Date(first) },
+            status: { $not: /^cancelled$/i },
+            ...(unitId ? { $and: [{ $or: [{ unitId }, { unitId: null }, { unitId: { $exists: false } }] }] } : {}),
+            $or: [{ icalUid: { $exists: false } }, { icalUid: null }, { icalUid: { $not: new RegExp(`^${escapeRegex(prefix)}`) } }],
+        }).select('checkIn checkOut').lean()
+        for (const b of known) {
+            for (let d = toDay(b.checkIn as Date); d < toDay(b.checkOut as Date); d += DAY_MS) nights.delete(d)
+        }
+    }
+
+    // Past nights are never new bookings - sites mark them unavailable anyway.
+    const today = Math.floor(Date.now() / DAY_MS) * DAY_MS
+    const lastFeedNight = nights.size ? Math.max(...nights.keys()) : 0
+    for (const d of [...nights.keys()]) if (d < today) nights.delete(d)
+
+    // Back-to-back remaining nights become one stay, keyed by its first night.
+    const allStays: { start: number; end: number; event: ical.VEvent }[] = []
+    for (const day of [...nights.keys()].sort((a, b) => a - b)) {
+        const prev = allStays[allStays.length - 1]
+        if (prev && prev.end === day) prev.end = day + DAY_MS
+        else allStays.push({ start: day, end: day + DAY_MS, event: nights.get(day)! })
+    }
+
+    const stays = allStays.filter((stay) => {
+        const length = (stay.end - stay.start) / DAY_MS
+        // Tonight on its own is the sites' same-day cut-off ("advance notice"),
+        // not a reservation.
+        if (stay.start === today && length === 1) return false
+        // A long closed run reaching the end of the feed is the edge of the
+        // site's bookable window (e.g. Expedia: "availability provided through
+        // <date>"), not a reservation.
+        if (stay.end === lastFeedNight + DAY_MS && length >= 7 && stay.start - today > 180 * DAY_MS) return false
+        return true
+    })
 
     const seen: string[] = []
     let created = 0
     let updated = 0
-
-    for (const event of byUid.values()) {
+    for (const stay of stays) {
+        const icalUid = `${prefix}${isoDay(stay.start)}`
+        seen.push(icalUid)
+        const checkIn = new Date(stay.start)
+        const checkOut = new Date(stay.end)
         try {
-            const checkIn = event.start as Date | undefined
-            const checkOut = event.end as Date | undefined
-            if (!checkIn || !checkOut || checkOut <= checkIn) continue
-            if (checkIn.getTime() - Date.now() > SYNC_HORIZON_MS) continue
-            if (BLOCK_SUMMARY[channel]?.test(String(event.summary ?? ''))) continue
-
-            const icalUid = prefix + event.uid
-            seen.push(icalUid)
-
             const existing = await Booking.findOne({ propertyId: conn.propertyId, icalUid })
             if (existing) {
-                existing.checkIn = checkIn
-                existing.checkOut = checkOut
-                if (unitId && (!existing.unitId || String(existing.unitId) === String(unitId))) existing.unitId = unitId
-                await existing.save()
-                updated++
+                if (existing.checkOut.getTime() !== checkOut.getTime() || existing.checkIn.getTime() !== checkIn.getTime()) {
+                    existing.checkIn = checkIn
+                    existing.checkOut = checkOut
+                    await existing.save()
+                    updated++
+                }
                 continue
             }
-
-            // Already in Lemas from another route? Then it isn't new.
-            const sameStay = await Booking.findOne({
-                propertyId: conn.propertyId,
-                source: { $not: new RegExp(`^${escapeRegex(channel)}$`, 'i') },
-                ...(unitId ? { $or: [{ unitId }, { unitId: null }, { unitId: { $exists: false } }] } : {}),
-                checkIn: { $gte: new Date(checkIn.getTime() - DATE_MATCH_TOLERANCE_MS), $lte: new Date(checkIn.getTime() + DATE_MATCH_TOLERANCE_MS) },
-                checkOut: { $gte: new Date(checkOut.getTime() - DATE_MATCH_TOLERANCE_MS), $lte: new Date(checkOut.getTime() + DATE_MATCH_TOLERANCE_MS) },
-            })
-            if (sameStay) continue
-
             const resolvedUnitId = unitId ?? (await findAvailableUnit(conn.propertyId, checkIn, checkOut))?._id ?? null
-            const notes = reservationNotes(channel, event)
+            const notes = reservationNotes(channel, stay.event)
             const booking = await Booking.create({
                 propertyId: conn.propertyId,
                 unitId: resolvedUnitId,
@@ -137,19 +187,22 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
                 url: `/properties/${conn.propertyId}/bookings/${booking._id}/edit`,
             }).catch((err) => console.error('[push] send failed', err))
         } catch (err: any) {
-            // Two servers syncing the same database at once can race on the
-            // same new event - the unique (propertyId, icalUid) index turns
-            // that into a duplicate-key error; the row already exists.
+            // Two servers syncing the same database can race on the same new
+            // stay - the unique (propertyId, icalUid) index makes that a
+            // duplicate-key error; the row already exists.
             if (err?.code !== 11000) throw err
         }
     }
 
+    // Remove this link's own future bookings that are no longer in its feed
+    // (cancelled there, or now known to be another site's stay). Skipped when
+    // the fetch returned nothing, so a failed fetch never wipes bookings.
     let removed = 0
-    if (byUid.size > 0) {
+    if (vevents.length > 0) {
         const res = await Booking.deleteMany({
             propertyId: conn.propertyId,
             icalUid: { $regex: `^${escapeRegex(prefix)}`, $nin: seen },
-            checkOut: { $gte: new Date() },
+            checkOut: { $gt: new Date() },
         })
         removed = res.deletedCount ?? 0
     }
@@ -207,8 +260,10 @@ export async function runAllCalendarSyncs() {
     await syncIcalBookings()
 }
 
+// Every 15 minutes - with Lemas as the hub a booking travels site -> Lemas ->
+// other sites, so a short Lemas interval keeps the double-booking window small.
 export function startCalendarSync() {
-    cron.schedule('0 * * * *', () => {
+    cron.schedule('*/15 * * * *', () => {
         console.log('Running calendar sync...')
         runAllCalendarSyncs()
     })
