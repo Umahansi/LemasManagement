@@ -231,9 +231,9 @@ function NewPropertyPage() {
                             const preview = row.type.trim() ? namesFor(row) : []
                             return (
                                 <div key={index} className="rounded-lg border border-border p-3">
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1.4fr)_120px_minmax(0,1fr)_minmax(0,1fr)]">
+                                    <div className="grid grid-cols-2 items-end gap-3">
                                         <div>
-                                            <label className="text-xs font-medium text-muted-foreground">Room type</label>
+                                            <label className="block truncate text-xs font-medium text-muted-foreground">Room type</label>
                                             <input
                                                 value={row.type}
                                                 onChange={(e) => updateRow(index, 'type', e.target.value)}
@@ -243,7 +243,7 @@ function NewPropertyPage() {
                                             />
                                         </div>
                                         <div>
-                                            <label className="text-xs font-medium text-muted-foreground">Rooms</label>
+                                            <label className="block truncate text-xs font-medium text-muted-foreground">Rooms</label>
                                             <div className="mt-1 flex h-[38px] items-center rounded-lg border border-input bg-card">
                                                 <button type="button" onClick={() => stepCount(index, -1)} aria-label="Fewer rooms" className="flex h-full w-9 items-center justify-center text-primary hover:bg-muted">
                                                     <Minus className="h-3.5 w-3.5" />
@@ -262,13 +262,15 @@ function NewPropertyPage() {
                                             </div>
                                         </div>
                                         <div>
-                                            <label className="text-xs font-medium text-muted-foreground">
-                                                Price per night <span className="font-normal">(optional)</span>
+                                            <label className="block truncate text-xs font-medium text-muted-foreground">
+                                                Price / night <span className="font-normal">(optional)</span>
                                             </label>
                                             <input type="number" min={0} value={row.pricePerNight} onChange={(e) => updateRow(index, 'pricePerNight', e.target.value)} placeholder="Set on each booking" className={inputClass} />
                                         </div>
                                         <div>
-                                            <label className="text-xs font-medium text-muted-foreground">First room no.</label>
+                                            <label className="block truncate text-xs font-medium text-muted-foreground">
+                                                First room no. <span className="font-normal">(optional)</span>
+                                            </label>
                                             <input
                                                 value={row.firstName}
                                                 onChange={(e) => updateRow(index, 'firstName', e.target.value)}
