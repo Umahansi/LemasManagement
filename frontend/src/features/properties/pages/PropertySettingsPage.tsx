@@ -573,7 +573,7 @@ function PropertySettingsPage() {
                                 <input value={newType.first} onChange={(e) => setNewType((p) => ({ ...p, first: e.target.value }))} placeholder="e.g. 100" className={`${field} w-24`} />
                             </div>
                             <div>
-                                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Price / night</label>
+                                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Price / night (optional)</label>
                                 <input type="number" min={0} value={newType.price} onChange={(e) => setNewType((p) => ({ ...p, price: e.target.value }))} placeholder="0" className={`${field} w-32 text-right`} />
                             </div>
                             <button type="submit" disabled={busy !== null} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">

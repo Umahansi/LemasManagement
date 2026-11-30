@@ -89,7 +89,7 @@ function NewPropertyPage() {
         if (rows.length === 0) return 'Add at least one room type.'
         if (rows.some((r) => !r.type.trim())) return 'Every room type needs a name.'
         if (rows.some((r) => !(Math.floor(Number(r.count)) >= 1))) return 'Every room type needs at least 1 room.'
-        if (rows.some((r) => !r.pricePerNight || Number(r.pricePerNight) <= 0)) return 'Every room type needs a price greater than 0.'
+        if (rows.some((r) => r.pricePerNight.trim() !== '' && Number(r.pricePerNight) < 0)) return 'Prices can’t be negative.'
         const types = rows.map((r) => r.type.trim().toLowerCase())
         if (new Set(types).size !== types.length) return 'Room type names must be different.'
         const allNames = rows.flatMap((r) => namesFor(r)).map((n) => n.toLowerCase())
@@ -115,7 +115,8 @@ function NewPropertyPage() {
                 namesFor(row).map((roomName) => ({
                     name: roomName,
                     type: row.type.trim(),
-                    pricePerNight: Number(row.pricePerNight),
+                    // Optional - left empty, the rate is entered on each booking.
+                    ...(Number(row.pricePerNight) > 0 ? { pricePerNight: Number(row.pricePerNight) } : {}),
                 }))
             )
 
@@ -261,8 +262,10 @@ function NewPropertyPage() {
                                             </div>
                                         </div>
                                         <div>
-                                            <label className="text-xs font-medium text-muted-foreground">Price per night</label>
-                                            <input type="number" min={0} value={row.pricePerNight} onChange={(e) => updateRow(index, 'pricePerNight', e.target.value)} className={inputClass} />
+                                            <label className="text-xs font-medium text-muted-foreground">
+                                                Price per night <span className="font-normal">(optional)</span>
+                                            </label>
+                                            <input type="number" min={0} value={row.pricePerNight} onChange={(e) => updateRow(index, 'pricePerNight', e.target.value)} placeholder="Set on each booking" className={inputClass} />
                                         </div>
                                         <div>
                                             <label className="text-xs font-medium text-muted-foreground">First room no.</label>

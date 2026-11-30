@@ -32,8 +32,11 @@ function validateUnitsList(unitsList: UnitListInput[]): string | null {
     for (const unit of unitsList) {
         const name = (unit.name ?? '').trim();
         if (!name) return 'Every unit needs a name';
-        const price = Number(unit.pricePerNight);
-        if (!Number.isFinite(price) || price <= 0) return 'Every unit needs a price greater than 0';
+        // Price is optional - the rate can be set on each booking instead.
+        if (unit.pricePerNight != null && (unit.pricePerNight as unknown) !== '') {
+            const price = Number(unit.pricePerNight);
+            if (!Number.isFinite(price) || price < 0) return 'Prices must be 0 or more';
+        }
         const key = name.toLowerCase();
         if (seenNames.has(key)) return 'Unit names must be unique';
         seenNames.add(key);
@@ -398,7 +401,7 @@ router.get('/:id/availability', async (req, res) => {
  *      201:
  *        description: Property created successfully
  *      400:
- *        description: Invalid unitsList (missing/duplicate name, non-positive price)
+ *        description: Invalid unitsList (missing/duplicate name, negative price)
  *      500:
  *        description: Error creating property
  */
@@ -438,7 +441,9 @@ router.post('/', requireAdmin, async (req, res) => {
                         propertyId: property._id,
                         name: unit.name!.trim(),
                         type: unit.type,
-                        pricePerNight: Number(unit.pricePerNight),
+                        ...(unit.pricePerNight != null && (unit.pricePerNight as unknown) !== '' && Number(unit.pricePerNight) > 0
+                            ? { pricePerNight: Number(unit.pricePerNight) }
+                            : {}),
                         icalUrl: unit.icalUrl?.trim() || undefined,
                     })),
                     { session, ordered: true }
