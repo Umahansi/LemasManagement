@@ -38,7 +38,7 @@ const deleteProperty = async (id: string) => {
 type NewPropertyUnitInput = {
   name: string;
   type?: string;
-  pricePerNight: number;
+  pricePerNight?: number;
   icalUrl?: string;
 };
 
