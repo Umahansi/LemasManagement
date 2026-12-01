@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { addMonths, format, subMonths } from 'date-fns'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import PortalLayout from '../components/PortalLayout'
+import PortalOverview from '../components/PortalOverview'
+import PortalBookings from '../components/PortalBookings'
+import PortalFinance from '../components/PortalFinance'
 import RoomsGrid, {
     ROOM_COLUMN_WIDTH,
     ROOM_COLUMN_WIDTH_NARROW,
     DAY_COLUMN_WIDTH,
     DAY_COLUMN_WIDTH_NARROW,
 } from '../../../shared/components/RoomsGrid'
-import { getOwnerBookings, type OwnerBooking, type OwnerProperty } from '../services/ownerService'
+import type { OwnerProperty } from '../services/ownerService'
+import { useOwnerBookings } from '../hooks/useOwnerBookings'
 
 const COLUMN_MIN_WIDTH = 22
 const COLUMN_MAX_WIDTH = 160
@@ -16,17 +20,9 @@ const NARROW_VIEWPORT_QUERY = '(max-width: 639px)'
 const isNarrowViewport = () => typeof window !== 'undefined' && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
 
 function CalendarForProperty({ property }: { property: OwnerProperty }) {
-    const [bookings, setBookings] = useState<OwnerBooking[]>([])
-    const [loading, setLoading] = useState(true)
+    const { bookings, loading } = useOwnerBookings(property._id)
     const [currentDate, setCurrentDate] = useState(() => new Date())
     const [columnWidth, setColumnWidth] = useState(() => (isNarrowViewport() ? DAY_COLUMN_WIDTH_NARROW : DAY_COLUMN_WIDTH))
-
-    useEffect(() => {
-        setLoading(true)
-        getOwnerBookings(property._id)
-            .then(setBookings)
-            .finally(() => setLoading(false))
-    }, [property._id])
 
     // RoomsGrid takes checkIn/checkOut as string | Date and the rest of the
     // shape matches, so the scoped payload drops straight in - the grid has
@@ -90,10 +86,18 @@ function CalendarForProperty({ property }: { property: OwnerProperty }) {
     )
 }
 
+/** The client portal: shows whichever section is open, keyed by property so each switch reloads. */
 function PortalCalendarPage() {
     return (
         <PortalLayout>
-            {(property) => (property ? <CalendarForProperty property={property} /> : null)}
+            {(property, section, modules) => {
+                if (!property) return null
+                const showMoney = modules.includes('finance')
+                if (section === 'overview') return <PortalOverview key={property._id} property={property} showMoney={showMoney} />
+                if (section === 'bookings') return <PortalBookings key={property._id} property={property} showMoney={showMoney} />
+                if (section === 'finance') return <PortalFinance key={property._id} property={property} />
+                return <CalendarForProperty key={property._id} property={property} />
+            }}
         </PortalLayout>
     )
 }

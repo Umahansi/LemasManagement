@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import User from "./User";
+import AllowedEmail from "./AllowedEmail";
+import { DEFAULT_CLIENT_MODULES, type ClientModule } from "./clientModules";
 
 export type AuthUser = {
     id: string;
@@ -17,6 +19,9 @@ declare global {
             // allowed to see, read fresh from the database. Never populated
             // from the request or the token.
             ownerPropertyIds?: string[];
+            // Set by resolveOwnerScope only - the portal sections this owner
+            // may open, read fresh from the allowlist.
+            ownerModules?: ClientModule[];
         }
     }
 }
@@ -100,14 +105,38 @@ export const resolveOwnerScope: RequestHandler = async (req: Request, res: Respo
     }
 
     try {
-        const user = await User.findById(req.user.id).select("propertyIds");
+        const [user, entry] = await Promise.all([
+            User.findById(req.user.id).select("propertyIds"),
+            AllowedEmail.findOne({ email: req.user.email }).select("modules"),
+        ]);
         if (!user) {
             res.status(401).json({ message: "Account no longer exists" });
             return;
         }
+        // Revoking access removes the allowlist entry; without this an
+        // existing token would keep working until it expired.
+        if (!entry) {
+            res.status(401).json({ message: "Your access has been removed" });
+            return;
+        }
         req.ownerPropertyIds = (user.propertyIds ?? []).map(String);
+        req.ownerModules = (entry.modules as ClientModule[] | undefined) ?? [...DEFAULT_CLIENT_MODULES];
         next();
     } catch {
         res.status(500).json({ message: "Error resolving account access" });
     }
 };
+
+/**
+ * Must run after resolveOwnerScope. Lets the request through only when the
+ * owner has been given at least one of the listed portal modules.
+ */
+export const requireModule =
+    (...modules: ClientModule[]): RequestHandler =>
+    (req: Request, res: Response, next: NextFunction) => {
+        if (!modules.some((m) => req.ownerModules?.includes(m))) {
+            res.status(403).json({ message: "This section isn't enabled for your account" });
+            return;
+        }
+        next();
+    };

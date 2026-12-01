@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import axios from 'axios';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../../shared/components/dataGrid/DataGrid';
-import { CheckCircle2, Clock3, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Check, CheckCircle2, Clock3, Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { getProperties } from '../../properties/services/propertyService';
 import {
@@ -11,7 +11,11 @@ import {
     reissueInviteCode,
     removeAllowedEmail,
     updateAllowedEmailRole,
+    updateClientModules,
+    CLIENT_MODULES,
+    DEFAULT_CLIENT_MODULES,
     type AllowedEmail,
+    type ClientModule,
     type Role,
 } from '../services/adminService';
 
@@ -25,6 +29,7 @@ function AdminUsersPage() {
     const [newEmail, setNewEmail] = useState('');
     const [newRole, setNewRole] = useState<Role>('staff');
     const [newPropertyIds, setNewPropertyIds] = useState<string[]>([]);
+    const [newModules, setNewModules] = useState<ClientModule[]>(DEFAULT_CLIENT_MODULES);
     const [adding, setAdding] = useState(false);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -44,6 +49,31 @@ function AdminUsersPage() {
     const togglePropertyId = (id: string) =>
         setNewPropertyIds((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]));
 
+    const toggleNewModule = (id: ClientModule) =>
+        setNewModules((prev) => (prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]));
+
+    // Clicking a section chip on a client's row turns it on/off right away.
+    const handleToggleModule = async (entry: AllowedEmail, id: ClientModule) => {
+        const current = entry.modules ?? DEFAULT_CLIENT_MODULES;
+        const next = current.includes(id) ? current.filter((m) => m !== id) : [...current, id];
+        if (next.length === 0) {
+            setError('A client needs at least one section.');
+            return;
+        }
+        setBusyId(entry._id);
+        setError(null);
+        try {
+            const updated = await updateClientModules(entry._id, next);
+            setEntries((prev) => prev.map((e) => (e._id === entry._id ? { ...e, modules: updated.modules ?? next } : e)));
+        } catch (err) {
+            setError(axios.isAxiosError(err) && err.response?.data?.message
+                ? err.response.data.message
+                : 'Could not update the sections. Please try again.');
+        } finally {
+            setBusyId(null);
+        }
+    };
+
     const propertyTitles = (ids?: string[]) =>
         (ids ?? []).map((id) => properties.find((p) => p._id === id)?.title ?? 'Unknown').join(', ');
 
@@ -55,18 +85,23 @@ function AdminUsersPage() {
         // Mirrors the server's own rule - an owner with no property would
         // sign in to an empty portal.
         if (newRole === 'owner' && newPropertyIds.length === 0) {
-            setError('Choose at least one property for this owner.');
+            setError('Choose at least one property for this client.');
+            return;
+        }
+        if (newRole === 'owner' && newModules.length === 0) {
+            setError('Choose at least one section this client can see.');
             return;
         }
 
         setAdding(true);
         setError(null);
         try {
-            const created = await addAllowedEmail(email, newRole, newPropertyIds);
-            setEntries((prev) => [...prev, created]);
+            const created = await addAllowedEmail(email, newRole, newPropertyIds, newRole === 'owner' ? newModules : undefined);
+            setEntries((prev) => [...prev, { ...created, registered: false }]);
             setNewEmail('');
             setNewRole('staff');
             setNewPropertyIds([]);
+            setNewModules(DEFAULT_CLIENT_MODULES);
         } catch (err) {
             setError(axios.isAxiosError(err) && err.response?.data?.message
                 ? err.response.data.message
@@ -112,7 +147,7 @@ function AdminUsersPage() {
         // dropdown has nowhere to collect - the server rejects it anyway, so
         // say why here rather than surfacing a bare 400.
         if (role === 'owner' && (entry.propertyIds ?? []).length === 0) {
-            setError('To make someone a property owner, remove this entry and add them again with properties selected.');
+            setError('To make someone a client, remove this entry and add them again with properties selected.');
             return;
         }
 
@@ -148,7 +183,7 @@ function AdminUsersPage() {
 
     if (loading) return <div className="p-5 text-sm text-muted-foreground">Loading...</div>;
 
-    const roleLabel: Record<Role, string> = { staff: 'Staff', admin: 'Admin', owner: 'Property owner' };
+    const roleLabel: Record<Role, string> = { staff: 'Staff', admin: 'Admin', owner: 'Client' };
 
     const columns: ColDef<AllowedEmail>[] = [
         {
@@ -181,7 +216,7 @@ function AdminUsersPage() {
                     >
                         <option value="staff">Staff</option>
                         <option value="admin">Admin</option>
-                        <option value="owner">Property owner</option>
+                        <option value="owner">Client</option>
                     </select>
                 ) : null,
         },
@@ -196,8 +231,29 @@ function AdminUsersPage() {
                 if (!data) return null;
                 if (data.role !== 'owner') return <span className="text-muted-foreground">{value}</span>;
                 return (
-                    <div className="space-y-1 py-2 leading-tight">
+                    <div className="space-y-1.5 py-2 leading-tight">
                         <p className="text-foreground">{value}</p>
+                        <div className="flex flex-wrap gap-1" role="group" aria-label={`Sections ${data.email} can see`}>
+                            {CLIENT_MODULES.map((m) => {
+                                const on = (data.modules ?? DEFAULT_CLIENT_MODULES).includes(m.id);
+                                return (
+                                    <button
+                                        key={m.id}
+                                        type="button"
+                                        onClick={() => handleToggleModule(data, m.id)}
+                                        disabled={busyId === data._id}
+                                        aria-pressed={on}
+                                        title={`${on ? 'Hide' : 'Show'} ${m.label} - ${m.hint}`}
+                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                                            on ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-muted'
+                                        }`}
+                                    >
+                                        {on && <Check className="h-3 w-3" strokeWidth={3} />}
+                                        {m.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
                         {!data.registered && (
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                                 {data.inviteCode && (
@@ -275,7 +331,9 @@ function AdminUsersPage() {
     return (
         <div className="flex h-full flex-col bg-card text-foreground">
             <div className="shrink-0 space-y-4 border-b border-border p-4 sm:p-5">
-                <p className="text-sm text-muted-foreground">Manage who can register and sign in, and who gets admin access.</p>
+                <p className="text-sm text-muted-foreground">
+                    Manage who can register and sign in. Clients only see their own properties, and only the sections you tick.
+                </p>
 
                 <form onSubmit={handleAdd} className="flex flex-wrap items-end gap-3">
                     <div className="min-w-[240px] flex-1 space-y-1 sm:max-w-sm">
@@ -290,7 +348,7 @@ function AdminUsersPage() {
                         />
                     </div>
                     <div className="space-y-1">
-                        <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Role</label>
+                        <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Role</label>
                         <select
                             value={newRole}
                             onChange={(e) => setNewRole(e.target.value as Role)}
@@ -298,7 +356,7 @@ function AdminUsersPage() {
                         >
                             <option value="staff">Staff</option>
                             <option value="admin">Admin</option>
-                            <option value="owner">Property owner</option>
+                            <option value="owner">Client</option>
                         </select>
                     </div>
                     <button
@@ -311,7 +369,7 @@ function AdminUsersPage() {
                     </button>
                     {newRole === 'owner' && (
                         <div className="w-full space-y-1">
-                            <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Properties this owner can see</label>
+                            <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Properties this client can see</label>
                             <div className="flex flex-wrap gap-2">
                                 {properties.map((property) => {
                                     const on = newPropertyIds.includes(property._id);
@@ -328,7 +386,28 @@ function AdminUsersPage() {
                                     );
                                 })}
                             </div>
-                            <p className="text-xs text-muted-foreground">They'll get a single-use invite code to register with. Send it to them yourself.</p>
+                            <label className="block pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Sections they can see</label>
+                            <div className="flex flex-wrap gap-2">
+                                {CLIENT_MODULES.map((m) => {
+                                    const on = newModules.includes(m.id);
+                                    return (
+                                        <label
+                                            key={m.id}
+                                            title={m.hint}
+                                            className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors ${
+                                                on ? 'border-primary bg-accent text-accent-foreground' : 'border-border text-foreground hover:bg-muted'
+                                            }`}
+                                        >
+                                            <input type="checkbox" checked={on} onChange={() => toggleNewModule(m.id)} className="accent-[var(--primary)]" />
+                                            {m.label}
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                                Everything is view-only for clients. Guest phone numbers and emails are never shown, and prices only with Finance. They'll get a
+                                single-use invite link to register with - send it to them yourself.
+                            </p>
                         </div>
                     )}
                 </form>
