@@ -19,7 +19,7 @@ const booking = new mongoose.Schema({
     // booking time (not looked up from the property's current rate on read)
     // so a later change to the property's meal supplement rates doesn't
     // silently rewrite the price of a booking already made.
-    mealType : {type:String, enum:['BB','HB','FB']},
+    mealType : {type:String, enum:['RO','BB','HB','FB']},
     mealSupplementPerNight : {type:Number, default:0},
     currency : {type:String},
     totalPrice : {type:Number},

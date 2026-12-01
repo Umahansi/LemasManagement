@@ -26,7 +26,8 @@ type Property = {
     mealPlanEnabled?: boolean;
 };
 
-const MEAL_TYPES = ['BB', 'HB', 'FB'] as const;
+// RO = room only, BB = bed & breakfast, HB = half board, FB = full board.
+const MEAL_TYPES = ['RO', 'BB', 'HB', 'FB'] as const;
 
 const initialForm = {
     propertyId: '',
