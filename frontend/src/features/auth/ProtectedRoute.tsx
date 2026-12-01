@@ -30,8 +30,10 @@ function ProtectedRoute({ children, adminOnly = false, ownerOnly = false }: Prot
     if (ownerOnly && user.role !== 'owner') {
         return <Navigate to="/" replace />
     }
-    if (!ownerOnly && user.role === 'owner') {
-        return <Navigate to="/portal" replace />
+    // Clients (owners) use the staff app too, limited by ClientRouteGuard;
+    // admin-only pages are never theirs.
+    if (adminOnly && user.role === 'owner') {
+        return <Navigate to="/" replace />
     }
 
     if (adminOnly && !isAdmin()) {

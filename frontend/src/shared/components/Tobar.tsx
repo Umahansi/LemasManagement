@@ -21,7 +21,7 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
 
     const location = useLocation()
     const navigate = useNavigate()
-    const { user, logout } = useAuth()
+    const { user, logout, isClient } = useAuth()
     const { theme, toggleTheme } = useTheme()
     const [menuOpen, setMenuOpen] = useState(false)
 
@@ -56,7 +56,8 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
             </div>
             <div className='flex shrink-0 items-center gap-1'>
                 <PropertySwitcher />
-                <NotificationBell />
+                {/* Booking alerts are for the team only. */}
+                {!isClient && <NotificationBell />}
                 <button
                     type="button"
                     onClick={toggleTheme}

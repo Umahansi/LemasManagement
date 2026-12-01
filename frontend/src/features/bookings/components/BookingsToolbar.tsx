@@ -1,3 +1,4 @@
+import { useAuth } from '../../auth/AuthContext'
 import { Plus, Search, X } from 'lucide-react'
 import { SOURCE_OPTIONS, STATUS_OPTIONS, type BookingsListState } from '../hooks/useBookingsList'
 import BookingsTableControls from './BookingsTableControls'
@@ -11,6 +12,8 @@ type Props = {
 }
 
 function BookingsToolbar({ state, subtitle, onNewBooking, showProperty = false, reportTitle }: Props) {
+    // Clients see bookings read-only.
+    const { isClient } = useAuth()
     const {
         totalBookings,
         statusCounts,
@@ -30,14 +33,14 @@ function BookingsToolbar({ state, subtitle, onNewBooking, showProperty = false, 
                         {subtitle ?? `${totalBookings} ${totalBookings === 1 ? 'reservation' : 'reservations'}`}
                     </p>
                 </div>
-                <button
+                {!isClient && <button
                     type="button"
                     onClick={onNewBooking}
                     className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                 >
                     <Plus className="h-4 w-4" />
                     New booking
-                </button>
+                </button>}
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

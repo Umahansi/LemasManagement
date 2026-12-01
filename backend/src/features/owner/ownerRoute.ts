@@ -28,9 +28,11 @@ const BOOKING_FIELDS = [
     "checkOut",
     "source",
     "status",
+    "mealType",
+    "createdAt",
 ].join(" ");
 // Money fields - only sent to owners who have the Finance module.
-const MONEY_FIELDS = ["currency", "totalPrice", "advancePayment", "amountLKR", "amountUSD", "fnbSale"].join(" ");
+const MONEY_FIELDS = ["currency", "totalPrice", "pricePerNight", "advancePayment", "amountLKR", "amountUSD", "fnbSale"].join(" ");
 
 /**
  * @swagger
@@ -62,24 +64,61 @@ router.get("/properties", async (req: Request, res: Response) => {
     try {
         const owned = req.ownerPropertyIds ?? [];
         const properties = await Property.find({ _id: { $in: owned } }).select(
-            "title location type units coverImage"
+            "title location type coverImage coverImagePosition mealPlanEnabled"
         );
-        const unitsByProperty = await Unit.find({ propertyId: { $in: owned } }).select("propertyId name status");
+        const units = await Unit.find({ propertyId: { $in: owned } }).select("propertyId status");
 
+        // Same shape as the staff GET /api/properties (units as a count plus
+        // unitsSummary), so the staff pages can render it unchanged.
         res.json(
-            properties.map((property) => ({
-                _id: property._id,
-                title: property.title,
-                location: property.location,
-                type: property.type,
-                coverImage: property.coverImage,
-                units: unitsByProperty
-                    .filter((unit) => String(unit.propertyId) === String(property._id))
-                    .map((unit) => ({ _id: unit._id, name: unit.name, status: unit.status })),
-            }))
+            properties.map((property) => {
+                const own = units.filter((unit) => String(unit.propertyId) === String(property._id));
+                return {
+                    _id: property._id,
+                    title: property.title,
+                    location: property.location,
+                    type: property.type,
+                    coverImage: property.coverImage,
+                    coverImagePosition: property.coverImagePosition,
+                    mealPlanEnabled: property.mealPlanEnabled,
+                    units: own.length,
+                    unitsSummary: { count: own.length, activeCount: own.filter((u) => u.status === "Active").length },
+                };
+            })
         );
     } catch (error) {
         res.status(500).json({ message: "Error fetching properties" });
+    }
+});
+
+/**
+ * @swagger
+ * /api/owner/units:
+ *  get:
+ *    summary: Rooms of one of the owner's properties (no prices or calendar feed links).
+ *    parameters:
+ *      - in: query
+ *        name: propertyId
+ *        required: true
+ *        schema:
+ *          type: string
+ *    responses:
+ *      200:
+ *        description: The property's rooms
+ *      403:
+ *        description: That property belongs to someone else
+ */
+router.get("/units", async (req: Request, res: Response) => {
+    try {
+        const propertyId = typeof req.query.propertyId === "string" ? req.query.propertyId : "";
+        if (!(req.ownerPropertyIds ?? []).includes(propertyId)) {
+            res.status(403).json({ message: "You don't have access to that property" });
+            return;
+        }
+        const units = await Unit.find({ propertyId }).select("propertyId name type status capacity");
+        res.json(units);
+    } catch (error) {
+        res.status(500).json({ message: "Error fetching rooms" });
     }
 });
 

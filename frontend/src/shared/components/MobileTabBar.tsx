@@ -1,6 +1,8 @@
 import { NavLink } from 'react-router-dom'
 import { BriefcaseBusiness, CalendarDays, LayoutDashboard, Menu, Wallet, type LucideIcon } from 'lucide-react'
 import { useSelectedProperty } from '../SelectedPropertyContext'
+import { useAuth } from '../../features/auth/AuthContext'
+import type { ClientModule } from '../clientAccess'
 
 /**
  * Bottom tab bar on phones (hidden from md up): the everyday pages one thumb
@@ -9,19 +11,23 @@ import { useSelectedProperty } from '../SelectedPropertyContext'
  */
 function MobileTabBar({ onOpenMenu }: { onOpenMenu: () => void }) {
     const { selectedProperty } = useSelectedProperty()
+    const { canSee } = useAuth()
     const base = selectedProperty ? `/properties/${selectedProperty._id}` : null
 
-    const tabs: { label: string; to: string; icon: LucideIcon; end?: boolean }[] = [
-        { label: 'Overview', to: '/', icon: LayoutDashboard, end: true },
-        { label: 'Bookings', to: base ? `${base}/bookings` : '/properties', icon: BriefcaseBusiness },
-        { label: 'Calendar', to: base ? `${base}/calendar` : '/properties', icon: CalendarDays },
-        { label: 'Finance', to: base ? `${base}/finance` : '/properties', icon: Wallet },
+    const allTabs: { label: string; to: string; icon: LucideIcon; end?: boolean; module: ClientModule }[] = [
+        { label: 'Overview', to: '/', icon: LayoutDashboard, end: true, module: 'overview' },
+        { label: 'Bookings', to: base ? `${base}/bookings` : '/properties', icon: BriefcaseBusiness, module: 'bookings' },
+        { label: 'Calendar', to: base ? `${base}/calendar` : '/properties', icon: CalendarDays, module: 'calendar' },
+        { label: 'Finance', to: base ? `${base}/finance` : '/properties', icon: Wallet, module: 'finance' },
     ]
+    // Clients get only their sections; staff get all four.
+    const tabs = allTabs.filter((t) => canSee(t.module))
 
     return (
         <nav
             aria-label="Main"
-            className="grid shrink-0 grid-cols-5 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden"
+            style={{ gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))` }}
+            className="grid shrink-0 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] md:hidden"
         >
             {tabs.map(({ label, to, icon: Icon, end }) => (
                 <NavLink

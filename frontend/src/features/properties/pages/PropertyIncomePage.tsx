@@ -9,6 +9,7 @@ import { dateFilterParams, numberFilterParams } from '../../../shared/components
 import { useOutletContext } from 'react-router-dom'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import { getBookings, updateBookingIncome } from '../../bookings/services/bookingService'
+import { useAuth } from '../../auth/AuthContext'
 
 type Booking = {
     _id: string
@@ -65,6 +66,8 @@ const now = new Date()
 const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 
 function PropertyIncomePage() {
+    // Clients see Finance read-only: amounts can't be edited.
+    const { isClient } = useAuth()
     const { property } = useOutletContext<PropertyDetailContext>()
     const [bookings, setBookings] = useState<Booking[]>([])
     const [loading, setLoading] = useState(true)
@@ -221,7 +224,7 @@ function PropertyIncomePage() {
         function AmountCell({ data }: ICellRendererParams<IncomeRow>) {
             if (!data) return null
             if (data.isTotal) return <span className="font-bold tabular-nums text-foreground">{money(cur, data[field] ?? 0)}</span>
-            const editable = field === 'lkr' || data.usdEditable
+            const editable = !isClient && (field === 'lkr' || data.usdEditable)
             const text = money(cur, data[field])
             // Not editable here, but if it holds an amount it's in the total - show it.
             if (!editable) return text ? <span className="tabular-nums text-muted-foreground">{text}</span> : <span className="text-muted-foreground/60">—</span>
@@ -287,7 +290,7 @@ function PropertyIncomePage() {
             type: 'rightAligned',
             minWidth: 150,
             flex: 1,
-            editable: (p) => Boolean(p.data && !p.data.isTotal && p.data.usdEditable),
+            editable: (p) => Boolean(!isClient && p.data && !p.data.isTotal && p.data.usdEditable),
             cellEditor: 'agNumberCellEditor',
             cellEditorParams: { min: 0, precision: 2 },
             headerTooltip: 'Editable for Booking.com bookings',
@@ -302,7 +305,7 @@ function PropertyIncomePage() {
             type: 'rightAligned',
             minWidth: 150,
             flex: 1,
-            editable: (p) => Boolean(p.data && !p.data.isTotal),
+            editable: (p) => Boolean(!isClient && p.data && !p.data.isTotal),
             cellEditor: 'agNumberCellEditor',
             cellEditorParams: { min: 0, precision: 2 },
             cellRenderer: amountCell('LKR', 'lkr'),
@@ -448,7 +451,7 @@ function PropertyIncomePage() {
             </div>
 
             <p className="hidden shrink-0 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground sm:block sm:px-5">
-                Click an amount to record what was actually received - it saves when you press Enter or click away. Counted by check-in date. Use Columns to choose what's shown - Excel / PDF export exactly what the table shows.
+                {!isClient && 'Click an amount to record what was actually received - it saves when you press Enter or click away. '}Counted by check-in date. Use Columns to choose what's shown - Excel / PDF export exactly what the table shows.
             </p>
 
             <div className="min-h-0 flex-1">

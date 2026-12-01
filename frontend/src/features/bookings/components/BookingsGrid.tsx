@@ -1,3 +1,4 @@
+import { useAuth } from '../../auth/AuthContext'
 import { useEffect, useMemo } from 'react'
 import { AgGridReact } from 'ag-grid-react'
 import type { ColDef, ICellRendererParams } from 'ag-grid-community'
@@ -21,6 +22,8 @@ type Props = {
 
 function BookingsGrid({ state, showProperty, onEdit }: Props) {
     const { filteredBookings, propertyMap, visibleColumns, setVisibleColumns, handleDelete, gridApiRef } = state
+    // Clients: no Added-by (team names) and no edit / delete actions.
+    const { isClient } = useAuth()
 
     const visible = new Set<string>(visibleColumns)
     const hideColumn = (colId: string) => setVisibleColumns(visibleColumns.filter((c) => c !== colId) as ToggleableColumnId[])
@@ -154,7 +157,7 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
                 filter: 'agTextColumnFilter',
                 filterParams: textFilterParams,
                 width: 130,
-                hide: !visible.has('addedBy'),
+                hide: isClient || !visible.has('addedBy'),
                 cellRenderer: ({ data }: ICellRendererParams<DisplayBooking>) =>
                     data ? (
                         <div className="flex h-full items-center">
@@ -170,6 +173,7 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
                 resizable: false,
                 pinned: 'right',
                 width: 104,
+                hide: isClient,
                 headerComponentParams: { onHide: undefined },
                 cellRenderer: ({ data }: ICellRendererParams<DisplayBooking>) =>
                     data ? (
@@ -181,7 +185,7 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
         ]
         return defs.filter(Boolean) as ColDef<DisplayBooking>[]
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showProperty, propertyMap, visibleColumns])
+    }, [showProperty, propertyMap, visibleColumns, isClient])
 
     const defaultColDef = useMemo<ColDef<DisplayBooking>>(
         () => ({
@@ -219,10 +223,11 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
                 gridApiRef.current = e.api
             }}
             onCellClicked={(e) => {
+                if (isClient) return
                 if (!e.data || e.column.getColId() === 'actions' || e.column.getColId() === 'addedBy') return
                 onEdit(e.data)
             }}
-            rowClass="cursor-pointer"
+            rowClass={isClient ? undefined : 'cursor-pointer'}
         />
     )
 }
