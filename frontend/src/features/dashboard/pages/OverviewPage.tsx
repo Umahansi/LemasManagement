@@ -37,7 +37,7 @@ function Stat({
 }: {
     icon: typeof LogIn;
     label: string;
-    value: string | number;
+    value: React.ReactNode;
     hint?: string;
     tone?: 'default' | 'gold';
 }) {
@@ -49,7 +49,7 @@ function Stat({
                 </span>
                 {label}
             </div>
-            <p className="mt-2 text-2xl font-bold tabular-nums text-foreground">{value}</p>
+            <div className="mt-2 text-2xl font-bold tabular-nums text-foreground">{value}</div>
             {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
         </motion.div>
     );
@@ -141,13 +141,16 @@ function OverviewPage() {
         const rooms = property ? roomsOf(property) : Math.max(1, properties.reduce((n, p) => n + roomsOf(p), 0));
         let bookedNights = 0;
         let revenue = 0;
+        let revenueUSD = 0;
         scoped.forEach((b) => {
             const from = Math.max(monthStart, inDay(b));
             const to = Math.min(monthEnd, outDay(b));
             if (to > from) bookedNights += Math.round((to - from) / DAY_MS);
-            // Revenue: confirmed LKR bookings checking in this month.
-            if (b.status === 'Confirmed' && (!b.currency || b.currency === 'LKR') && inDay(b) >= monthStart && inDay(b) < monthEnd) {
-                revenue += b.totalPrice ?? 0;
+            // Revenue: confirmed bookings checking in this month, totalled
+            // separately per currency (no conversion between them).
+            if (b.status === 'Confirmed' && inDay(b) >= monthStart && inDay(b) < monthEnd) {
+                if (b.currency === 'USD') revenueUSD += b.totalPrice ?? 0;
+                else revenue += b.totalPrice ?? 0;
             }
         });
         const totalNights = rooms * daysInMonth;
@@ -161,6 +164,7 @@ function OverviewPage() {
             bookedNights: booked,
             totalNights,
             revenue,
+            revenueUSD,
         };
     })();
 
@@ -266,7 +270,18 @@ function OverviewPage() {
                 <Stat icon={LogOut} label="Check-outs today" value={stats.departures} />
                 <Stat icon={Moon} label="In-house tonight" value={stats.inHouse} hint={stats.guestsTonight ? `${stats.guestsTonight} guests` : undefined} />
                 <Stat icon={BedDouble} label={`${monthName} occupancy`} value={`${stats.occupancy}%`} hint={`${stats.bookedNights}/${stats.totalNights} room-nights`} />
-                <Stat icon={Wallet} label={`${monthName} revenue`} value={`Rs ${stats.revenue.toLocaleString()}`} hint="Confirmed · LKR" tone="gold" />
+                <Stat
+                    icon={Wallet}
+                    label={`${monthName} revenue`}
+                    value={
+                        <>
+                            <p>Rs {stats.revenue.toLocaleString()}</p>
+                            <p className="text-lg text-muted-foreground">USD {stats.revenueUSD.toLocaleString()}</p>
+                        </>
+                    }
+                    hint="Confirmed bookings"
+                    tone="gold"
+                />
             </div>
 
             <UpcomingMovements bookings={scoped} propertyMap={propertyMap} />

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { CLIENT_MODULES, DEFAULT_CLIENT_MODULES } from "./clientModules";
 
 const allowedEmail = new mongoose.Schema({
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
@@ -11,6 +12,10 @@ const allowedEmail = new mongoose.Schema({
     // the admin inviting them and never by anything they send at signup.
     // Meaningless for admin/staff, who see every property.
     propertyIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Property" }],
+    // Owners only - which sections of the client portal they can open.
+    // Read live on every owner request (resolveOwnerScope), so a change here
+    // applies immediately. Entries from before this field get the default.
+    modules: { type: [{ type: String, enum: CLIENT_MODULES }], default: () => [...DEFAULT_CLIENT_MODULES] },
     // Single-use code proving whoever registers is the person actually
     // invited. Being on the allowlist alone isn't proof: nothing here
     // verifies control of the email address, so a guessable company address

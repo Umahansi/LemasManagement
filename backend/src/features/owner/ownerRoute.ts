@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import Property from "../properties/property";
 import Unit from "../properties/Unit";
 import Booking from "../bookings/Booking";
-import { authenticate, resolveOwnerScope } from "../auth/auth";
+import { authenticate, requireModule, resolveOwnerScope } from "../auth/auth";
 
 const router = Router();
 // Every route below is owner-only and property-scoped. resolveOwnerScope
@@ -28,12 +28,22 @@ const BOOKING_FIELDS = [
     "checkOut",
     "source",
     "status",
-    "currency",
-    "totalPrice",
-    "advancePayment",
-    "amountLKR",
-    "amountUSD",
 ].join(" ");
+// Money fields - only sent to owners who have the Finance module.
+const MONEY_FIELDS = ["currency", "totalPrice", "advancePayment", "amountLKR", "amountUSD", "fnbSale"].join(" ");
+
+/**
+ * @swagger
+ * /api/owner/access:
+ *  get:
+ *    summary: The portal sections this owner may open.
+ *    responses:
+ *      200:
+ *        description: "{ modules: string[] }"
+ */
+router.get("/access", (req: Request, res: Response) => {
+    res.json({ modules: req.ownerModules ?? [] });
+});
 
 /**
  * @swagger
@@ -102,7 +112,7 @@ router.get("/properties", async (req: Request, res: Response) => {
  *      500:
  *        description: Error fetching bookings
  */
-router.get("/bookings", async (req: Request, res: Response) => {
+router.get("/bookings", requireModule("calendar", "overview", "bookings", "finance"), async (req: Request, res: Response) => {
     try {
         const owned = req.ownerPropertyIds ?? [];
         const requested = typeof req.query.propertyId === "string" ? req.query.propertyId : undefined;
@@ -126,7 +136,8 @@ router.get("/bookings", async (req: Request, res: Response) => {
         if (from && !Number.isNaN(from.getTime())) filter.checkOut = { $gt: from };
         if (to && !Number.isNaN(to.getTime())) filter.checkIn = { $lt: to };
 
-        const bookings = await Booking.find(filter).select(BOOKING_FIELDS).sort({ checkIn: 1 });
+        const fields = req.ownerModules?.includes("finance") ? `${BOOKING_FIELDS} ${MONEY_FIELDS}` : BOOKING_FIELDS;
+        const bookings = await Booking.find(filter).select(fields).sort({ checkIn: 1 });
         res.json(bookings);
     } catch (error) {
         res.status(500).json({ message: "Error fetching bookings" });

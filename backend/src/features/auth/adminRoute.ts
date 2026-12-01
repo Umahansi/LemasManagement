@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import AllowedEmail from "./AllowedEmail";
 import User from "./User";
 import { authenticate, requireAdmin } from "./auth";
+import { DEFAULT_CLIENT_MODULES, sanitizeModules } from "./clientModules";
 
 const router = Router();
 router.use(authenticate, requireAdmin);
@@ -51,6 +52,7 @@ router.get("/allowed-emails", async (req: Request, res: Response) => {
                     email: entry.email,
                     role: entry.role,
                     propertyIds: entry.propertyIds ?? [],
+                    modules: entry.role === "owner" ? entry.modules ?? DEFAULT_CLIENT_MODULES : undefined,
                     addedBy: entry.addedBy,
                     createdAt: entry.createdAt,
                     registered: Boolean(user),
@@ -120,6 +122,8 @@ router.post("/allowed-emails", async (req: Request, res: Response) => {
             email,
             role,
             propertyIds: role === "owner" ? propertyIds : [],
+            // Calendar only unless the admin ticked more.
+            modules: role === "owner" ? sanitizeModules(req.body.modules) ?? DEFAULT_CLIENT_MODULES : DEFAULT_CLIENT_MODULES,
             inviteCode: role === "owner" ? generateInviteCode() : null,
             inviteExpiresAt: role === "owner" ? inviteExpiry() : null,
             addedBy: req.user!.email,
@@ -208,6 +212,62 @@ router.put("/allowed-emails/:id", async (req: Request, res: Response) => {
         res.json(entry);
     } catch (error) {
         res.status(500).json({ message: "Error updating allowed email" });
+    }
+});
+
+/**
+ * @swagger
+ * /api/admin/allowed-emails/{id}/modules:
+ *  put:
+ *    summary: Choose which client-portal sections an owner can open (calendar, overview, bookings, finance), admin only. Applies on the owner's next request.
+ *    parameters:
+ *      - in: path
+ *        name: id
+ *        required: true
+ *        schema:
+ *          type: string
+ *    requestBody:
+ *      required: true
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              modules:
+ *                type: array
+ *                items:
+ *                  type: string
+ *    responses:
+ *      200:
+ *        description: Updated allowed email
+ *      400:
+ *        description: Not an owner, or no module chosen
+ *      404:
+ *        description: Allowed email not found
+ *      500:
+ *        description: Error updating modules
+ */
+router.put("/allowed-emails/:id/modules", async (req: Request, res: Response) => {
+    try {
+        const modules = sanitizeModules(req.body.modules);
+        if (!modules || modules.length === 0) {
+            res.status(400).json({ message: "Choose at least one section" });
+            return;
+        }
+        const entry = await AllowedEmail.findById(req.params.id as string);
+        if (!entry) {
+            res.status(404).json({ message: "Allowed email not found" });
+            return;
+        }
+        if (entry.role !== "owner") {
+            res.status(400).json({ message: "Sections are only chosen for clients" });
+            return;
+        }
+        entry.set("modules", modules);
+        await entry.save();
+        res.json(entry);
+    } catch (error) {
+        res.status(500).json({ message: "Error updating modules" });
     }
 });
 

@@ -1,12 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import axios from 'axios'
-import { LogOut } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { BriefcaseBusiness, CalendarDays, LayoutDashboard, LogOut, Wallet, type LucideIcon } from 'lucide-react'
 import { logo } from '../../../shared/global'
 import { useAuth } from '../../auth/AuthContext'
-import { getOwnerProperties, type OwnerProperty } from '../services/ownerService'
+import { getOwnerAccess, getOwnerProperties, type OwnerProperty, type PortalModule } from '../services/ownerService'
+
+// Tab order in the portal. Only the ones an admin enabled are shown.
+const SECTIONS: { id: PortalModule; label: string; icon: LucideIcon }[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'calendar', label: 'Calendar', icon: CalendarDays },
+    { id: 'bookings', label: 'Bookings', icon: BriefcaseBusiness },
+    { id: 'finance', label: 'Finance', icon: Wallet },
+]
 
 type PortalLayoutProps = {
-    children: (property: OwnerProperty | null, properties: OwnerProperty[]) => ReactNode
+    children: (property: OwnerProperty | null, section: PortalModule, modules: PortalModule[]) => ReactNode
 }
 
 /**
@@ -22,12 +31,15 @@ function PortalLayout({ children }: PortalLayoutProps) {
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const [modules, setModules] = useState<PortalModule[]>([])
+    const [searchParams, setSearchParams] = useSearchParams()
 
     useEffect(() => {
-        getOwnerProperties()
-            .then((data) => {
+        Promise.all([getOwnerProperties(), getOwnerAccess()])
+            .then(([data, access]) => {
                 setProperties(data)
                 setSelectedId(data[0]?._id ?? null)
+                setModules(access)
             })
             .catch((err) => {
                 // A single "please try again" hid genuinely different
@@ -45,6 +57,10 @@ function PortalLayout({ children }: PortalLayoutProps) {
     }, [])
 
     const selected = properties.find((p) => p._id === selectedId) ?? null
+    const tabs = SECTIONS.filter((s) => modules.includes(s.id))
+    const requested = searchParams.get('section') as PortalModule | null
+    // The section in the URL if it's allowed, else the first allowed one.
+    const section: PortalModule = tabs.find((t) => t.id === requested)?.id ?? tabs[0]?.id ?? 'calendar'
 
     return (
         <div className="flex min-h-screen flex-col bg-muted">
@@ -79,7 +95,26 @@ function PortalLayout({ children }: PortalLayoutProps) {
                 </div>
             </header>
 
-            <main className="flex-1 p-4 sm:p-6">
+            {tabs.length > 1 && (
+                <nav aria-label="Sections" className="flex gap-1 overflow-x-auto border-b border-border bg-card px-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden">
+                    {tabs.map(({ id, label, icon: Icon }) => (
+                        <button
+                            key={id}
+                            type="button"
+                            onClick={() => setSearchParams({ section: id })}
+                            aria-current={section === id ? 'page' : undefined}
+                            className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors ${
+                                section === id ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            <Icon className="h-4 w-4" />
+                            {label}
+                        </button>
+                    ))}
+                </nav>
+            )}
+
+            <main className="flex-1 p-3 sm:p-6">
                 {loading && <p className="text-sm text-muted-foreground">Loading your properties...</p>}
                 {error && <p className="text-sm text-destructive">{error}</p>}
                 {/* An owner with no property assigned would otherwise land on
@@ -92,7 +127,10 @@ function PortalLayout({ children }: PortalLayoutProps) {
                         </p>
                     </div>
                 )}
-                {!loading && !error && properties.length > 0 && children(selected, properties)}
+                {!loading && !error && properties.length > 0 && tabs.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No sections are enabled for your account yet. Please contact Lemas Management.</p>
+                )}
+                {!loading && !error && properties.length > 0 && tabs.length > 0 && children(selected, section, modules)}
             </main>
         </div>
     )

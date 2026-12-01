@@ -37,6 +37,15 @@ export type OwnerBooking = {
     advancePayment?: number;
     amountLKR?: number | null;
     amountUSD?: number | null;
+    fnbSale?: number;
+};
+
+// Portal sections this client may open (set by an admin).
+export type PortalModule = "calendar" | "overview" | "bookings" | "finance";
+
+export const getOwnerAccess = async (): Promise<PortalModule[]> => {
+    const response = await apiClient.get("/owner/access");
+    return response.data.modules ?? [];
 };
 
 export const getOwnerProperties = async (): Promise<OwnerProperty[]> => {
