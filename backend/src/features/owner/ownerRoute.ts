@@ -29,6 +29,10 @@ const BOOKING_FIELDS = [
     "source",
     "status",
     "mealType",
+    // Kept alongside mealType: with per-night meals that field only carries
+    // the first night's plan, so projecting one without the other would show
+    // an owner "HB" for a stay that was actually sold HB then FB.
+    "mealNights",
     "createdAt",
 ].join(" ");
 // Money fields - only sent to owners who have the Finance module.

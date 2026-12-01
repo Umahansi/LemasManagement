@@ -1,4 +1,14 @@
 import mongoose from "mongoose";
+import { MEAL_TYPES } from "./mealPlan";
+
+// One night of a stay whose meals differ night to night. Dated per night
+// (the night slept, never the check-out date) rather than indexed, so a row
+// stays readable on its own and a stay's dates can't silently renumber it.
+const mealNight = new mongoose.Schema({
+    date : {type:Date, required:true},
+    mealType : {type:String, enum:MEAL_TYPES, required:true},
+    supplement : {type:Number, default:0},
+}, {_id:false})
 
 const booking = new mongoose.Schema({
     propertyId :{type:mongoose.Schema.Types.ObjectId, required:true},
@@ -19,8 +29,23 @@ const booking = new mongoose.Schema({
     // booking time (not looked up from the property's current rate on read)
     // so a later change to the property's meal supplement rates doesn't
     // silently rewrite the price of a booking already made.
-    mealType : {type:String, enum:['RO','BB','HB','FB']},
+    mealType : {type:String, enum:MEAL_TYPES},
     mealSupplementPerNight : {type:Number, default:0},
+    // Set only when the stay's meals vary night to night (night 1 HB, night
+    // 2 FB, and so on) - one row per night, in stay order. Deliberately left
+    // unset for the ordinary case of a single plan covering the whole stay,
+    // which the two fields above already describe between them: every
+    // booking made before this field existed is in exactly that shape, so
+    // "empty" has to keep meaning "one plan", not "unknown".
+    //
+    // Where it IS set it is the record of what was actually sold, and
+    // mealType/mealSupplementPerNight hold the FIRST night's values so a
+    // reader that knows nothing about this field still shows a real plan
+    // instead of a blank. Such a reader will under-count the money, though:
+    // don't price a stay as mealSupplementPerNight x nights when this is
+    // present - sum the supplements here instead. resolveMealPlan in
+    // mealPlan.ts is what keeps the three fields consistent on write.
+    mealNights : {type:[mealNight], default:undefined},
     currency : {type:String},
     totalPrice : {type:Number},
     // Editable from the property's Income tab, independent of totalPrice -

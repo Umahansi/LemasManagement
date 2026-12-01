@@ -6,9 +6,22 @@ import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
 import { authenticate, requireStaff } from "../auth/auth"
 import { sendPushToAllUsers } from "../notifications/pushService"
+import { MealPlanError, resolveMealPlan } from "./mealPlan"
 
 const router = Router();
 router.use(authenticate, requireStaff);
+
+// A malformed per-night meal plan is the caller's mistake, not a server
+// fault, so it gets a 400 and its own message instead of being swallowed by
+// the generic 500 every write path falls back to. Returns true when it has
+// already answered the request.
+function handledMealPlanError(error: unknown, res: Response): boolean {
+    if (error instanceof MealPlanError) {
+        res.status(400).json({ message: error.message });
+        return true;
+    }
+    return false;
+}
 
 /**
  * @swagger
@@ -97,7 +110,7 @@ router.post('/', async (req: Request, res: Response) => {
     try {
         const {
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
+            checkIn, checkOut, pricePerNight, currency, totalPrice,
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
@@ -113,9 +126,11 @@ router.post('/', async (req: Request, res: Response) => {
             }
         }
 
+        const mealPlan = resolveMealPlan(req.body, new Date(checkIn), new Date(checkOut));
+
         const newBooking = new Booking({
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
+            checkIn, checkOut, pricePerNight, ...mealPlan, currency, totalPrice,
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
             createdBy: req.user?.email,
         });
@@ -146,6 +161,7 @@ router.post('/', async (req: Request, res: Response) => {
         res.status(201).json(newBooking);
     }
     catch (error) {
+        if (handledMealPlanError(error, res)) return;
         res.status(500).json({ message: 'Error creating booking' });
     }
 });
@@ -220,7 +236,7 @@ router.post('/group', async (req: Request, res: Response) => {
     try {
         const {
             propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, mealType, mealSupplementPerNight, currency, advancePayment, advancePaymentDate, fnbSale,
+            checkIn, checkOut, currency, advancePayment, advancePaymentDate, fnbSale,
             notes, source, status, units,
         } = req.body as any;
 
@@ -231,6 +247,9 @@ router.post('/group', async (req: Request, res: Response) => {
 
         const checkInDate = new Date(checkIn);
         const checkOutDate = new Date(checkOut);
+        // One meal plan covers the whole reservation, per-night or not - every
+        // unit in the group is the same guest on the same dates.
+        const mealPlan = resolveMealPlan(req.body, checkInDate, checkOutDate);
 
         // Checked up front, before creating anything - a partially-created
         // group (some units booked, others silently skipped) would be worse
@@ -252,7 +271,7 @@ router.post('/group', async (req: Request, res: Response) => {
                     units.map((u: any) => ({
                         propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                         checkIn: checkInDate, checkOut: checkOutDate,
-                        pricePerNight: u.pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice: u.totalPrice,
+                        pricePerNight: u.pricePerNight, ...mealPlan, currency, totalPrice: u.totalPrice,
                         advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
                         createdBy: req.user?.email,
                     })),
@@ -291,6 +310,7 @@ router.post('/group', async (req: Request, res: Response) => {
 
         res.status(201).json({ groupId, bookings: createdBookings });
     } catch (error) {
+        if (handledMealPlanError(error, res)) return;
         res.status(500).json({ message: 'Error creating group booking' });
     }
 });
@@ -400,7 +420,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         const groupId = req.params.groupId as string;
         const {
             propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, mealType, mealSupplementPerNight, currency, advancePayment, advancePaymentDate, fnbSale,
+            checkIn, checkOut, currency, advancePayment, advancePaymentDate, fnbSale,
             notes, source, status, units,
         } = req.body as any;
 
@@ -417,6 +437,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
 
         const checkInDate = new Date(checkIn);
         const checkOutDate = new Date(checkOut);
+        const mealPlan = resolveMealPlan(req.body, checkInDate, checkOutDate);
         const requestedUnitIds = new Set(units.map((u: any) => String(u.unitId)));
 
         // Every requested unit is checked against the new dates - existing
@@ -449,10 +470,18 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                     await Booking.updateOne(
                         { _id: booking._id },
                         {
-                            propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
-                            checkIn: checkInDate, checkOut: checkOutDate,
-                            pricePerNight: u.pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice: u.totalPrice,
-                            advancePayment, advancePaymentDate, fnbSale, notes, source, status,
+                            $set: {
+                                propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
+                                checkIn: checkInDate, checkOut: checkOutDate,
+                                pricePerNight: u.pricePerNight, ...mealPlan, currency, totalPrice: u.totalPrice,
+                                advancePayment, advancePaymentDate, fnbSale, notes, source, status,
+                            },
+                            // Spreading the resolved plan can't clear a field it
+                            // leaves out, so going back to one plan for the whole
+                            // stay has to remove the old rows explicitly - without
+                            // this they'd survive the edit and keep overriding the
+                            // uniform fields on every later read.
+                            ...(mealPlan.mealNights ? {} : { $unset: { mealNights: '' } }),
                         },
                         { session }
                     );
@@ -473,7 +502,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                         toCreateUnits.map((u: any) => ({
                             propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                             checkIn: checkInDate, checkOut: checkOutDate,
-                            pricePerNight: u.pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice: u.totalPrice,
+                            pricePerNight: u.pricePerNight, ...mealPlan, currency, totalPrice: u.totalPrice,
                             advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
                             createdBy: req.user?.email,
                         })),
@@ -495,6 +524,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         const finalBookings = await Booking.find({ groupId });
         res.json({ groupId, bookings: finalBookings });
     } catch (error) {
+        if (handledMealPlanError(error, res)) return;
         res.status(500).json({ message: 'Error updating group booking' });
     }
 });
@@ -603,7 +633,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         const id = req.params.id as string;
         const {
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
+            checkIn, checkOut, pricePerNight, currency, totalPrice,
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
@@ -615,12 +645,19 @@ router.put('/:id', async (req: Request, res: Response) => {
             }
         }
 
+        const mealPlan = resolveMealPlan(req.body, new Date(checkIn), new Date(checkOut));
+
         const updatedBooking = await Booking.findByIdAndUpdate(
             id,
             {
-                propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
-                checkIn, checkOut, pricePerNight, mealType, mealSupplementPerNight, currency, totalPrice,
-                advancePayment, advancePaymentDate, fnbSale, notes, source, status,
+                $set: {
+                    propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
+                    checkIn, checkOut, pricePerNight, ...mealPlan, currency, totalPrice,
+                    advancePayment, advancePaymentDate, fnbSale, notes, source, status,
+                },
+                // See the group update above: a plan that no longer varies by
+                // night has to have its old rows removed, not merely omitted.
+                ...(mealPlan.mealNights ? {} : { $unset: { mealNights: '' } }),
             },
             { new: true }
         );
@@ -639,6 +676,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 
         res.json(updatedBooking);
     } catch (error) {
+        if (handledMealPlanError(error, res)) return;
         res.status(500).json({ message: 'Error updating booking' });
     }
 });
