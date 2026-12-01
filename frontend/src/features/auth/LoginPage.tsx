@@ -58,10 +58,11 @@ function LoginPage() {
                     password,
                     ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}),
                 })
-            login(response.data.token, response.data.user)
+            await login(response.data.token, response.data.user)
             // Owners have no business in the staff shell - send them straight
             // to the portal instead of letting ProtectedRoute bounce them.
-            navigate(response.data.user?.role === 'owner' ? '/portal' : '/', { replace: true })
+            // Clients use the same app; the layout's guard sends them to a section they can see.
+            navigate('/', { replace: true })
         } catch (err) {
             if (axios.isAxiosError(err) && err.response?.data?.message) {
                 setError(err.response.data.message)

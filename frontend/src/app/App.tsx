@@ -19,21 +19,14 @@ import NewPropertyPage from '../features/properties/pages/NewPropertyPage'
 import LoginPage from '../features/auth/LoginPage'
 import ProtectedRoute from '../features/auth/ProtectedRoute'
 import AdminUsersPage from '../features/admin/pages/AdminUsersPage'
-import PortalCalendarPage from '../features/portal/pages/PortalCalendarPage'
 
 function App() {
     return (
         <BrowserRouter>
             <Routes>
                 <Route path="/login" element={<LoginPage />} />
-                <Route
-                    path="/portal"
-                    element={
-                        <ProtectedRoute ownerOnly>
-                            <PortalCalendarPage />
-                        </ProtectedRoute>
-                    }
-                />
+                {/* The old client portal - clients now use the main app. */}
+                <Route path="/portal" element={<Navigate to="/" replace />} />
                 <Route
                     path="/*"
                     element={

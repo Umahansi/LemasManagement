@@ -3,6 +3,8 @@ import Sidebar from './Sidebar'
 import AiChatDrawer from '../../features/ai/components/AiChatDrawer'
 import Topbar from './Tobar'
 import MobileTabBar from './MobileTabBar'
+import ClientRouteGuard from './ClientRouteGuard'
+import { useAuth } from '../../features/auth/AuthContext'
 import { SelectedPropertyProvider } from '../SelectedPropertyContext'
 
 type LayoutProps = {
@@ -10,6 +12,7 @@ type LayoutProps = {
 }
 
 function Layout({ children }: LayoutProps) {
+    const { isClient } = useAuth()
     const [isAiChatOpen, setIsAiChatOpen] = useState(false)
     const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1')
@@ -33,11 +36,11 @@ function Layout({ children }: LayoutProps) {
                 <div className="flex min-w-0 flex-1 flex-col">
                     <Topbar onOpenMobileNav={() => setIsMobileNavOpen(true)} />
                     <main className="min-h-0 flex-1 overflow-y-auto bg-background pt-2 sm:pt-3">
-                        {children}
+                        <ClientRouteGuard>{children}</ClientRouteGuard>
                     </main>
                     <MobileTabBar onOpenMenu={() => setIsMobileNavOpen(true)} />
                 </div>
-                <AiChatDrawer isOpen={isAiChatOpen} onClose={() => setIsAiChatOpen(false)} />
+                {!isClient && <AiChatDrawer isOpen={isAiChatOpen} onClose={() => setIsAiChatOpen(false)} />}
             </div>
         </SelectedPropertyProvider>
     )

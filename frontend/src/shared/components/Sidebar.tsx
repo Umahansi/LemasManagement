@@ -18,12 +18,15 @@ import {
 import { logo } from "../global"
 import { useAuth } from "../../features/auth/AuthContext"
 import { useSelectedProperty } from "../SelectedPropertyContext"
+import type { ClientModule } from "../clientAccess"
 
-const propertyNav = [
-    { label: 'Bookings', to: 'bookings', icon: BriefcaseBusiness },
-    { label: 'Calendar', to: 'calendar', icon: CalendarDays },
+// `module`: the client section this page belongs to. Pages without one are
+// staff-only and never shown to clients.
+const propertyNav: { label: string; to: string; icon: LucideIcon; module?: ClientModule }[] = [
+    { label: 'Bookings', to: 'bookings', icon: BriefcaseBusiness, module: 'bookings' },
+    { label: 'Calendar', to: 'calendar', icon: CalendarDays, module: 'calendar' },
     { label: 'Guest Details', to: 'guests', icon: Users },
-    { label: 'Finance', to: 'finance', icon: Wallet },
+    { label: 'Finance', to: 'finance', icon: Wallet, module: 'finance' },
     { label: 'Sync calendars', to: 'sync', icon: RefreshCw },
     { label: 'Property settings', to: 'settings', icon: SlidersHorizontal },
 ]
@@ -69,7 +72,8 @@ function SectionLabel({ children, collapsed }: { children: string; collapsed: bo
 }
 
 function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
-    const { isAdmin } = useAuth()
+    const { isAdmin, isClient, canSee } = useAuth()
+    const visibleNav = propertyNav.filter((item) => !isClient || (item.module && canSee(item.module)))
     const { selectedProperty } = useSelectedProperty()
     // The mobile drawer is always shown expanded.
     const collapsed = collapsedPref && !isMobileOpen
@@ -118,12 +122,14 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                 </div>
 
                 <nav className={`flex-1 space-y-6 overflow-y-auto pb-5 pt-1 ${collapsed ? 'px-3' : 'px-3'}`} onClick={onCloseMobile}>
-                    <section>
-                        <SectionLabel collapsed={collapsed}>General</SectionLabel>
-                        <div className="space-y-1">
-                            <NavItem to="/" end icon={LayoutDashboard} label="Overview" collapsed={collapsed} />
-                        </div>
-                    </section>
+                    {canSee('overview') && (
+                        <section>
+                            <SectionLabel collapsed={collapsed}>General</SectionLabel>
+                            <div className="space-y-1">
+                                <NavItem to="/" end icon={LayoutDashboard} label="Overview" collapsed={collapsed} />
+                            </div>
+                        </section>
+                    )}
 
                     <section>
                         <SectionLabel collapsed={collapsed}>Property</SectionLabel>
@@ -137,7 +143,7 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                                     <Building2 className="h-4 w-4 shrink-0" />
                                     {!collapsed && <span className="truncate">{selectedProperty.title}</span>}
                                 </div>
-                                {propertyNav.map(({ label, to, icon }) => (
+                                {visibleNav.map(({ label, to, icon }) => (
                                     <NavItem key={to} to={`/properties/${selectedProperty._id}/${to}`} icon={icon} label={label} collapsed={collapsed} />
                                 ))}
                             </div>
@@ -161,7 +167,7 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
 
                 </nav>
 
-                <div className={`space-y-2 border-t border-sidebar-border p-3 ${collapsed ? 'flex flex-col items-center' : ''}`}>
+                {!isClient && <div className={`space-y-2 border-t border-sidebar-border p-3 ${collapsed ? 'flex flex-col items-center' : ''}`}>
                     <button
                         type="button"
                         onClick={onAskAi}
@@ -173,7 +179,7 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                         <Sparkles className="h-4 w-4" />
                         {!collapsed && 'Ask AI'}
                     </button>
-                </div>
+                </div>}
             </aside>
         </>
     )

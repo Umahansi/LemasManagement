@@ -61,7 +61,7 @@ function OverviewPage() {
     const [bookings, setBookings] = useState<DashboardBooking[]>([]);
     const [loading, setLoading] = useState(true);
     const [units, setUnits] = useState<Unit[]>([]);
-    const { isAdmin } = useAuth();
+    const { isAdmin, canSee } = useAuth();
 
     useEffect(() => {
         let cancelled = false;
@@ -227,18 +227,18 @@ function OverviewPage() {
                     </div>
                     {property && (
                         <div className="flex flex-wrap gap-2">
-                            <Link
+                            {canSee('calendar') && <Link
                                 to={`/properties/${property._id}/calendar`}
                                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/15 px-3 text-sm font-semibold text-white backdrop-blur hover:bg-white/25"
                             >
                                 <CalendarRange className="h-4 w-4" /> Calendar
-                            </Link>
-                            <Link
+                            </Link>}
+                            {canSee('bookings') && <Link
                                 to={`/properties/${property._id}/bookings`}
                                 className="inline-flex h-9 items-center rounded-lg bg-sidebar-primary px-3 text-sm font-semibold text-sidebar-primary-foreground hover:brightness-105"
                             >
                                 Bookings
-                            </Link>
+                            </Link>}
                         </div>
                     )}
                 </div>
@@ -270,7 +270,7 @@ function OverviewPage() {
                 <Stat icon={LogOut} label="Check-outs today" value={stats.departures} />
                 <Stat icon={Moon} label="In-house tonight" value={stats.inHouse} hint={stats.guestsTonight ? `${stats.guestsTonight} guests` : undefined} />
                 <Stat icon={BedDouble} label={`${monthName} occupancy`} value={`${stats.occupancy}%`} hint={`${stats.bookedNights}/${stats.totalNights} room-nights`} />
-                <Stat
+                {canSee('finance') && <Stat
                     icon={Wallet}
                     label={`${monthName} revenue`}
                     value={
@@ -281,7 +281,7 @@ function OverviewPage() {
                     }
                     hint="Confirmed bookings"
                     tone="gold"
-                />
+                />}
             </div>
 
             <UpcomingMovements bookings={scoped} propertyMap={propertyMap} />

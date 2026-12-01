@@ -1,3 +1,4 @@
+import { isClientMode } from "../../../shared/clientAccess";
 import apiClient from "../../../shared/services/apiClient";
 import type { UnitsSummary } from "../utils/propertyDisplay";
 
@@ -20,7 +21,7 @@ export type Property = {
 };
 
 const getProperties = async (): Promise<Property[]> => {
-    const response = await apiClient.get("/properties");
+    const response = await apiClient.get(isClientMode() ? "/owner/properties" : "/properties");
     return response.data;
 }
 

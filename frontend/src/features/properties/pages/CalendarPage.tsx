@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { BedDouble, CalendarDays, CalendarRange, ChevronLeft, ChevronRight, ExternalLink, GanttChart, Phone, Plus, Users, X } from 'lucide-react'
 import { getBookings } from '../../bookings/services/bookingService'
+import { useAuth } from '../../auth/AuthContext'
 import { getUnits, type Unit } from '../services/unitService'
 import StayOverviewGrid from '../components/StayOverviewGrid'
 import BookingFormPage from '../../bookings/pages/BookingFormPage'
@@ -163,7 +164,10 @@ function CalendarPage() {
     const shift = (days: number) => setStartDate((d) => addDays(d, days))
 
     // Clicking or dragging across days opens the quick reservation popup.
+    // Clients see the calendar read-only: no creating or opening bookings.
+    const { isClient } = useAuth()
     const openNewBooking = (unitId?: string, checkIn?: Date, checkOut?: Date) => {
+        if (isClient) return
         const from = checkIn ?? startOfDay(new Date())
         setSelected(null)
         setDraft({ unitId, checkIn: from, checkOut: checkOut ?? addDays(from, 1) })
@@ -298,7 +302,7 @@ function CalendarPage() {
                     </span>
                 </span>
 
-                <button
+                {!isClient && <button
                     type="button"
                     onClick={() => openNewBooking()}
                     title="New booking - or click / drag across days on the calendar"
@@ -307,7 +311,7 @@ function CalendarPage() {
                 >
                     <Plus className="h-4 w-4" />
                     <span className="hidden sm:inline">New booking</span>
-                </button>
+                </button>}
             </div>
 
             {/* Legend */}
@@ -327,7 +331,7 @@ function CalendarPage() {
                 {viewMode === 'timeline' && (
                     <span className="hidden sm:inline">· Numbers in each room-type row = rooms still free that night</span>
                 )}
-                <span className="ml-auto hidden md:inline">Click or drag across empty days to add a booking</span>
+                {!isClient && <span className="ml-auto hidden md:inline">Click or drag across empty days to add a booking</span>}
             </div>
 
             {/* Grid */}
@@ -391,10 +395,14 @@ function CalendarPage() {
                     top={selected.top}
                     left={selected.left}
                     onClose={() => setSelected(null)}
-                    onOpen={() => {
-                        setDraft({ bookingId: selected.booking._id })
-                        setSelected(null)
-                    }}
+                    onOpen={
+                        isClient
+                            ? undefined
+                            : () => {
+                                  setDraft({ bookingId: selected.booking._id })
+                                  setSelected(null)
+                              }
+                    }
                 />
             )}
         </div>
@@ -407,7 +415,8 @@ type PopoverProps = {
     top: number
     left: number
     onClose: () => void
-    onOpen: () => void
+    // Omitted for clients (read-only) - hides the "Open booking" button.
+    onOpen?: () => void
 }
 
 function BookingPopover({ booking, unitName, top, left, onClose, onOpen }: PopoverProps) {
@@ -493,13 +502,13 @@ function BookingPopover({ booking, unitName, top, left, onClose, onOpen }: Popov
                     </div>
                 )}
 
-                <button
+                {onOpen && <button
                     type="button"
                     onClick={onOpen}
                     className="mt-4 inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-primary text-sm font-semibold text-primary-foreground hover:bg-primary/90"
                 >
                     Open booking <ExternalLink className="h-3.5 w-3.5" />
-                </button>
+                </button>}
             </div>
         </>
     )

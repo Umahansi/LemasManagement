@@ -1,3 +1,4 @@
+import { useAuth } from '../../auth/AuthContext'
 import { useRef, useState } from 'react'
 import { Check, Columns3, Download, FileSpreadsheet, FileText, Loader2 } from 'lucide-react'
 import { TOGGLEABLE_COLUMNS, type BookingsListState, type DisplayBooking, type ToggleableColumnId } from '../hooks/useBookingsList'
@@ -33,7 +34,8 @@ function BookingsTableControls({ state, showProperty, reportTitle }: Props) {
     const errorTimer = useRef<number | undefined>(undefined)
 
     const { visibleColumns, setVisibleColumns, gridApiRef, filteredBookings, propertyMap, statusFilter, sourceFilter, searchTerm } = state
-    const options = TOGGLEABLE_COLUMNS.filter((c) => showProperty || c.id !== 'property')
+    const { isClient } = useAuth()
+    const options = TOGGLEABLE_COLUMNS.filter((c) => (showProperty || c.id !== 'property') && !(isClient && c.id === 'addedBy'))
 
     const toggle = (id: ToggleableColumnId) => {
         const next = visibleColumns.includes(id) ? visibleColumns.filter((c) => c !== id) : [...visibleColumns, id]

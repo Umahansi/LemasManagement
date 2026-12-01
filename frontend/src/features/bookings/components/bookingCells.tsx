@@ -119,7 +119,8 @@ export function SkeletonRows() {
     )
 }
 
-export function EmptyState({ filtered, onClear, onNewBooking }: { filtered: boolean; onClear: () => void; onNewBooking: () => void }) {
+// Without onNewBooking (read-only client view) the "Add first booking" button is hidden.
+export function EmptyState({ filtered, onClear, onNewBooking }: { filtered: boolean; onClear: () => void; onNewBooking?: () => void }) {
     return (
         <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
@@ -133,7 +134,7 @@ export function EmptyState({ filtered, onClear, onNewBooking }: { filtered: bool
                     ? 'Try a different search term, status or source.'
                     : 'Bookings you add, or that sync in from Booking.com and Airbnb, will appear here.'}
             </p>
-            <button
+            {(filtered || onNewBooking) && <button
                 type="button"
                 onClick={filtered ? onClear : onNewBooking}
                 className={`mt-5 inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold transition-colors ${
@@ -143,7 +144,7 @@ export function EmptyState({ filtered, onClear, onNewBooking }: { filtered: bool
                 }`}
             >
                 {filtered ? 'Clear filters' : (<><Plus className="h-4 w-4" /> Add first booking</>)}
-            </button>
+            </button>}
         </div>
     )
 }

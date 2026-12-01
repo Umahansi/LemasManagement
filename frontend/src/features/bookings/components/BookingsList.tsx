@@ -1,3 +1,4 @@
+import { useAuth } from '../../auth/AuthContext'
 import Pagination from '../../../shared/components/Pagination'
 import type { BookingsListState, DisplayBooking } from '../hooks/useBookingsList'
 import { formatMoney, stayInfo } from '../utils/bookingFormat'
@@ -12,6 +13,8 @@ type Props = {
 }
 
 function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Props) {
+    // Clients see bookings read-only: no opening, editing or deleting.
+    const { isClient } = useAuth()
     const {
         loading,
         paginatedBookings: bookings,
@@ -29,7 +32,7 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
 
     if (loading) return <SkeletonRows />
     if (bookings.length === 0) {
-        return <EmptyState filtered={hasActiveFilters} onClear={clearFilters} onNewBooking={onNewBooking} />
+        return <EmptyState filtered={hasActiveFilters} onClear={clearFilters} onNewBooking={isClient ? undefined : onNewBooking} />
     }
 
     return (
@@ -48,11 +51,11 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
                         return (
                             <li key={booking._id}>
                                 <div
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={() => onEdit(booking)}
-                                    onKeyDown={(e) => e.key === 'Enter' && onEdit(booking)}
-                                    className="flex gap-3 px-4 py-4 active:bg-muted"
+                                    role={isClient ? undefined : 'button'}
+                                    tabIndex={isClient ? undefined : 0}
+                                    onClick={isClient ? undefined : () => onEdit(booking)}
+                                    onKeyDown={isClient ? undefined : (e) => e.key === 'Enter' && onEdit(booking)}
+                                    className={`flex gap-3 px-4 py-4 ${isClient ? '' : 'active:bg-muted'}`}
                                 >
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center justify-between gap-2">
@@ -78,7 +81,7 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
                                             </div>
                                         )}
                                     </div>
-                                    <RowActions booking={booking} onEdit={onEdit} onDelete={handleDelete} />
+                                    {!isClient && <RowActions booking={booking} onEdit={onEdit} onDelete={handleDelete} />}
                                 </div>
                             </li>
                         )

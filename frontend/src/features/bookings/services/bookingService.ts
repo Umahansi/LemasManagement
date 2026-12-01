@@ -1,7 +1,10 @@
+import { isClientMode } from "../../../shared/clientAccess";
 import apiClient from "../../../shared/services/apiClient";
 
 const getBookings = async(propertyId?: string)  => {
-    const response = await apiClient.get(propertyId ? `/bookings?propertyId=${propertyId}` : "/bookings");
+    // Clients get their own properties' bookings, without private fields.
+    const base = isClientMode() ? "/owner/bookings" : "/bookings";
+    const response = await apiClient.get(propertyId ? `${base}?propertyId=${propertyId}` : base);
     return response.data;
 }
 
