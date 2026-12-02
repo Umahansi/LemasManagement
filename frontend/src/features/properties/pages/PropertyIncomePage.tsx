@@ -226,14 +226,29 @@ function PropertyIncomePage() {
             if (data.isTotal) return <span className="font-bold tabular-nums text-foreground">{money(cur, data[field] ?? 0)}</span>
             const editable = !isClient && (field === 'lkr' || data.usdEditable)
             const text = money(cur, data[field])
+            // A booking that arrived from an OTA through the channel manager
+            // carries its USD amount but no LKR one: Lemas has no exchange
+            // rate anywhere, so nothing can fill it in automatically and a
+            // member of staff has to record what was actually received. Left
+            // unmarked it just looks like a zero and quietly understates the
+            // LKR income.
+            const lkrMissing = field === 'lkr' && !text && Number(data.usd) > 0
             // Not editable here, but if it holds an amount it's in the total - show it.
-            if (!editable) return text ? <span className="tabular-nums text-muted-foreground">{text}</span> : <span className="text-muted-foreground/60">—</span>
+            if (!editable) {
+                if (text) return <span className="tabular-nums text-muted-foreground">{text}</span>
+                if (lkrMissing) return <span className="text-xs text-amber-600 dark:text-amber-400">LKR missing</span>
+                return <span className="text-muted-foreground/60">—</span>
+            }
             return (
                 <span
-                    className="flex h-9 w-full items-center justify-end rounded-md border border-dashed border-input px-2 tabular-nums hover:border-primary hover:bg-accent/40"
-                    title="Click to edit"
+                    className={`flex h-9 w-full items-center justify-end rounded-md border border-dashed px-2 tabular-nums hover:border-primary hover:bg-accent/40 ${
+                        lkrMissing ? 'border-amber-400 dark:border-amber-500/50' : 'border-input'
+                    }`}
+                    title={lkrMissing ? 'This booking has a USD amount but no LKR amount - click to record what was received' : 'Click to edit'}
                 >
-                    {text ?? <span className="text-muted-foreground">Add</span>}
+                    {text ?? (lkrMissing
+                        ? <span className="text-xs font-medium text-amber-600 dark:text-amber-400">LKR missing</span>
+                        : <span className="text-muted-foreground">Add</span>)}
                 </span>
             )
         }

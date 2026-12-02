@@ -94,6 +94,12 @@ const booking = new mongoose.Schema({
     // recognised as our own and treated as an update instead of being
     // imported a second time.
     nestizBookingId : {type:String},
+    // Which Nestiz listing this booking sits on there. A Nestiz booking
+    // belongs to one listing and cannot be moved between them, so comparing
+    // this against the booking's current room type is how a room-TYPE change
+    // (cancel there, create anew) is told apart from a move to another unit of
+    // the SAME type, which Nestiz cannot see and must not be sent.
+    nestizListingId : {type:String},
     // Nestiz's version counter: starts at 1 and rises by 1 per change. Apply
     // an incoming version only when its revision is strictly HIGHER than this
     // - webhook deliveries can arrive out of order, and a redelivery that

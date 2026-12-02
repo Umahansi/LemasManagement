@@ -244,6 +244,53 @@ export class NestizClient {
     }
 
     /**
+     * Creates a direct booking, which closes those nights on every connected
+     * platform at once.
+     *
+     * Deliberately carries no price: Lemas prices direct bookings in LKR and
+     * Nestiz listings are in USD, and there is no exchange rate anywhere in
+     * Lemas to convert with. `amount` is optional, so the nights are closed
+     * without inventing a figure.
+     *
+     * A 409 `not_available` means the nights were already sold - the caller
+     * must surface that rather than retry.
+     */
+    createBooking(input: {
+        listing_id: string;
+        arrival: string;
+        departure: string;
+        adults?: number;
+        children?: number;
+        rooms?: number;
+        guest_name?: string;
+        notes?: string;
+        /** Our own booking id. Comes back as ota_reservation_code. */
+        reference?: string;
+    }, idempotencyKey?: string): Promise<Record<string, any>> {
+        return this.request({
+            method: 'POST', path: '/bookings', body: input,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    /** Changes only the fields sent. Platform bookings are refused (409 not_direct). */
+    patchBooking(id: string, input: Record<string, unknown>): Promise<Record<string, any>> {
+        return this.request({ method: 'PATCH', path: `/bookings/${encodeURIComponent(id)}`, body: input });
+    }
+
+    /** Releases the nights. Only valid for bookings we created. */
+    cancelBooking(id: string, idempotencyKey?: string): Promise<Record<string, any>> {
+        return this.request({
+            method: 'POST', path: `/bookings/${encodeURIComponent(id)}/cancel`, body: {},
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    getBooking(id: string): Promise<Record<string, any>> {
+        return this.request({ method: 'GET', path: `/bookings/${encodeURIComponent(id)}` });
+    }
+
+    /**
      * Bookings in the order of their last change, so a modification or a
      * cancellation brings a booking back to the front. `cursor` marks the last
      * row read; pass it back exactly as received.

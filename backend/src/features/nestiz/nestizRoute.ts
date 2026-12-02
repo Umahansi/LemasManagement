@@ -8,6 +8,7 @@ import {
 } from './nestizSync';
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
+import { backfillProperty } from './nestizOutbound';
 import { authenticate, requireAdmin } from '../auth/auth';
 
 const router = Router();
@@ -180,6 +181,25 @@ router.post('/properties/:id/reconcile-units', async (req: Request, res: Respons
         const changes = await reconcileUnitCounts(String(req.params.id));
         const outbox = changes.length ? await runNestizOutbox(nestizClientFromEnv()) : undefined;
         res.json({ changes, ...(outbox ? { outbox } : {}) });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/properties/{id}/backfill:
+ *  post:
+ *    summary: Send every current and future qualifying booking of this property to Nestiz. Idempotent - a booking that already has a nestizBookingId is skipped, so a second run sends nothing.
+ *    description: MUST be run before a platform is activated at go-live. Activating first opens the whole calendar for sale with none of Lemas's existing reservations known to Nestiz, and the first hours would sell rooms that are already occupied. See docs/nestiz-go-live.md.
+ */
+router.post('/properties/:id/backfill', async (req: Request, res: Response) => {
+    try {
+        const client = nestizClientFromEnv();
+        const mode = (await client.ping()).mode;
+        const result = await backfillProperty(String(req.params.id), mode);
+        // Drained straight away so the admin sees what Nestiz actually
+        // accepted rather than a count of things queued.
+        const outbox = result.queued > 0 ? await runNestizOutbox(client) : undefined;
+        res.json({ ...result, ...(outbox ? { outbox } : {}) });
     } catch (error) { fail(error, res); }
 });
 

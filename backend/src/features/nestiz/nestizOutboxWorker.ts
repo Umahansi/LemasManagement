@@ -11,6 +11,9 @@
 import type { Types } from 'mongoose';
 import NestizOutbox from './NestizOutbox';
 import NestizRoomType from './NestizRoomType';
+import Booking from '../bookings/Booking';
+import Property from '../properties/property';
+import { sendPushToAllUsers } from '../notifications/pushService';
 import { NestizError, type NestizClient } from './nestizClient';
 
 /**
@@ -70,6 +73,32 @@ async function dispatch(client: NestizClient, row: any): Promise<void> {
             }
             return;
         }
+        case 'booking.create': {
+            const created = await client.createBooking(payload as any, row.idempotencyKey);
+            // Stored immediately, in the same step that created it. Without
+            // this the next run would create a second Nestiz booking for the
+            // same stay - the idempotency key protects a retry of this row,
+            // not a fresh row queued later.
+            if (row.bookingId && created?.id) {
+                await Booking.updateOne({ _id: row.bookingId }, {
+                    $set: {
+                        nestizBookingId: created.id,
+                        nestizRevision: Number(created.revision ?? 1),
+                        nestizListingId: (payload as any).listing_id,
+                        ...(created.ota_reservation_code ? { otaReservationCode: String(created.ota_reservation_code) } : {}),
+                    },
+                });
+            }
+            return;
+        }
+        case 'booking.update': {
+            await client.patchBooking(payload.nestizBookingId, payload.patch);
+            return;
+        }
+        case 'booking.cancel': {
+            await client.cancelBooking(payload.nestizBookingId, row.idempotencyKey);
+            return;
+        }
         default:
             // A kind this build does not handle must not be silently dropped,
             // nor retried forever.
@@ -119,6 +148,23 @@ export async function runNestizOutbox(client: NestizClient, now: Date = new Date
                         ...(nestizError?.requestId ? { nestizRequestId: nestizError.requestId } : {}),
                     },
                 });
+
+                // A create refused as not_available means the nights were sold
+                // elsewhere between the booking being saved in Lemas and this
+                // push reaching Nestiz. Lemas now holds a reservation for a
+                // room that is gone, which someone has to resolve with the
+                // guest - so it is flagged on the booking itself, where staff
+                // will see it, rather than only in a queue nobody reads.
+                if (row.kind === 'booking.create' && row.bookingId && nestizError?.code === 'not_available') {
+                    const date = nestizError.details?.['date'];
+                    await Booking.updateOne({ _id: row.bookingId }, {
+                        $set: {
+                            needsAttention: true,
+                            attentionReason: `Another platform had already sold ${date ?? 'one of these nights'} when this was sent to Nestiz - the room may be double-booked`,
+                        },
+                    });
+                    await alertOverbooking(row.bookingId, String(date ?? ''));
+                }
                 result.failed++;
             } else {
                 await NestizOutbox.updateOne({ _id: row._id }, {
@@ -144,4 +190,25 @@ export async function retryFailedOutboxRow(id: string | Types.ObjectId): Promise
         { $set: { status: 'pending', attempts: 0, nextAttemptAt: new Date() }, $unset: { lastError: '' } }
     );
     return updated.modifiedCount > 0;
+}
+
+/**
+ * Tells staff a booking may now be double-booked. Fire-and-forget: a failed
+ * push is already recorded on the booking and in the queue, so a failed push
+ * notification must not also fail the worker run.
+ */
+async function alertOverbooking(bookingId: unknown, date: string): Promise<void> {
+    try {
+        const booking = await Booking.findById(bookingId).select('propertyId guestName checkIn checkOut').lean<any>();
+        if (!booking) return;
+        const property = await Property.findById(booking.propertyId).select('title').lean<any>();
+        await sendPushToAllUsers({
+            title: `${property?.title ?? 'Lemas'}: possible double booking`,
+            body: `${booking.guestName ?? 'A booking'} could not be sent to the channel manager`
+                + `${date ? ` - ${date} was already sold elsewhere` : ''}.`,
+            url: `/bookings/${bookingId}/edit`,
+        });
+    } catch (error) {
+        console.error('[nestiz] overbooking alert failed', (error as Error).message);
+    }
 }

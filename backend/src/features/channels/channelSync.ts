@@ -8,6 +8,7 @@ import { syncIcalBookings } from '../properties/icalSync'
 import { notifySyncChanges } from './syncNotifications'
 import { DAY_MS, roundToDay, todayUtc } from './calendarDays'
 import ChannelConnection, { CHANNEL_LABELS, recordChannelStatus, type ChannelKey } from './ChannelConnection'
+import { onSyncedBookingChanged, onSyncedBookingRemoved } from '../nestiz/nestizBookingHooks'
 
 /**
  * Direct calendar sync for Airbnb, Expedia and Agoda - each site's own iCal
@@ -173,6 +174,10 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
                     existing.checkIn = checkIn
                     existing.checkOut = checkOut
                     await existing.save()
+                    // Nestiz only hears about this reservation from us while
+                    // its channel is still on iCal - once the channel is
+                    // connected there, planOutbound declines to send it.
+                    await onSyncedBookingChanged(existing._id)
                     updated++
                 }
                 continue
@@ -191,6 +196,7 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
                 ...(notes ? { notes } : {}),
             })
             created++
+            await onSyncedBookingChanged(booking._id)
             newStays.push({ bookingId: booking._id, checkIn, checkOut })
         } catch (err: any) {
             // Two servers syncing the same database can race on the same new
@@ -205,12 +211,20 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
     // the fetch returned nothing, so a failed fetch never wipes bookings.
     let removed = 0
     if (vevents.length > 0) {
-        const res = await Booking.deleteMany({
+        const cleanupFilter = {
             propertyId: conn.propertyId,
             icalUid: { $regex: `^${escapeRegex(prefix)}`, $nin: seen },
             checkOut: { $gt: new Date() },
-        })
+        }
+        // Read them first. Once deleted, nestizBookingId is gone with the row
+        // and the nights could never be released - the room would stay closed
+        // on every connected platform with nothing left to identify it by.
+        const going = await Booking.find(cleanupFilter).lean()
+        const res = await Booking.deleteMany(cleanupFilter)
         removed = res.deletedCount ?? 0
+        for (const gone of going) {
+            if (gone.nestizBookingId) await onSyncedBookingRemoved(gone as any)
+        }
     }
 
     console.log(`[Channel Sync] ${label} (${conn._id}): ${created} created, ${updated} updated, ${removed} removed`)

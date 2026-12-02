@@ -8,6 +8,7 @@ import { findAvailableUnit } from './availability'
 import { notifySyncChanges } from '../channels/syncNotifications'
 import { recordChannelStatus } from '../channels/ChannelConnection'
 import { DAY_MS, roundToDay, todayUtc } from '../channels/calendarDays'
+import { onSyncedBookingChanged, onSyncedBookingRemoved } from '../nestiz/nestizBookingHooks'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -193,6 +194,9 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                     existingBooking.unitId = unitId
                 }
                 await existingBooking.save()
+                // Only reaches Nestiz while Booking.com is still on iCal for
+                // this room type; once connected there, planOutbound declines.
+                await onSyncedBookingChanged(existingBooking._id)
                 updated++
             } else {
                 // A per-unit feed already knows which unit sold it. Only the
@@ -210,6 +214,7 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                     icalUid: event.uid,
                 })
                 created++
+                await onSyncedBookingChanged(newBooking._id)
                 // Collected and sent as one combined message per feed below.
                 newStays.push({ bookingId: newBooking._id, checkIn, checkOut })
             }
@@ -321,7 +326,13 @@ export const syncIcalBookings = async () => {
                     // this unit's own feed already owns.
                     deleteQuery.unitId = result.unitId
                 }
+                // Read before deleting: once the row is gone so is
+                // nestizBookingId, and the nights could never be released.
+                const going = await Booking.find(deleteQuery).lean()
                 const deleted = await Booking.deleteMany(deleteQuery)
+                for (const gone of going) {
+                    if (gone.nestizBookingId) await onSyncedBookingRemoved(gone as any)
+                }
 
                 console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, ${deleted.deletedCount ?? 0} removed`)
             }

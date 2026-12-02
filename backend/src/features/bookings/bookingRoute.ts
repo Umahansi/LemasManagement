@@ -7,6 +7,7 @@ import { isUnitAvailable } from "../properties/availability"
 import { authenticate, requireStaff } from "../auth/auth"
 import { sendPushToAllUsers } from "../notifications/pushService"
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
+import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 
 const router = Router();
 router.use(authenticate, requireStaff);
@@ -39,6 +40,11 @@ router.get('/', async (req: Request, res: Response) => {
         if (Array.isArray(propertyId)) propertyId = propertyId[0];
         const filter: any = {};
         if (propertyId) filter.propertyId = propertyId;
+        // Cancelled bookings are hidden by default. DELETE is now a soft
+        // cancel (it has to be, so the nights can be released in Nestiz), so
+        // without this every list would start showing rows that used to
+        // disappear. ?includeCancelled=true brings them back.
+        if (req.query.includeCancelled !== 'true') filter.status = { $not: /^cancel/i };
         const bookings = await Booking.find(filter);
         res.json(bookings);
     } catch (error) {
@@ -134,6 +140,24 @@ router.post('/', async (req: Request, res: Response) => {
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
             createdBy: req.user?.email,
         });
+
+        // Nestiz is asked BEFORE the booking is saved, for the one case the
+        // outbox cannot cover: the nights having already been sold on another
+        // platform. Saving first and discovering that later would mean
+        // knowingly holding a reservation for a room that is gone. Mongoose
+        // has already assigned newBooking._id, which is what goes up as the
+        // reference - so the booking it identifies exists before it is sent.
+        const push = await pushNewBookingNow(newBooking);
+        if (push.status === 'conflict') {
+            res.status(409).json({ message: push.message });
+            return;
+        }
+        if (push.status === 'sent') {
+            newBooking.nestizBookingId = push.nestizBookingId;
+            newBooking.nestizListingId = push.listingId;
+            newBooking.otaReservationCode = String(newBooking._id);
+        }
+
         await newBooking.save();
 
         const newGuest = new Guest({
@@ -307,6 +331,16 @@ router.post('/group', async (req: Request, res: Response) => {
                 url: `/bookings/${createdBookings[0]!._id}/edit`,
             });
         }).catch((err) => console.error("[push] send failed", err));
+
+        // One Nestiz booking per room. Queued rather than pushed inline: the
+        // group is created atomically in Lemas and must not be held open on
+        // several network calls. A group is a single guest taking several
+        // rooms, so each room's nights are closed separately - Nestiz counts
+        // units per room type and cannot represent "three of this type" in one
+        // booking without losing which is which.
+        for (const created of createdBookings) {
+            await onBookingChanged((created as any)._id);
+        }
 
         res.status(201).json({ groupId, bookings: createdBookings });
     } catch (error) {
@@ -522,6 +556,10 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         }
 
         const finalBookings = await Booking.find({ groupId });
+        for (const booking of finalBookings) {
+            await onBookingChanged((booking as any)._id);
+        }
+
         res.json({ groupId, bookings: finalBookings });
     } catch (error) {
         if (handledMealPlanError(error, res)) return;
@@ -674,6 +712,14 @@ router.put('/:id', async (req: Request, res: Response) => {
             { guestName, country: guestCountry, email: guestEmail, phoneNumber: guestPhone, checkIn, checkOut }
         );
 
+        // Queued rather than sent inline: the edit is already saved, so a slow
+        // or unreachable Nestiz must not make the save look like it failed.
+        // onBookingChanged decides what Nestiz actually needs - a patch for new
+        // dates or guests, a cancel-and-create if the room TYPE changed, and
+        // nothing at all for a move between two units of the same type, which
+        // Nestiz cannot see.
+        await onBookingChanged(updatedBooking._id);
+
         res.json(updatedBooking);
     } catch (error) {
         if (handledMealPlanError(error, res)) return;
@@ -751,6 +797,28 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
 
 router.delete('/:id', async (req: Request, res: Response) => {
     try {
+        const booking = await Booking.findById(req.params.id);
+        if (!booking) {
+            res.json({ message: 'Booking deleted successfully' });
+            return;
+        }
+
+        // A booking Nestiz holds CANNOT be hard-deleted: nestizBookingId is
+        // the only handle for releasing those nights, and losing it would
+        // leave the room closed on every platform with nothing left to
+        // identify it by. So it becomes a soft cancel, and the nights are
+        // released through the outbox.
+        if (booking.nestizBookingId) {
+            booking.status = 'Cancelled';
+            booking.cancelledAt = new Date();
+            await booking.save();
+            const outcome = await onBookingCancelled(booking);
+            res.json({ message: 'Booking cancelled', cancelled: true, nestiz: outcome });
+            return;
+        }
+
+        // Never sent to Nestiz, so there is nothing to release and the old
+        // behaviour is preserved.
         await Booking.findByIdAndDelete(req.params.id);
         res.json({ message: 'Booking deleted successfully' });
     } catch (error) {
