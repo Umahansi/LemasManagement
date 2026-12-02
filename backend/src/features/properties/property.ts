@@ -25,6 +25,30 @@ const property = new mongoose.Schema({
     // the per-night supplement itself is entered per booking, not configured
     // here (different guests/rates can carry different supplement amounts).
     mealPlanEnabled: { type: Boolean, default: false },
+
+    // ---- Nestiz channel manager -----------------------------------------
+    // The gate for the whole integration. While this is false the property
+    // behaves exactly as it always has: the iCal syncs and exports run for it
+    // and nothing is pushed to Nestiz. Phase 2 turns it on for Lemas Holiday
+    // Bungalow only; Leopard Eye and Victoria Hideout stay on iCal untouched.
+    nestizEnabled: { type: Boolean, default: false },
+    nestizPropertyId: { type: String },
+    // What we sent as Nestiz's external_id, so a retried create can find the
+    // property it already made instead of making a second one.
+    nestizExternalId: { type: String },
+    // Nestiz's own property types - Lemas's `type` above ("Bungalow",
+    // "Cabana", "Villa") does not map onto them mechanically and is not a
+    // substitute: Victoria Hideout is typed "Villa" here but is an 8-room
+    // hotel there. Immutable once the Nestiz property exists.
+    nestizType: { type: String, enum: ['hotel', 'guest_house', 'hostel', 'resort'] },
+    // Always "USD": every OTA is priced in USD, and LKR is internal to Lemas.
+    // Immutable in Nestiz once the property is created - getting it wrong
+    // means deleting the property and its room types and starting again,
+    // which is why creating a Nestiz property without it is refused rather
+    // than defaulted. Unit.pricePerNight (LKR) is never sent to Nestiz and is
+    // never converted; OTA rates are set explicitly as
+    // NestizRoomType.otaRateUSD.
+    nestizCurrency: { type: String, enum: ['USD'] },
 })
 
 const Property = mongoose.model('Property', property);

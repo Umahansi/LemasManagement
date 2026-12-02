@@ -80,6 +80,35 @@ const booking = new mongoose.Schema({
     // last changed it. Unset for bookings created before this field existed
     // and for anything synced in from iCal (no staff member involved).
     createdBy : {type:String},
+
+    // ---- Nestiz channel manager -----------------------------------------
+    // Nothing writes these yet (Phase 1 adds the fields only); Phase 2 fills
+    // them from the webhook, the poller and the outbox.
+    //
+    // Set on both directions: on a reservation that arrived FROM an OTA
+    // through Nestiz, and on a direct booking Lemas pushed UP to it. That
+    // dual use is deliberate - it is what stops the echo. A direct booking we
+    // created comes back to us through the webhook and the poller as
+    // platform "direct", and matching on this id (or on otaReservationCode,
+    // which carries our own _id back as Nestiz's reference) is how it is
+    // recognised as our own and treated as an update instead of being
+    // imported a second time.
+    nestizBookingId : {type:String},
+    // Nestiz's version counter: starts at 1 and rises by 1 per change. Apply
+    // an incoming version only when its revision is strictly HIGHER than this
+    // - webhook deliveries can arrive out of order, and a redelivery that
+    // lands after a newer change would otherwise write stale dates back.
+    nestizRevision : {type:Number},
+    // The platform's own reservation code. Survives a hotel room-type change,
+    // which Nestiz models as "cancel the old booking, create a new one with a
+    // new id" - both halves share this code, so it is the only way to tie
+    // them together. Also where our `reference` comes back to us.
+    otaReservationCode : {type:String},
+    // Soft cancel. Phase 2 converts DELETE /api/bookings/:id into setting
+    // status "cancelled" plus this timestamp, because hard-deleting a row
+    // that holds a nestizBookingId loses the only handle for releasing those
+    // nights upstream - the room would stay closed on every OTA forever.
+    cancelledAt : {type:Date},
 }, {
     // Adds createdAt/updatedAt automatically - only populated going forward,
     // bookings that already existed before this was added have neither.
@@ -96,6 +125,19 @@ booking.index(
     { propertyId: 1, icalUid: 1 },
     { unique: true, partialFilterExpression: { icalUid: { $type: 'string' } } }
 )
+
+// One Lemas booking per Nestiz booking, globally rather than per property -
+// Nestiz ids are unique across the account, and a redelivered webhook racing
+// the poller must collide here rather than create a twin. Partial for the
+// same reason as the icalUid index above: without it every booking that has
+// never been near Nestiz would index a null and collide with all the others.
+booking.index(
+    { nestizBookingId: 1 },
+    { unique: true, partialFilterExpression: { nestizBookingId: { $type: 'string' } } }
+)
+// Not unique: a hotel room-type change produces two bookings sharing one
+// code (the cancelled original and its replacement).
+booking.index({ otaReservationCode: 1 })
 
 const Booking = mongoose.model('Booking',booking);
 

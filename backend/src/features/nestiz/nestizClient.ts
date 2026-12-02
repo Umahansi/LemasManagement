@@ -1,0 +1,405 @@
+// Typed client for the Nestiz white-label channel-manager API.
+//
+// Nestiz sits between Lemas and the OTAs (Booking.com, Airbnb, Expedia,
+// Agoda, via Channex): Lemas pushes room types, rates and direct bookings up,
+// and OTA reservations come back down. See the integration docs at
+// https://nestiz.fr/editeurs/docs.
+//
+// Two rules this module exists to enforce:
+//
+//  1. NOTHING changes between sandbox and live except the key. A nz_test_ key
+//     simulates everything and never reaches a real platform; a nz_live_ key
+//     is the same code against the same URLs. So there is no "mode" switch
+//     here and there must never be one - `ping()` reports which mode the key
+//     turned out to be, and that is the only way the difference is visible.
+//
+//  2. An update is never silently dropped. The API's own guidance is to retry
+//     429/502/503 with the same Idempotency-Key, so the key is minted once per
+//     logical operation and reused across every attempt. Callers that must
+//     survive a process restart (the outbox) mint their own key, store it, and
+//     pass it in - which is why `idempotencyKey` is a caller-supplied option
+//     rather than something this module hides.
+
+import { randomUUID } from 'crypto';
+
+export const NESTIZ_BASE_URL = 'https://nestiz.fr/api/v1';
+
+/**
+ * An error response from Nestiz, or a transport failure dressed as one.
+ *
+ * `code` is Nestiz's own machine-readable string ('not_available', 'no_rates',
+ * 'idempotency_key_reused'...) and is what callers should branch on - the HTTP
+ * status is not reliable on its own, because the API documents the same code
+ * under different statuses in different places (platform_refused is 409, 422
+ * and 502 depending on the platform).
+ */
+export class NestizError extends Error {
+    constructor(
+        readonly status: number,
+        readonly code: string,
+        message: string,
+        readonly details: Record<string, unknown> | undefined,
+        readonly requestId: string | undefined
+    ) {
+        super(message);
+        this.name = 'NestizError';
+    }
+
+    /** Worth trying again with the same idempotency key. */
+    get isRetryable(): boolean {
+        if (this.status === 429 || this.status === 502 || this.status === 503) return true;
+        // Documented as "retry later with the same key" - a concurrent call
+        // with this key is still running.
+        return this.code === 'request_in_progress';
+    }
+
+    /** The create already happened; `details.id` holds the existing object. */
+    get isDuplicate(): boolean {
+        return this.status === 409 && typeof this.details?.['id'] === 'string';
+    }
+}
+
+export type NestizMode = 'test' | 'live';
+
+export type NestizPing = { object: 'ping'; mode: NestizMode; account: string };
+
+export type NestizCurrency = {
+    object: 'currency';
+    code: string;
+    decimals: number;
+    rate_bounds: { min: number; max: number };
+};
+
+export type NestizPropertyType = 'hotel' | 'guest_house' | 'hostel' | 'resort';
+
+export type NestizPropertyInput = {
+    name: string;
+    type?: NestizPropertyType;
+    external_id?: string;
+    city?: string;
+    country?: string;
+    // Immutable once the property exists - a wrong value means deleting and
+    // recreating it, taking its room types with it.
+    currency?: string;
+    timezone?: string;
+    messaging?: boolean;
+};
+
+export type NestizProperty = NestizPropertyInput & { id: string; object: 'property' };
+
+export type NestizListingInput = {
+    name: string;
+    external_id?: string;
+    property_id?: string;
+    city?: string;
+    country?: string;
+    // Immutable, like the property's. A room type inherits city/country/
+    // currency/timezone from its property, and sending them on a listing that
+    // has a property_id is a 422.
+    currency?: string;
+    timezone?: string;
+    kind?: 'room' | 'dorm';
+    /** Identical rooms of this type, 1-500. Must track the real Unit count. */
+    units?: number;
+    max_guests?: number;
+    guests_included?: number | null;
+    extra_guest_fee?: number;
+    fewer_guest_discount?: number;
+    linked_listing_ids?: string[];
+};
+
+export type NestizListing = NestizListingInput & { id: string; object: 'listing' };
+
+/**
+ * One night, or an inclusive `from`..`to` span. A field left out keeps
+ * whatever value the night already had; `null` on a stay rule removes it.
+ *
+ * `rate` is in the LISTING's currency, which for Lemas is always USD - the
+ * OTAs are priced in USD and the LKR rates in Unit.pricePerNight are internal
+ * and never sent here.
+ */
+export type NestizCalendarRange = {
+    date?: string;
+    from?: string;
+    to?: string;
+    rate?: number;
+    closed?: boolean;
+    min_stay?: number | null;
+    max_stay?: number | null;
+    min_stay_through?: number | null;
+    closed_to_arrival?: boolean;
+    closed_to_departure?: boolean;
+};
+
+export type NestizCalendarNight = {
+    date: string;
+    rate?: number;
+    closed?: boolean;
+    min_stay?: number | null;
+    max_stay?: number | null;
+    min_stay_through?: number | null;
+    closed_to_arrival?: boolean;
+    closed_to_departure?: boolean;
+    units?: number;
+    booked?: number;
+    available?: number;
+};
+
+export type NestizList<T> = { object: 'list'; data: T[]; has_more: boolean; next_cursor: string | null };
+
+export type NestizPlatform = {
+    object: 'platform';
+    channel: string;
+    name?: string;
+    connectivity_provider?: string;
+};
+
+export type NestizClientOptions = {
+    apiKey: string;
+    baseUrl?: string;
+    /** Injected in tests; defaults to global fetch. */
+    fetchImpl?: typeof fetch;
+    /** Total attempts per call, including the first. */
+    maxAttempts?: number;
+    /** Injected in tests so backoff costs no wall-clock time. */
+    sleep?: (ms: number) => Promise<void>;
+    logger?: (line: string) => void;
+    timeoutMs?: number;
+};
+
+type RequestOptions = {
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+    path: string;
+    query?: Record<string, string | number | undefined>;
+    body?: unknown;
+    /**
+     * Reused across retries of one logical operation. Supply it (and persist
+     * it) when the operation must survive a restart; otherwise one is minted
+     * per call. Only POSTs are keyed - the API stores idempotent replays for
+     * POST only, and PUT /calendar is already idempotent by construction.
+     */
+    idempotencyKey?: string;
+};
+
+const RETRY_BASE_MS = 500;
+const MAX_BACKOFF_MS = 30_000;
+
+export class NestizClient {
+    private readonly apiKey: string;
+    private readonly baseUrl: string;
+    private readonly fetchImpl: typeof fetch;
+    private readonly maxAttempts: number;
+    private readonly sleep: (ms: number) => Promise<void>;
+    private readonly log: (line: string) => void;
+    private readonly timeoutMs: number;
+
+    constructor(options: NestizClientOptions) {
+        if (!options.apiKey) {
+            throw new Error('NestizClient needs an API key (NESTIZ_API_KEY)');
+        }
+        this.apiKey = options.apiKey;
+        this.baseUrl = (options.baseUrl ?? NESTIZ_BASE_URL).replace(/\/+$/, '');
+        this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+        this.maxAttempts = options.maxAttempts ?? 4;
+        this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+        this.log = options.logger ?? ((line) => console.log(line));
+        this.timeoutMs = options.timeoutMs ?? 20_000;
+    }
+
+    // ---- endpoints -------------------------------------------------------
+
+    /** The only way to tell a sandbox key from a live one. */
+    ping(): Promise<NestizPing> {
+        return this.request<NestizPing>({ method: 'GET', path: '/ping' });
+    }
+
+    platforms(): Promise<NestizList<NestizPlatform>> {
+        return this.request({ method: 'GET', path: '/platforms' });
+    }
+
+    /** Rate bounds live here - a rate outside them is rejected by the calendar. */
+    currencies(): Promise<NestizList<NestizCurrency>> {
+        return this.request({ method: 'GET', path: '/currencies' });
+    }
+
+    createProperty(input: NestizPropertyInput, idempotencyKey?: string): Promise<NestizProperty> {
+        return this.request({
+            method: 'POST', path: '/properties', body: input,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    getProperty(id: string): Promise<NestizProperty> {
+        return this.request({ method: 'GET', path: `/properties/${encodeURIComponent(id)}` });
+    }
+
+    updateProperty(id: string, input: Partial<NestizPropertyInput>): Promise<NestizProperty> {
+        return this.request({ method: 'PATCH', path: `/properties/${encodeURIComponent(id)}`, body: input });
+    }
+
+    createListing(input: NestizListingInput, idempotencyKey?: string): Promise<NestizListing> {
+        return this.request({
+            method: 'POST', path: '/listings', body: input,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    getListing(id: string): Promise<NestizListing> {
+        return this.request({ method: 'GET', path: `/listings/${encodeURIComponent(id)}` });
+    }
+
+    updateListing(id: string, input: Partial<NestizListingInput>): Promise<NestizListing> {
+        return this.request({ method: 'PATCH', path: `/listings/${encodeURIComponent(id)}`, body: input });
+    }
+
+    // Query values are allowed to be explicitly undefined, not merely absent:
+    // callers pass a cursor straight through from the previous page, and the
+    // first page genuinely has none. buildUrl drops them.
+    listListings(query: {
+        property_id?: string | undefined;
+        external_id?: string | undefined;
+        limit?: number | undefined;
+        cursor?: string | undefined;
+    } = {}): Promise<NestizList<NestizListing>> {
+        return this.request({ method: 'GET', path: '/listings', query });
+    }
+
+    /**
+     * All-or-nothing: one bad value saves none of them, and the 422's
+     * `details.index` says which range was at fault. Up to 730 nights and 500
+     * ranges per call.
+     */
+    putCalendar(listingId: string, ranges: NestizCalendarRange[]): Promise<{ object: string }> {
+        return this.request({
+            method: 'PUT',
+            path: `/listings/${encodeURIComponent(listingId)}/calendar`,
+            body: { ranges },
+        });
+    }
+
+    getCalendar(listingId: string, from?: string, to?: string): Promise<NestizList<NestizCalendarNight>> {
+        return this.request({
+            method: 'GET',
+            path: `/listings/${encodeURIComponent(listingId)}/calendar`,
+            query: { from, to },
+        });
+    }
+
+    // ---- transport -------------------------------------------------------
+
+    /**
+     * One logical call: builds the request, retries the retryable failures,
+     * and turns everything else into a NestizError.
+     *
+     * The idempotency key is minted BEFORE the loop so every attempt carries
+     * the same one. That is what makes a retry safe: a POST that actually
+     * succeeded before the connection dropped replays the stored response
+     * instead of creating a second booking.
+     */
+    private async request<T>(options: RequestOptions): Promise<T> {
+        const url = this.buildUrl(options.path, options.query);
+        const headers: Record<string, string> = {
+            Authorization: `Bearer ${this.apiKey}`,
+            Accept: 'application/json',
+        };
+        if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+        if (options.method === 'POST') {
+            headers['Idempotency-Key'] = options.idempotencyKey ?? randomUUID();
+        }
+
+        let lastError: NestizError | undefined;
+        for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+            try {
+                return await this.attempt<T>(url, options, headers);
+            } catch (error) {
+                if (!(error instanceof NestizError) || !error.isRetryable) throw error;
+                lastError = error;
+                if (attempt === this.maxAttempts) break;
+                const waitMs = this.backoffMs(attempt, error);
+                this.log(`[nestiz] ${options.method} ${options.path} -> ${error.status} ${error.code}; retry ${attempt + 1}/${this.maxAttempts} in ${waitMs}ms`);
+                await this.sleep(waitMs);
+            }
+        }
+        throw lastError;
+    }
+
+    private async attempt<T>(url: string, options: RequestOptions, headers: Record<string, string>): Promise<T> {
+        let response: Response;
+        try {
+            response = await this.fetchImpl(url, {
+                method: options.method,
+                headers,
+                ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+                signal: AbortSignal.timeout(this.timeoutMs),
+            });
+        } catch (cause) {
+            // A transport failure is indistinguishable from a 503 from here,
+            // and must be retried the same way - the request may well have
+            // been received, which is exactly what the idempotency key covers.
+            throw new NestizError(503, 'unavailable', `Could not reach Nestiz: ${(cause as Error)?.message ?? cause}`, undefined, undefined);
+        }
+
+        // Logged for every response, success or not: it is the only handle
+        // Nestiz support can act on.
+        const requestId = response.headers.get('Nestiz-Request-Id') ?? undefined;
+        const replayed = response.headers.get('Idempotent-Replayed') === 'true';
+        this.log(`[nestiz] ${options.method} ${options.path} -> ${response.status}`
+            + ` request_id=${requestId ?? '-'}${replayed ? ' (idempotent replay)' : ''}`);
+
+        const text = await response.text();
+        let payload: any;
+        try {
+            payload = text ? JSON.parse(text) : undefined;
+        } catch {
+            payload = undefined;
+        }
+
+        if (!response.ok) {
+            const error = payload?.error ?? {};
+            throw new NestizError(
+                response.status,
+                typeof error.code === 'string' ? error.code : `http_${response.status}`,
+                typeof error.message === 'string' ? error.message : `Nestiz returned ${response.status}`,
+                typeof error.details === 'object' && error.details !== null ? error.details : undefined,
+                requestId ?? (typeof payload?.request_id === 'string' ? payload.request_id : undefined)
+            );
+        }
+
+        return payload as T;
+    }
+
+    private buildUrl(path: string, query?: Record<string, string | number | undefined>): string {
+        const url = new URL(`${this.baseUrl}${path}`);
+        for (const [key, value] of Object.entries(query ?? {})) {
+            if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
+        }
+        return url.toString();
+    }
+
+    /**
+     * Exponential backoff with full jitter, except on 429 where Nestiz tells
+     * us exactly how long to wait. The jitter matters because the outbox can
+     * drain several queued pushes at once: without it they would all retry on
+     * the same beat and keep tripping the 120-calls-per-minute limit together.
+     */
+    private backoffMs(attempt: number, error: NestizError): number {
+        const retryAfter = Number(error.details?.['retry_after']);
+        if (error.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+            return Math.min(retryAfter * 1000, MAX_BACKOFF_MS);
+        }
+        const ceiling = Math.min(RETRY_BASE_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+        return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
+    }
+}
+
+/**
+ * The client built from the environment. Throws if the key is missing rather
+ * than returning a client that fails on first use.
+ */
+export function nestizClientFromEnv(overrides: Partial<NestizClientOptions> = {}): NestizClient {
+    const apiKey = process.env.NESTIZ_API_KEY;
+    if (!apiKey) {
+        throw new Error('NESTIZ_API_KEY is not set - add it to backend/.env (see .env.example)');
+    }
+    return new NestizClient({ apiKey, ...overrides });
+}

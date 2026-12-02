@@ -1,0 +1,93 @@
+import mongoose from 'mongoose';
+
+// Maps one Lemas room type to one Nestiz listing, and records how that
+// listing is connected to each platform.
+//
+// A "room type" is not a record in Lemas - it is the set of Unit documents
+// sharing a Unit.type value ("Deluxe Room" x4). The slug of that value is the
+// stable handle, the same one the public iCal feed already uses
+// (roomTypeSlug in directIcalExport.ts), so a URL and a mapping row agree on
+// what a room type is called.
+//
+// This supersedes ChannelConnection for Nestiz-managed properties. The old
+// model stays in place for the properties still on iCal (Leopard Eye,
+// Victoria Hideout) - nothing is migrated until each is switched over.
+
+export const NESTIZ_CHANNELS = ['booking', 'airbnb', 'expedia', 'agoda'] as const;
+export type NestizChannel = (typeof NESTIZ_CHANNELS)[number];
+
+// Nestiz's own connection lifecycle, stored verbatim so a value we do not yet
+// handle is still visible rather than coerced into something wrong.
+export const NESTIZ_CHANNEL_STATUSES = [
+    'authorizing', 'verifying', 'authorized', 'connected', 'failed', 'disconnected',
+] as const;
+
+const channelState = new mongoose.Schema({
+    channel: { type: String, enum: NESTIZ_CHANNELS, required: true },
+    // The property's id on the platform (Booking.com's hotel id). Every room
+    // type of one property shares it and then picks its own room.
+    hotelId: { type: String },
+    // Booking.com: "{room_id}-{rate_plan_id}", from
+    // GET /listings/{id}/channels/booking/options.
+    optionId: { type: String },
+    status: { type: String, enum: NESTIZ_CHANNEL_STATUSES },
+    // Booking.com prices per guest for this property rather than per room, so
+    // Phase 6 has to read it rather than assume. Captured from the option's
+    // `pricing` field when the mapping is chosen.
+    pricing: { type: String },
+    lastError: { type: String },
+    lastSyncAt: { type: Date },
+}, { _id: false });
+
+const nestizRoomType = new mongoose.Schema({
+    propertyId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
+    // roomTypeSlug(Unit.type), e.g. "deluxe-room".
+    unitTypeSlug: { type: String, required: true },
+    // Unit.type exactly as it read when this mapping was made. Kept because
+    // renaming a Unit.type changes its slug, which would otherwise look like a
+    // brand new room type with the old one silently orphaned - comparing these
+    // two is how that drift gets noticed.
+    unitTypeLabel: { type: String, required: true },
+    // What we sent as Nestiz's external_id: `${propertyId}:${unitTypeSlug}`.
+    // Unique per Nestiz account, so a retried create returns 409 with the
+    // existing listing id instead of making a second listing - the mapping
+    // repairs itself after a timeout rather than duplicating.
+    externalId: { type: String, required: true },
+    nestizListingId: { type: String },
+    // Identical rooms of this type. Must track the live count of Active Units:
+    // if a fifth Deluxe Room is added and this stays at 4, Nestiz under-sells;
+    // if a room is removed and this stays high, it oversells.
+    units: { type: Number },
+    // Explicit USD rate for the OTAs. Never derived from Unit.pricePerNight,
+    // which is LKR and internal - no conversion happens anywhere in this
+    // integration. Unset means this room type is not ready: no calendar push
+    // and no activation (Nestiz answers 409 no_rates without rates, and a
+    // night with no price is never for sale).
+    otaRateUSD: { type: Number },
+    otaMinStay: { type: Number },
+    channels: { type: [channelState], default: [] },
+    // How far ahead rates have been written, so a push can extend the window
+    // instead of rewriting all 730 nights every time.
+    calendarPushedThrough: { type: Date },
+    lastCalendarPushAt: { type: Date },
+}, { timestamps: true });
+
+// One mapping per room type.
+nestizRoomType.index({ propertyId: 1, unitTypeSlug: 1 }, { unique: true });
+// And one room type per Nestiz listing. Partial, because the row exists
+// before the listing does - every unmapped row would otherwise collide on null.
+nestizRoomType.index(
+    { nestizListingId: 1 },
+    { unique: true, partialFilterExpression: { nestizListingId: { $type: 'string' } } }
+);
+nestizRoomType.index({ externalId: 1 }, { unique: true });
+
+const NestizRoomType = mongoose.model('NestizRoomType', nestizRoomType);
+
+export default NestizRoomType;
+
+/** True when this room type has everything it needs to go live. */
+export function isRoomTypeReady(doc: { otaRateUSD?: number | null; units?: number | null }): boolean {
+    return typeof doc.otaRateUSD === 'number' && doc.otaRateUSD > 0
+        && typeof doc.units === 'number' && doc.units > 0;
+}

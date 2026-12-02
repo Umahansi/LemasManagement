@@ -40,10 +40,13 @@
   "version": "1.0.0",
   "main": "dist/index.js",
   "scripts": {
-    "test": "ts-node src/features/properties/directIcalExport.test.ts",
+    "test": "npm run test:ical && npm run test:nestiz",
     "dev": "nodemon --exec ts-node src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "nestiz:ping": "ts-node src/features/nestiz/nestizPing.ts",
+    "test:nestiz": "ts-node src/features/nestiz/nestizClient.test.ts",
+    "test:ical": "ts-node src/features/properties/directIcalExport.test.ts"
   },
   "keywords": [],
   "author": "",
