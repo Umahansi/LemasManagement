@@ -178,3 +178,18 @@ export const pushExistingBookings = (propertyId: string) =>
     apiClient.post<{ considered: number; queued: number; alreadySent: number; skipped: { reason: string; count: number }[] }>(
         `/nestiz/properties/${propertyId}/backfill`
     ).then((r) => r.data)
+
+/** Nestiz's own property types. Immutable once the property exists there. */
+export const NESTIZ_PROPERTY_TYPES = [
+    { value: 'guest_house', label: 'Guest house' },
+    { value: 'hotel', label: 'Hotel' },
+    { value: 'resort', label: 'Resort' },
+    { value: 'hostel', label: 'Hostel' },
+] as const
+
+export const setNestizEnabled = (
+    propertyId: string,
+    body: { enabled: boolean; nestizType?: string; nestizCurrency?: string }
+) => apiClient.put<{ nestizEnabled: boolean; message: string }>(
+    `/nestiz/properties/${propertyId}/enabled`, body
+).then((r) => r.data)

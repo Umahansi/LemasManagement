@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import axios from 'axios'
-import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Send, Upload } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, Power, RefreshCw, Send, Upload } from 'lucide-react'
 import {
-    getNestizStatus, pushCalendar, pushExistingBookings, reconcileUnits, setRoomTypeRate,
-    syncPropertyToNestiz, type NestizStatus,
+    getNestizStatus, NESTIZ_PROPERTY_TYPES, pushCalendar, pushExistingBookings, reconcileUnits,
+    setNestizEnabled, setRoomTypeRate, syncPropertyToNestiz, type NestizStatus,
 } from '../services/nestizService'
 import NestizConnect from './NestizConnect'
 
@@ -27,6 +27,7 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
     const [error, setError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const [drafts, setDrafts] = useState<Record<string, RateDraft>>({})
+    const [nestizType, setNestizType] = useState('guest_house')
 
     /**
      * Applies a freshly fetched status. Seeds the rate boxes from the server
@@ -84,6 +85,23 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
         }
     }
 
+    const onEnable = () => run('enable', async () => {
+        const result = await setNestizEnabled(propertyId, { enabled: true, nestizType, nestizCurrency: 'USD' })
+        return result.message
+    })
+
+    // The rollback. Deliberately a plain button with a confirm rather than
+    // anything clever: when someone reaches for this, something is wrong and
+    // they need it to stop.
+    const onDisable = () => {
+        if (!window.confirm(
+            'Switch the channel manager off for this property?\n\n'
+            + 'Lemas stops pushing to Nestiz and stops receiving from it, and goes back to the iCal sync. '
+            + 'Any platform still connected in Nestiz keeps selling, so pause or disconnect it there too.'
+        )) return
+        void run('disable', async () => (await setNestizEnabled(propertyId, { enabled: false })).message)
+    }
+
     const onSendToNestiz = () => run('sync', async () => {
         const result = await syncPropertyToNestiz(propertyId)
         const created = result.roomTypes.filter((r) => r.created).length
@@ -139,11 +157,53 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
 
     if (!status?.nestizEnabled) {
         return (
-            <p className="text-sm text-muted-foreground">
-                Not connected to Nestiz. This property keeps using the iCal calendar sync.
-                Turn <code className="rounded bg-muted px-1">nestizEnabled</code> on for it to
-                manage availability through the channel manager instead.
-            </p>
+            <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">
+                    Not connected to Nestiz. This property keeps using the iCal calendar sync.
+                    Switch it on to manage availability through the channel manager instead.
+                </p>
+
+                {error && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                        {error}
+                    </div>
+                )}
+                {notice && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                        {notice}
+                    </div>
+                )}
+
+                <div className="flex flex-wrap items-end gap-2">
+                    <label className="text-xs text-muted-foreground">
+                        What is this property, in Nestiz's terms?
+                        <select
+                            value={nestizType}
+                            onChange={(e) => setNestizType(e.target.value)}
+                            className="mt-0.5 block h-8 rounded-md border border-input bg-card px-2 text-sm text-foreground"
+                        >
+                            {NESTIZ_PROPERTY_TYPES.map((t) => (
+                                <option key={t.value} value={t.value}>{t.label}</option>
+                            ))}
+                        </select>
+                    </label>
+                    <button
+                        type="button" onClick={onEnable} disabled={busy !== null}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                    >
+                        {busy === 'enable' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Power className="h-3.5 w-3.5" />}
+                        Switch on
+                    </button>
+                </div>
+
+                {/* Both are immutable in Nestiz once the property exists there,
+                    so the choice above is worth getting right the first time. */}
+                <p className="text-xs text-muted-foreground">
+                    The property will be created in Nestiz in <strong>USD</strong> &mdash; every OTA is priced in
+                    USD, and the LKR rates stay inside Lemas. Neither the type nor the currency can be
+                    changed in Nestiz afterwards.
+                </p>
+            </div>
         )
     }
 
@@ -301,6 +361,14 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
                 >
                     {busy === 'backfill' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                     Push existing bookings
+                </button>
+                <button
+                    type="button" onClick={onDisable} disabled={busy !== null}
+                    title="Stop using the channel manager for this property and go back to the iCal sync"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-input bg-card px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-muted disabled:opacity-50 dark:text-red-400"
+                >
+                    {busy === 'disable' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}
+                    Switch off
                 </button>
                 <button
                     type="button" onClick={onReconcile} disabled={busy !== null}

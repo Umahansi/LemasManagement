@@ -134,11 +134,22 @@ so it is safe to add before step 5.
 
 ## 5. Enable the Bungalow
 
-Lemas → **Lemas Holiday Bungalow** → Settings → **Nestiz channel manager** →
-turn the property on.
+Lemas → **Lemas Holiday Bungalow** → Settings → **Nestiz channel manager**.
 
-The badge should read **LIVE** in red. If it says TEST, the key in Render is
-still the sandbox one.
+The panel offers a type and a **Switch on** button. For the Bungalow choose
+**Guest house**, then press it.
+
+> The type and the currency (always USD) are **immutable in Nestiz** once the
+> property is created there at step 6. Choose carefully: changing either later
+> means deleting the Nestiz property and its room types and starting again.
+> Lemas refuses a change that Nestiz could not honour rather than letting the
+> two disagree.
+
+The badge should then read **LIVE** in red. If it says TEST, the key in Render
+is still the sandbox one — stop and fix that first.
+
+**Switch off** sits next to the other buttons once the property is on. That is
+the rollback in step *Full rollback to iCal* below.
 
 ---
 

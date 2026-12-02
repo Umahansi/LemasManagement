@@ -614,4 +614,81 @@ router.get('/webhook/status', async (_req: Request, res: Response) => {
     } catch (error) { fail(error, res); }
 });
 
+/**
+ * @swagger
+ * /api/nestiz/properties/{id}/enabled:
+ *  put:
+ *    summary: Switch the channel manager on or off for one property. Turning it off is the rollback - every outbound hook, both scheduled jobs and the tick go quiet immediately.
+ *    description: Enabling needs nestizType and nestizCurrency, because Nestiz treats both as immutable once the property exists there - getting either wrong means deleting the property and its room types and starting again.
+ */
+router.put('/properties/:id/enabled', async (req: Request, res: Response) => {
+    try {
+        const id = String(req.params.id);
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            res.status(404).json({ message: 'Property not found' });
+            return;
+        }
+        const property = await Property.findById(id);
+        if (!property) {
+            res.status(404).json({ message: 'Property not found' });
+            return;
+        }
+
+        const enabled = req.body?.enabled === true;
+
+        // Turning it off is always allowed and needs nothing else. It is the
+        // rollback, and a rollback that could be refused would be useless.
+        if (!enabled) {
+            await Property.updateOne({ _id: property._id }, { $set: { nestizEnabled: false } });
+            res.json({
+                nestizEnabled: false,
+                message: `${property.title} is back on the iCal sync. Nothing is pushed to Nestiz and nothing arrives from it.`
+                    + (property.nestizPropertyId
+                        ? ' Its Nestiz property and listings still exist - pause or disconnect the channels there too if a platform is live.'
+                        : ''),
+            });
+            return;
+        }
+
+        const nestizType = typeof req.body?.nestizType === 'string' ? req.body.nestizType : property.nestizType;
+        const nestizCurrency = typeof req.body?.nestizCurrency === 'string' ? req.body.nestizCurrency : (property.nestizCurrency ?? 'USD');
+
+        const TYPES = ['hotel', 'guest_house', 'hostel', 'resort'];
+        if (!nestizType || !TYPES.includes(nestizType)) {
+            res.status(400).json({ message: `Choose what this property is in Nestiz's terms: ${TYPES.join(', ')}. It cannot be changed afterwards.` });
+            return;
+        }
+        // Every OTA is priced in USD; LKR is internal to Lemas and is never
+        // sent or converted.
+        if (nestizCurrency !== 'USD') {
+            res.status(400).json({ message: 'Nestiz properties are created in USD. LKR rates stay inside Lemas and are never sent.' });
+            return;
+        }
+
+        // Both are immutable in Nestiz, so once the property exists there,
+        // changing them here would only make Lemas disagree with Nestiz.
+        if (property.nestizPropertyId) {
+            if (property.nestizType && property.nestizType !== nestizType) {
+                res.status(409).json({
+                    message: `${property.title} already exists in Nestiz as "${property.nestizType}", and the type cannot be changed there. `
+                        + 'Delete the Nestiz property and its room types first if it really has to change.',
+                });
+                return;
+            }
+            if (property.nestizCurrency && property.nestizCurrency !== nestizCurrency) {
+                res.status(409).json({ message: `${property.title} already exists in Nestiz in ${property.nestizCurrency}, and the currency cannot be changed there.` });
+                return;
+            }
+        }
+
+        await Property.updateOne({ _id: property._id }, {
+            $set: { nestizEnabled: true, nestizType, nestizCurrency },
+        });
+        res.json({
+            nestizEnabled: true, nestizType, nestizCurrency,
+            message: `${property.title} is switched on. Next: Send to Nestiz, set the USD rate, push prices, then push existing bookings.`,
+        });
+    } catch (error) { fail(error, res); }
+});
+
 export default router;
