@@ -126,7 +126,29 @@ export async function preflight(
     // damage this check exists to prevent.
     if (backfillOk && unsent > 0) checks[checks.length - 1]!.ok = false;
 
-    // 5. Without a webhook, reservations only arrive on the 5-minute poll, and
+    // 5. The listing's own occupancy has to match what Lemas is about to
+    //    send. A listing created before maxGuestsOverride was set keeps the
+    //    old figure, and activation is then refused with "guests_included
+    //    cannot be more than max_guests" - a 422 that reads like a bug rather
+    //    than a setting nobody pushed.
+    const wantMaxGuests = roomType.maxGuestsOverride ?? 2;
+    let occupancyOk = true;
+    let occupancyDetail = `max guests ${wantMaxGuests}`;
+    if (roomType.nestizListingId) {
+        try {
+            const live = await client.getListing(roomType.nestizListingId);
+            occupancyOk = live.max_guests === wantMaxGuests;
+            occupancyDetail = occupancyOk
+                ? `max guests ${wantMaxGuests}, matching the listing`
+                : `Lemas has ${wantMaxGuests} but the listing has ${live.max_guests} - press Send to Nestiz`;
+        } catch (error) {
+            occupancyOk = true;   // unreachable is not the same as wrong
+            occupancyDetail = `could not read the listing: ${(error as Error).message}`;
+        }
+    }
+    checks.push({ id: 'occupancy', label: 'The listing accepts this many guests', ok: occupancyOk, detail: occupancyDetail });
+
+    // 6. Without a webhook, reservations only arrive on the 5-minute poll, and
     //    a platform going live is the worst moment to be learning about
     //    bookings late.
     let webhookOk = false;

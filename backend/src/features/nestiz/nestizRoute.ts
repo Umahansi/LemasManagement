@@ -380,8 +380,17 @@ router.get('/room-types/:id/channels/:channel/options', async (req: Request, res
         const maxGuests = roomType.maxGuestsOverride ?? 2;
         const rate = roomType.otaRateUSD ?? 0;
 
+        // What Nestiz actually holds, so a mismatch is visible before
+        // Activate is pressed rather than as a 422 afterwards.
+        const live = await client.getListing(roomType.nestizListingId!).catch(() => undefined);
+
         res.json({
-            roomType: { id: String(roomType._id), label: roomType.unitTypeLabel, maxGuests, otaRateUSD: rate },
+            roomType: {
+                id: String(roomType._id), label: roomType.unitTypeLabel, maxGuests, otaRateUSD: rate,
+                liveMaxGuests: live?.max_guests ?? null,
+                liveUnits: live?.units ?? null,
+                maxGuestsMatches: live ? live.max_guests === maxGuests : null,
+            },
             options: (options.data ?? []).map((option) => ({
                 ...option,
                 optionId: optionIdOf(option),
@@ -444,12 +453,21 @@ router.post('/room-types/:id/channels/:channel/activate', async (req: Request, r
             ...(Number.isFinite(extraGuestFee) ? { extraGuestFee } : {}),
         });
 
-        // A per-person rate needs its occupancy terms on the LISTING before
-        // activation, or the platform reads the flat rate as a one-guest price
+        // max_guests goes with them, always.
+        //
+        // The listing is created with whatever max_guests was known at the
+        // time - the unit's capacity, or 2 when it has none - and setting
+        // maxGuestsOverride afterwards only changes Lemas. Nothing pushed it,
+        // so the listing kept the old figure and activation was refused with
+        // "guests_included cannot be more than max_guests". Sending both
+        // together means the occupancy terms can never reference a maximum
+        // the listing does not have.
+        //
+        // A per-person rate needs its terms on the LISTING before activation
+        // anyway, or the platform reads the flat rate as a one-guest price
         // and multiplies it.
-        if (Object.keys(plan.willSend).length > 0) {
-            await client.updateListing(roomType.nestizListingId!, plan.willSend as any);
-        }
+        const listingPatch: Record<string, unknown> = { max_guests: maxGuests, ...plan.willSend };
+        await client.updateListing(roomType.nestizListingId!, listingPatch as any);
 
         const connection = await client.activateChannel(roomType.nestizListingId!, channel, {
             option_id: String(optionId),
@@ -462,7 +480,7 @@ router.post('/room-types/:id/channels/:channel/activate', async (req: Request, r
             ...(chosen.pricing ? { pricing: chosen.pricing } : {}),
         });
 
-        res.json({ connection, plan, preflight: checks });
+        res.json({ connection, plan, listingPatch, preflight: checks });
     } catch (error) { fail(error, res); }
 });
 
