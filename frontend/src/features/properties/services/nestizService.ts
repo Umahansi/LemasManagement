@@ -254,8 +254,18 @@ export const getRoomTypeRates = (roomTypeId: string) =>
 
 export const saveRoomTypeRates = (
     roomTypeId: string,
-    body: { rateRanges: RateRange[]; guestsIncluded?: number | null; extraGuestFee?: number | null; push?: boolean }
+    body: {
+        rateRanges: RateRange[]
+        /** The standard rate. Saved in the same call as the dated ones so the two halves cannot disagree. */
+        otaRateUSD?: number | null
+        otaMinStay?: number | null
+        guestsIncluded?: number | null
+        extraGuestFee?: number | null
+        push?: boolean
+    }
 ) => apiClient.put<{
+    otaRateUSD: number | null
+    otaMinStay: number | null
     rateRanges: RateRange[]
     guestsIncluded: number
     extraGuestFee: number

@@ -796,6 +796,26 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         const set: Record<string, unknown> = {};
         const unset: Record<string, string> = {};
 
+        // The base rate is edited on the same screen as the dated ones, so it
+        // is saved in the same call. Without this the editor would have to
+        // make two requests and could leave the two halves disagreeing if the
+        // second one failed.
+        if (req.body?.otaRateUSD !== undefined && req.body?.otaRateUSD !== null && req.body?.otaRateUSD !== '') {
+            const rate = Number(req.body.otaRateUSD);
+            await validateRateUSD(client, rate);
+            set.otaRateUSD = rate;
+        }
+        if (req.body?.otaMinStay === null || req.body?.otaMinStay === '') {
+            unset.otaMinStay = '';
+        } else if (req.body?.otaMinStay !== undefined) {
+            const ms = Number(req.body.otaMinStay);
+            if (!Number.isInteger(ms) || ms < 1 || ms > 90) {
+                res.status(400).json({ message: 'The minimum stay must be a whole number of nights between 1 and 90' });
+                return;
+            }
+            set.otaMinStay = ms;
+        }
+
         if (req.body?.guestsIncluded === null || req.body?.guestsIncluded === '') {
             unset.guestsIncluded = '';
         } else if (req.body?.guestsIncluded !== undefined) {
@@ -837,6 +857,8 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
 
         const fresh = await NestizRoomType.findById(roomType._id);
         res.json({
+            otaRateUSD: fresh?.otaRateUSD ?? null,
+            otaMinStay: fresh?.otaMinStay ?? null,
             rateRanges: fresh?.rateRanges ?? [],
             guestsIncluded: fresh?.guestsIncluded ?? maxGuests,
             extraGuestFee: fresh?.extraGuestFee ?? 0,
