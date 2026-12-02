@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
+import { canonicalSource, sourceOptionsFor } from '../utils/bookingSource';
 import { BedDouble, Check, Minus, Plus, Trash2, X } from 'lucide-react';
 import { createBooking, createGroupBooking, deleteBooking, getBooking, getBookingGroup, updateBooking, updateGroupBooking } from '../services/bookingService';
 import { getProperties } from '../../properties/services/propertyService';
@@ -57,8 +58,6 @@ const initialForm = {
     fnbSale: '',
     notes: '',
 };
-
-const SOURCES = ['Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda', 'Walk-in'];
 
 const fmtDay = (value: string) =>
     value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
@@ -203,7 +202,7 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
                 mealType: booking.mealType || '',
                 mealSupplementPerNight: booking.mealSupplementPerNight !== undefined && booking.mealSupplementPerNight !== null ? String(booking.mealSupplementPerNight) : '',
                 currency: booking.currency || DEFAULT_CURRENCY_CODE,
-                source: booking.source || 'Manual',
+                source: canonicalSource(booking.source),
                 status: booking.status || 'Confirmed',
                 advancePayment: booking.advancePayment !== undefined && booking.advancePayment !== null ? String(booking.advancePayment) : '',
                 advancePaymentDate: booking.advancePaymentDate ? String(booking.advancePaymentDate).slice(0, 10) : '',
@@ -1043,7 +1042,7 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
                             <div>
                                 <label className={label}>Source</label>
                                 <select value={form.source} onChange={(e) => handleChange('source', e.target.value)} className={field}>
-                                    {SOURCES.map((s) => (
+                                    {sourceOptionsFor(form.source).map((s) => (
                                         <option key={s} value={s}>{s}</option>
                                     ))}
                                 </select>
