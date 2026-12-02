@@ -2,6 +2,7 @@
 import {
     advanceCursor, isExpectedPollAbsence, isUsableInMode, needsCreating,
 } from './nestizRules';
+import { resolveWebhookBase } from './nestizChannels';
 
 let failures = 0;
 const check = (name: string, actual: unknown, expected: unknown) => {
@@ -48,6 +49,38 @@ check('just written', isExpectedPollAbsence(new Date('2026-12-02T09:59:59Z'), no
 check('2s ago', isExpectedPollAbsence(new Date('2026-12-02T09:59:58Z'), now), true);
 check('10s ago is NOT expected', isExpectedPollAbsence(new Date('2026-12-02T09:59:50Z'), now), false);
 check('an hour ago is NOT expected', isExpectedPollAbsence(new Date('2026-12-02T09:00:00Z'), now), false);
+
+console.log('\n--- the webhook URL this server would register ---');
+// Render terminates TLS at its proxy and forwards in the clear, so
+// req.protocol says "http" and the registration was refused as not-https.
+check('behind a TLS-terminating proxy, the forwarded scheme wins',
+    resolveWebhookBase({ protocol: 'http', forwardedProto: 'https', host: 'lemasmanagement.onrender.com' }),
+    'https://lemasmanagement.onrender.com');
+// More than one hop: the first entry is the one the client used.
+check('a list of forwarded protocols takes the first',
+    resolveWebhookBase({ protocol: 'http', forwardedProto: 'https, http', host: 'example.com' }),
+    'https://example.com');
+check('spacing in the header does not matter',
+    resolveWebhookBase({ protocol: 'http', forwardedProto: '  https  ', host: 'example.com' }),
+    'https://example.com');
+// No proxy in front: believe the request itself, which is how local
+// development stays honest rather than being told it is secure.
+check('no forwarded header falls back to the request protocol',
+    resolveWebhookBase({ protocol: 'http', host: 'localhost:5000' }),
+    'http://localhost:5000');
+check('a direct https request needs no header',
+    resolveWebhookBase({ protocol: 'https', host: 'example.com' }),
+    'https://example.com');
+// An explicit URL always wins, so a misconfigured proxy can be worked around.
+check('an explicit url overrides everything',
+    resolveWebhookBase({ provided: 'https://chosen.example.com', protocol: 'http', forwardedProto: 'http', host: 'wrong.example.com' }),
+    'https://chosen.example.com');
+check('and is trimmed of trailing slashes',
+    resolveWebhookBase({ provided: 'https://chosen.example.com//' }),
+    'https://chosen.example.com');
+check('a blank url is treated as absent',
+    resolveWebhookBase({ provided: '   ', protocol: 'https', host: 'example.com' }),
+    'https://example.com');
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

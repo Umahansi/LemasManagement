@@ -11,7 +11,7 @@ import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
 import {
-    optionIdOf, planOccupancy, preflight, recordChannelState,
+    optionIdOf, planOccupancy, preflight, recordChannelState, resolveWebhookBase,
 } from './nestizChannels';
 import { authenticate, requireAdmin } from '../auth/auth';
 
@@ -541,10 +541,19 @@ router.post('/webhook/register', async (req: Request, res: Response) => {
         // Defaults to this deployment's own address rather than trusting the
         // caller: a webhook pointed elsewhere would quietly send this
         // property's reservations, with guest details, to a third party.
-        const provided = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
-        const base = provided || `${req.protocol}://${req.get('host')}`;
+        const base = resolveWebhookBase({
+            provided: typeof req.body?.url === 'string' ? req.body.url : undefined,
+            forwardedProto: req.get('x-forwarded-proto'),
+            protocol: req.protocol,
+            host: req.get('host'),
+        });
+
         if (!base.startsWith('https://')) {
-            res.status(400).json({ message: `The webhook URL must be https. Got "${base}".` });
+            res.status(400).json({
+                message: `The webhook URL must be https. This server worked out "${base}".`
+                    + ' If that is right but the scheme is wrong, the proxy is not sending X-Forwarded-Proto'
+                    + ' - send the correct https URL as "url" in the request body instead.',
+            });
             return;
         }
         const endpoint = `${base.replace(/\/+$/, '')}/api/nestiz/webhook`;

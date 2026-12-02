@@ -286,3 +286,29 @@ export const CHANNEL_FROM_LEMAS_SOURCE: Record<string, NestizChannel> = {
 };
 
 export { NESTIZ_CHANNELS };
+
+/**
+ * The base URL to register a webhook against.
+ *
+ * `req.protocol` reports "http" behind Render, Vercel and every other platform
+ * that terminates TLS at its own proxy and forwards the request onward in the
+ * clear. Express only believes X-Forwarded-Proto when `trust proxy` is set,
+ * which this app does not set - so the header is read directly rather than
+ * changing how the whole app treats proxies.
+ *
+ * The header can carry a list ("https, http") when there is more than one hop;
+ * the first entry is the one the client actually used.
+ */
+export function resolveWebhookBase(input: {
+    provided?: string | undefined;
+    forwardedProto?: string | undefined;
+    protocol?: string | undefined;
+    host?: string | undefined;
+}): string {
+    const provided = (input.provided ?? '').trim();
+    if (provided) return provided.replace(/\/+$/, '');
+
+    const forwarded = String(input.forwardedProto ?? '').split(',')[0]?.trim();
+    const protocol = forwarded || input.protocol || 'http';
+    return `${protocol}://${input.host ?? ''}`.replace(/\/+$/, '');
+}
