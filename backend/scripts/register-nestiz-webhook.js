@@ -101,9 +101,18 @@ function saveSecret(secret) {
     }
 
     console.log(`\nregistering ${endpoint}`);
+    // The booking events are what Lemas runs on. The channel events are
+    // opt-in - Nestiz does not send them unless they are named - and without
+    // them a connection can degrade silently: a rejected rate, a listing
+    // dropped by the platform, or a reservation for a room type nobody mapped
+    // would all be invisible until a guest complained.
     const created = await call('POST', '/webhooks', {
         url: endpoint,
-        events: ['booking.created', 'booking.updated', 'booking.cancelled'],
+        events: [
+            'booking.created', 'booking.updated', 'booking.cancelled',
+            'channel.updated', 'channel.warning', 'channel.rate_error',
+            'channel.listing_disconnected', 'booking.unmapped',
+        ],
     });
 
     console.log(`  id     : ${created.id}`);

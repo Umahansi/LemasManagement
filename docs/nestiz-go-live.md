@@ -74,17 +74,71 @@ those nights closed before going further:
 GET /api/nestiz/properties/:id/status
 ```
 
-**9. Activate the platform in Nestiz.** Only now.
+**9. Activate the platform.** Only now, and from the **Connect a platform**
+block in the property's Nestiz panel - one block per room type, since a
+platform maps to a listing and a listing is one room type.
 
-```
-POST /listings/{id}/channels            { "channel": "booking", "hotel_id": "..." }
-GET  /listings/{id}/channels/booking/options
-POST /listings/{id}/channels/booking/activate   { "option_id": "{room_id}-{rate_plan_id}" }
-```
+The panel shows five preflight checks and **keeps Activate disabled until all
+five pass**. They are not a formality: activating with an empty calendar sells
+nothing, and activating before step 8 sells rooms that are already occupied.
 
-Booking.com's `hotel_id` for the Bungalow is `1747354`, room "Deluxe Villa"
-(`174735401`). Activation fails with `409 no_rates` if the calendar has no
-prices — that is step 1 and 6.
+| Check | Why |
+|---|---|
+| Property and listing exist in this mode | A sandbox id means nothing to a live key |
+| A USD rate is set | Nestiz will not sell a night with no price; activation fails `409 no_rates` |
+| Calendar pushed >= 365 days | A calendar that stops in three weeks sells nothing beyond it |
+| Existing bookings sent, queue empty | This is step 8. Skipping it oversells |
+| A webhook is registered for this mode | Otherwise reservations only arrive on the 5-minute poll |
+
+The flow in the panel:
+
+1. **Platform** - pick it. The panel reads `GET /platforms`, so it knows how
+   each one authenticates: Booking.com, Expedia, Agoda and Trip.com by
+   *property id*; Airbnb by *OAuth*; Vrbo by *account*. Any credentials a
+   platform asks for appear as fields automatically.
+2. **Property id** - the platform's own id for the property. The Bungalow is
+   `1747354` on Booking.com. The panel reminds you that the owner must already
+   have accepted **Channex.io** as the connectivity provider in the extranet.
+   Airbnb has no id: pressing Connect opens Airbnb for the owner to approve and
+   returns them to this page.
+3. **Load rooms** - `GET .../options`. Each row shows the room and rate title,
+   whether the platform prices **per room** or **per guest**, its occupancies,
+   the currency, whether it is read-only, and any linked rates. Read-only
+   options cannot be selected.
+4. **Activate**.
+
+### Per-guest rates
+
+Booking.com prices the Bungalow **per guest, up to 10**. Nestiz sends one rate
+per night, so "per guest" has to be resolved before going live, and the panel
+shows exactly what will be sent.
+
+Lemas prices whole units - a bungalow at $400 is $400 whether two people stay
+or eight - so Lemas sends `guests_included = max_guests` and
+`extra_guest_fee = 0`. That means **$400 per night for any number of guests up
+to 10**.
+
+Left at the platform's default, Booking.com would read $400 as the *one-guest*
+price and quote **$4,000** for ten. The option row states this in words before
+you choose, and the chosen terms are written to the listing immediately before
+activation.
+
+To price per head instead, pass `guestsIncluded` and `extraGuestFee` on the
+activate call; the panel then shows the resulting quote for a full room.
+
+### If activation is refused
+
+Errors carry Nestiz's own code and request id, both shown in the panel:
+
+| Error | What it means |
+|---|---|
+| `409 no_rates` | No calendar. Steps 1 and 6 |
+| `409 already_connected` | This listing is already connected - disconnect first, or just map it |
+| `409 conflict` on a room | Another room type is already mapped to that platform room; two cannot share one |
+| `422` / `502 platform_refused` | The platform rejected it; `details` says why |
+| `409 not_authorized_yet` | The connectivity provider has not been accepted in the extranet yet, or is still propagating |
+
+Quote the **Nestiz-Request-Id** when asking Nestiz support about any of them.
 
 **10. Import what the platform already holds.**
 
@@ -99,12 +153,36 @@ property plus exact dates; where two bookings match the same dates it is
 reported for manual review rather than guessed at, so watch for
 `needs-review` in the log.
 
-**11. Remove the iCal links for that channel.** One writer per channel. In the
-extranet, Booking.com drops its iCal when a connectivity provider takes over,
-but the Lemas export feed pointed at it must be removed too — in the property's
-Sync calendars settings.
+**11. iCal for that channel switches itself off.** Once a channel reads
+`connected` for any room type of the property, Lemas stops importing that
+channel's iCal feed for it automatically - `channelSync` and `icalSync` both
+check `isChannelManagedByNestiz` and skip. Two importers would create the same
+stay twice, and two writers on one calendar flap against each other.
 
-**12. Watch for an hour.**
+Outbound stops too: an iCal-imported reservation for a connected channel is no
+longer pushed up, because Nestiz hears it from the platform directly.
+
+You still have to remove the Lemas **export** feed pointed at that platform, in
+the property's Sync calendars settings. Booking.com drops its own iCal when a
+connectivity provider takes over; the others do not.
+
+**12. Watch for an hour.** The panel has **Pause**, **Resume**, **Resync** and
+**Disconnect** per channel.
+
+- **Pause** is the first move if a platform suddenly shows nothing for sale. It
+  stops Nestiz pushing but keeps the mapping. **Resume** resends the whole
+  calendar.
+- **Resync** resends the full calendar after a rejected update - a `200` from
+  Nestiz only means *Nestiz* saved it; the platform can reject it afterwards,
+  and it rejects the whole update, prices included.
+- **Disconnect** drops the mapping and hands the channel back to Lemas's own
+  iCal import. Prefer Pause.
+
+The webhook is subscribed to `channel.updated`, `channel.warning`,
+`channel.rate_error`, `channel.listing_disconnected` and `booking.unmapped`.
+These are opt-in - Nestiz does not send them unless asked - and each is a way
+for a channel to stop working without anything obviously breaking. They are
+recorded against the room type and pushed to staff.
 
 - `GET /api/nestiz/properties/:id/status` — `outbox.pending` should settle to 0
   and `outbox.failed` stay at 0

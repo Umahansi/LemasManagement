@@ -1,0 +1,288 @@
+// Connecting a room type's listing to a platform, and everything that has to
+// be true before that is safe.
+//
+// Activation is the irreversible-feeling step: the moment a platform goes
+// live, it starts selling from whatever Nestiz holds. If the calendar is
+// empty, nothing sells. If Lemas's existing reservations have not been pushed
+// up, rooms that are already occupied get sold. So `preflight` gates the
+// Activate button on the five things that actually matter, and says which are
+// missing rather than just refusing.
+
+import type { Types } from 'mongoose';
+import Booking from '../bookings/Booking';
+import Property from '../properties/property';
+import NestizRoomType, { NESTIZ_CHANNELS, type NestizChannel } from './NestizRoomType';
+import NestizOutbox from './NestizOutbox';
+import { isUsableInMode } from './nestizRules';
+import { CALENDAR_WINDOW_DAYS, NestizSyncError, todayInColombo } from './nestizSync';
+import type { NestizChannelOption, NestizClient, NestizMode } from './nestizClient';
+
+/** Nights of calendar a platform needs before it is worth activating. */
+export const MIN_CALENDAR_DAYS = 365;
+
+export type PreflightCheck = {
+    id: string;
+    label: string;
+    ok: boolean;
+    detail?: string;
+};
+
+export type Preflight = {
+    roomTypeId: string;
+    roomTypeLabel: string;
+    ready: boolean;
+    checks: PreflightCheck[];
+};
+
+/**
+ * The five conditions for activating a platform on one room type.
+ *
+ * Ordered the way they have to be fixed, so the first failing row is the next
+ * thing to do.
+ */
+export async function preflight(
+    client: NestizClient,
+    roomTypeId: string,
+    mode: NestizMode
+): Promise<Preflight> {
+    const roomType = await NestizRoomType.findById(roomTypeId);
+    if (!roomType) throw new NestizSyncError('Room type not found');
+    const property = await Property.findById(roomType.propertyId)
+        .select('title nestizEnabled nestizMode nestizPropertyId')
+        .lean<{ _id: Types.ObjectId; title: string; nestizEnabled?: boolean; nestizMode?: string; nestizPropertyId?: string } | null>();
+    if (!property) throw new NestizSyncError('Property not found');
+
+    const checks: PreflightCheck[] = [];
+
+    // 1. The ids we hold must belong to the key we are holding. A sandbox
+    //    listing id means nothing to a live key.
+    const modeOk = Boolean(property.nestizEnabled)
+        && isUsableInMode(property, property.nestizPropertyId, mode)
+        && isUsableInMode({ nestizMode: roomType.nestizMode }, roomType.nestizListingId, mode);
+    checks.push({
+        id: 'mode',
+        label: `Property and listing exist in ${mode} mode`,
+        ok: modeOk,
+        ...(modeOk ? {} : {
+            detail: !property.nestizEnabled
+                ? `${property.title} is not Nestiz-enabled`
+                : `stored ids were created in ${roomType.nestizMode ?? property.nestizMode ?? 'no'} mode - press Send to Nestiz to recreate them`,
+        }),
+    });
+
+    // 2. No price means nothing for sale, and activation itself fails with
+    //    409 no_rates.
+    const rateOk = typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0;
+    checks.push({
+        id: 'rate',
+        label: 'A USD rate is set for this room type',
+        ok: rateOk,
+        ...(rateOk ? { detail: `$${roomType.otaRateUSD}/night` } : { detail: 'Set it above - Nestiz will not sell a night without a price' }),
+    });
+
+    // 3. A calendar that stops in three weeks sells nothing beyond it, and
+    //    Nestiz's own checklist asks for at least 300 days.
+    const today = todayInColombo();
+    const through = roomType.calendarPushedThrough;
+    const daysCovered = through ? Math.floor((through.getTime() - today.getTime()) / 86_400_000) : 0;
+    const calendarOk = daysCovered >= MIN_CALENDAR_DAYS;
+    checks.push({
+        id: 'calendar',
+        label: `Calendar pushed at least ${MIN_CALENDAR_DAYS} days ahead`,
+        ok: calendarOk,
+        detail: through
+            ? `covered to ${through.toISOString().slice(0, 10)} (${daysCovered} days)`
+            : 'never pushed - press Push prices',
+    });
+
+    // 4. Existing Lemas reservations must already be up there. This is the
+    //    one that causes real damage if skipped: activating first opens the
+    //    whole calendar with none of them known, and the first hours sell
+    //    rooms that are already occupied.
+    const futureFrom = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const unsent = await Booking.countDocuments({
+        propertyId: property._id,
+        checkOut: { $gte: futureFrom },
+        status: { $not: /^cancel/i },
+        nestizBookingId: null,
+        // Only the ones Nestiz could not know about by itself.
+        $or: [{ icalUid: null }, { icalUid: { $exists: false } }, { source: { $not: /^(booking\.com|airbnb|expedia|agoda)$/i } }],
+    });
+    const pending = await NestizOutbox.countDocuments({ propertyId: property._id, status: 'pending' });
+    const failed = await NestizOutbox.countDocuments({ propertyId: property._id, status: 'failed' });
+    const backfillOk = pending === 0 && failed === 0;
+    checks.push({
+        id: 'backfill',
+        label: 'Existing bookings have been sent (queue is empty)',
+        ok: backfillOk,
+        ...(backfillOk
+            ? (unsent > 0
+                ? { detail: `${unsent} booking(s) still carry no Nestiz id - run Push existing bookings` }
+                : { detail: 'nothing queued, nothing failed' })
+            : { detail: `${pending} pending, ${failed} failed in the queue - drain them first` }),
+    });
+    // A non-empty queue is a hard block; bookings merely not yet sent are
+    // reported in the detail above and also block, because that is exactly the
+    // damage this check exists to prevent.
+    if (backfillOk && unsent > 0) checks[checks.length - 1]!.ok = false;
+
+    // 5. Without a webhook, reservations only arrive on the 5-minute poll, and
+    //    a platform going live is the worst moment to be learning about
+    //    bookings late.
+    let webhookOk = false;
+    let webhookDetail = 'could not reach Nestiz';
+    try {
+        const hooks = await client.listWebhooks();
+        const live = (hooks.data ?? []).filter((h) => h.enabled !== false);
+        webhookOk = live.length > 0;
+        webhookDetail = webhookOk
+            ? `${live.length} endpoint(s): ${live.map((h) => h.url).join(', ')}`
+            : 'no enabled webhook - run scripts/register-nestiz-webhook.js';
+    } catch (error) {
+        webhookDetail = `could not list webhooks: ${(error as Error).message}`;
+    }
+    checks.push({ id: 'webhook', label: 'A webhook is registered for this mode', ok: webhookOk, detail: webhookDetail });
+
+    return {
+        roomTypeId: String(roomType._id),
+        roomTypeLabel: roomType.unitTypeLabel,
+        ready: checks.every((c) => c.ok),
+        checks,
+    };
+}
+
+export type OccupancyPlan = {
+    pricing: string;
+    /** What will actually be sent to Nestiz, for the admin to read before activating. */
+    willSend: Record<string, unknown>;
+    explanation: string;
+    occupancies?: number[];
+};
+
+/**
+ * Works out what a per-person option means for a flat USD rate.
+ *
+ * Booking.com prices the Bungalow per guest, up to 10. Nestiz sends one rate
+ * per night, so "per person" has to be resolved into something unambiguous:
+ * either the rate is the price for ONE guest and the platform multiplies it,
+ * or the rate is the price for the room however many people are in it.
+ *
+ * Lemas prices whole units, not heads - a bungalow at $400 is $400 whether two
+ * people or eight are in it - so the second reading is the correct one. The way
+ * to say that to a per-person platform is `guests_included = max_guests`: every
+ * occupancy up to the maximum is included in the base rate, so no per-guest
+ * supplement is added. Left at the default, Booking.com would show $400 for one
+ * guest and multiply upwards, and a family of six would be quoted $2,400.
+ */
+export function planOccupancy(
+    option: Pick<NestizChannelOption, 'pricing' | 'occupancies'>,
+    maxGuests: number,
+    rateUSD: number,
+    override?: { guestsIncluded?: number; extraGuestFee?: number }
+): OccupancyPlan {
+    const pricing = String(option.pricing ?? 'per_room');
+
+    if (pricing !== 'per_person') {
+        return {
+            pricing,
+            willSend: {},
+            explanation: `This rate is priced per room, so $${rateUSD} is the nightly price for the whole ${maxGuests === 1 ? 'unit' : 'room'} regardless of how many guests stay. Nothing extra needs sending.`,
+            ...(option.occupancies ? { occupancies: option.occupancies } : {}),
+        };
+    }
+
+    const guestsIncluded = override?.guestsIncluded ?? maxGuests;
+    const extraGuestFee = override?.extraGuestFee ?? 0;
+    const everyoneIncluded = guestsIncluded >= maxGuests && extraGuestFee === 0;
+
+    return {
+        pricing,
+        willSend: { guests_included: guestsIncluded, extra_guest_fee: extraGuestFee },
+        explanation: everyoneIncluded
+            ? `This rate is priced PER GUEST on the platform, up to ${maxGuests}. Lemas prices whole units, so `
+                + `guests_included is set to ${guestsIncluded} and extra_guest_fee to 0 - meaning $${rateUSD} per night `
+                + `for any number of guests up to ${maxGuests}. Without this the platform would treat $${rateUSD} as the `
+                + `one-guest price and quote $${rateUSD * maxGuests} for ${maxGuests} guests.`
+            : `Priced PER GUEST up to ${maxGuests}. $${rateUSD} per night covers ${guestsIncluded} guest(s); each `
+                + `additional guest adds $${extraGuestFee}, so ${maxGuests} guests would be quoted `
+                + `$${rateUSD + Math.max(0, maxGuests - guestsIncluded) * extraGuestFee}.`,
+        ...(option.occupancies ? { occupancies: option.occupancies } : {}),
+    };
+}
+
+/** Normalises whatever shape an option comes back in to a single id. */
+export const optionIdOf = (option: NestizChannelOption): string | undefined =>
+    option.option_id ?? option.id
+    ?? (option.room_id && option.rate_id ? `${option.room_id}-${option.rate_id}` : undefined);
+
+/**
+ * Records a channel's state on the room type. Replaces the whole entry for
+ * that channel rather than merging, so a stale error cannot survive a
+ * successful reconnect.
+ */
+export async function recordChannelState(
+    roomTypeId: string | Types.ObjectId,
+    channel: NestizChannel | string,
+    state: { status?: string; hotelId?: string; optionId?: string; pricing?: string; lastError?: string }
+): Promise<void> {
+    const entry: Record<string, unknown> = {
+        channel,
+        lastSyncAt: new Date(),
+        ...(state.status ? { status: state.status } : {}),
+        ...(state.hotelId ? { hotelId: state.hotelId } : {}),
+        ...(state.optionId ? { optionId: state.optionId } : {}),
+        ...(state.pricing ? { pricing: state.pricing } : {}),
+        ...(state.lastError ? { lastError: state.lastError } : {}),
+    };
+    // Drop any existing entry for this channel, then add the new one.
+    await NestizRoomType.updateOne({ _id: roomTypeId }, { $pull: { channels: { channel } } });
+    await NestizRoomType.updateOne({ _id: roomTypeId }, { $push: { channels: entry } });
+}
+
+/**
+ * True when Nestiz is managing that channel for that property, so Lemas's own
+ * iCal import for it must stand down.
+ *
+ * Two writers on one calendar flap against each other, and a reservation
+ * imported by both paths would be created twice. Checked per property rather
+ * than per room type because the iCal feeds are property- or unit-scoped and
+ * cannot be narrowed to a room type: if ANY room type of the property has that
+ * channel connected, the property's feed for it is no longer the authority.
+ */
+export async function isChannelManagedByNestiz(
+    propertyId: string | Types.ObjectId,
+    channel: string
+): Promise<boolean> {
+    const property = await Property.findById(propertyId).select('nestizEnabled').lean<{ nestizEnabled?: boolean } | null>();
+    if (!property?.nestizEnabled) return false;
+
+    const nestizChannel = channel === 'booking.com' ? 'booking' : channel;
+    const count = await NestizRoomType.countDocuments({
+        propertyId,
+        channels: { $elemMatch: { channel: nestizChannel, status: 'connected' } },
+    });
+    return count > 0;
+}
+
+/** Every channel Nestiz currently manages for a property. */
+export async function nestizManagedChannels(propertyId: string | Types.ObjectId): Promise<string[]> {
+    const property = await Property.findById(propertyId).select('nestizEnabled').lean<{ nestizEnabled?: boolean } | null>();
+    if (!property?.nestizEnabled) return [];
+    const rows = await NestizRoomType.find({ propertyId }).select('channels').lean<{ channels?: { channel: string; status?: string }[] }[]>();
+    const managed = new Set<string>();
+    for (const row of rows) {
+        for (const c of row.channels ?? []) {
+            if (c.status === 'connected') managed.add(c.channel);
+        }
+    }
+    return [...managed];
+}
+
+export const CHANNEL_FROM_LEMAS_SOURCE: Record<string, NestizChannel> = {
+    'booking.com': 'booking',
+    airbnb: 'airbnb',
+    expedia: 'expedia',
+    agoda: 'agoda',
+};
+
+export { NESTIZ_CHANNELS };

@@ -9,6 +9,7 @@ import { notifySyncChanges } from '../channels/syncNotifications'
 import { recordChannelStatus } from '../channels/ChannelConnection'
 import { DAY_MS, roundToDay, todayUtc } from '../channels/calendarDays'
 import { onSyncedBookingChanged, onSyncedBookingRemoved } from '../nestiz/nestizBookingHooks'
+import { isChannelManagedByNestiz } from '../nestiz/nestizChannels'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -249,6 +250,15 @@ export const syncIcalBookings = async () => {
         const properties = await Property.find()
 
         for (const property of properties) {
+            // Once Nestiz manages Booking.com for this property, its
+            // reservations arrive through Nestiz and this feed must stand
+            // down. Two importers would create the same stay twice, and two
+            // writers on one calendar flap against each other.
+            if (await isChannelManagedByNestiz(property._id, 'booking.com')) {
+                console.log(`[iCal Sync] ${property.title}: skipped - Nestiz manages Booking.com for it`)
+                continue
+            }
+
             const unitsWithFeed = await Unit.find({ propertyId: property._id, icalUrl: { $exists: true, $ne: '' } })
 
             // Phase 1: sync every feed for this property (per-unit feeds if any

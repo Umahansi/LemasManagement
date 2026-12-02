@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import axios from 'axios'
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, Send, Upload } from 'lucide-react'
 import {
-    getNestizStatus, pushCalendar, reconcileUnits, setRoomTypeRate, syncPropertyToNestiz,
-    type NestizStatus,
+    getNestizStatus, pushCalendar, pushExistingBookings, reconcileUnits, setRoomTypeRate,
+    syncPropertyToNestiz, type NestizStatus,
 } from '../services/nestizService'
+import NestizConnect from './NestizConnect'
 
 // Admin panel for the Nestiz channel manager, on the property settings page.
 //
@@ -110,6 +111,16 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
         const failed = result.outbox?.failed ?? 0
         return `Pushed ${nights} night(s) across ${result.queued} room type(s).`
             + (failed ? ` ${failed} failed - see the errors below.` : '')
+    })
+
+    // Must happen before any platform is activated. Activating first opens
+    // the whole calendar for sale with none of Lemas's existing reservations
+    // known to Nestiz, and the first hours sell rooms that are already taken.
+    const onPushExisting = () => run('backfill', async () => {
+        const result = await pushExistingBookings(propertyId)
+        const skipped = result.skipped.map((s) => `${s.count}x ${s.reason}`).join('; ')
+        return `Considered ${result.considered}: sent ${result.queued}, already known ${result.alreadySent}.`
+            + (skipped ? ` Skipped: ${skipped}` : '')
     })
 
     const onReconcile = () => run('units', async () => {
@@ -259,6 +270,15 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
                 </table>
             </div>
 
+            {/* One connect block per room type: a platform is mapped to a
+                listing, and a listing is one room type. */}
+            {status.roomTypes.filter((rt) => rt.nestizListingId).map((rt) => (
+                <NestizConnect
+                    key={rt.id} roomTypeId={rt.id} roomTypeLabel={rt.label}
+                    onChanged={() => { void load() }}
+                />
+            ))}
+
             <div className="flex flex-wrap gap-2">
                 <button
                     type="button" onClick={onSendToNestiz} disabled={busy !== null}
@@ -273,6 +293,14 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
                 >
                     {busy === 'push' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                     Push prices
+                </button>
+                <button
+                    type="button" onClick={onPushExisting} disabled={busy !== null}
+                    title="Send every current and future booking Nestiz does not already know about. Run this before activating a platform."
+                    className="inline-flex items-center gap-1.5 rounded-md border border-input bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                >
+                    {busy === 'backfill' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                    Push existing bookings
                 </button>
                 <button
                     type="button" onClick={onReconcile} disabled={busy !== null}

@@ -147,6 +147,53 @@ export type NestizCalendarNight = {
 
 export type NestizList<T> = { object: 'list'; data: T[]; has_more: boolean; next_cursor: string | null };
 
+/** One platform's connection state for a listing. */
+export type NestizChannelConnection = {
+    object?: string;
+    channel: string;
+    /** authorizing | verifying | authorized | connected | failed | disconnected */
+    status?: string;
+    hotel_id?: string;
+    option_id?: string;
+    /** oauth platforms answer with this for the owner to visit. */
+    authorization_url?: string;
+    paused?: boolean;
+    error?: string;
+    last_error?: string;
+    listing_id?: string;
+};
+
+/** A room or listing the platform offers, for mapping. */
+export type NestizChannelOption = {
+    object?: string;
+    option_id?: string;
+    id?: string;
+    room_id?: string;
+    room_title?: string;
+    rate_id?: string;
+    rate_title?: string;
+    readonly?: boolean;
+    /** per_room or per_person - decides how occupancy pricing has to be sent. */
+    pricing?: string;
+    occupancies?: number[];
+    linked_rate_ids?: string[];
+    linked_to?: string | null;
+    currency?: string;
+    title?: string;
+};
+
+export type NestizPlatformInfo = {
+    object?: string;
+    channel: string;
+    name?: string;
+    category?: string;
+    main?: boolean;
+    /** property_id | oauth | account | listing_content */
+    connection?: string;
+    credentials?: { key: string; secret?: boolean }[];
+    connectivity_provider?: string | null;
+};
+
 export type NestizWebhook = {
     object: 'webhook';
     id: string;
@@ -234,7 +281,7 @@ export class NestizClient {
         return this.request<NestizPing>({ method: 'GET', path: '/ping' });
     }
 
-    platforms(): Promise<NestizList<NestizPlatform>> {
+    platforms(): Promise<NestizList<NestizPlatformInfo>> {
         return this.request({ method: 'GET', path: '/platforms' });
     }
 
@@ -331,6 +378,86 @@ export class NestizClient {
 
     webhookDeliveries(id: string): Promise<NestizList<Record<string, unknown>>> {
         return this.request({ method: 'GET', path: `/webhooks/${encodeURIComponent(id)}/deliveries` });
+    }
+
+    // ---- channel connection ---------------------------------------------
+
+    /**
+     * Starts connecting a platform. The body shape depends on how that
+     * platform authenticates, which GET /platforms reports as `connection`:
+     *
+     *   property_id    booking, expedia, agoda, trip... - needs hotel_id, the
+     *                  property's own id on that platform, plus `credentials`
+     *                  for the few that ask for them.
+     *   oauth          airbnb - needs return_url, and answers with an
+     *                  authorization_url for the owner to visit.
+     *   account        vrbo - username and password.
+     *   listing_content google.
+     *
+     * For the Channex-backed platforms the owner must first accept the
+     * connectivity provider in that platform's own extranet; its name is in
+     * `connectivity_provider`.
+     */
+    connectChannel(listingId: string, body: {
+        channel: string;
+        hotel_id?: string;
+        credentials?: Record<string, string>;
+        return_url?: string;
+        new_account?: boolean;
+        same_account_as?: string;
+        username?: string;
+        password?: string;
+    }, idempotencyKey?: string): Promise<NestizChannelConnection> {
+        return this.request({
+            method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels`, body,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    listChannels(listingId: string): Promise<NestizList<NestizChannelConnection>> {
+        return this.request({ method: 'GET', path: `/listings/${encodeURIComponent(listingId)}/channels` });
+    }
+
+    getChannel(listingId: string, channel: string): Promise<NestizChannelConnection> {
+        return this.request({ method: 'GET', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}` });
+    }
+
+    /** The rooms or listings the platform offers for mapping. */
+    channelOptions(listingId: string, channel: string): Promise<NestizList<NestizChannelOption>> {
+        return this.request({ method: 'GET', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/options` });
+    }
+
+    /** Maps the chosen option and goes live. Fails with 409 no_rates if the calendar has no prices. */
+    activateChannel(listingId: string, channel: string, body: { option_id: string; import_calendar?: boolean }, idempotencyKey?: string): Promise<NestizChannelConnection> {
+        return this.request({
+            method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/activate`, body,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    /** Stops pushing without losing the mapping. The documented first move when a platform shows nothing for sale. */
+    pauseChannel(listingId: string, channel: string): Promise<NestizChannelConnection> {
+        return this.request({ method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/pause`, body: {} });
+    }
+
+    /** Resumes, which resends the whole calendar. */
+    resumeChannel(listingId: string, channel: string): Promise<NestizChannelConnection> {
+        return this.request({ method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/resume`, body: {} });
+    }
+
+    /** Resends the full calendar after fixing a rejected update. Once a minute. */
+    resyncChannel(listingId: string, channel: string): Promise<unknown> {
+        return this.request({ method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/resync`, body: {} });
+    }
+
+    /** Asks the platform for its future bookings again. Once a minute. */
+    importChannelBookings(listingId: string, channel: string): Promise<unknown> {
+        return this.request({ method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/import_bookings`, body: {} });
+    }
+
+    /** Removes the connection and its mapping. */
+    disconnectChannel(listingId: string, channel: string): Promise<unknown> {
+        return this.request({ method: 'DELETE', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}` });
     }
 
     /** Integration readiness, as Nestiz scores it. Shown on the status endpoint. */

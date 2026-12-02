@@ -87,3 +87,94 @@ export const reconcileUnits = (propertyId: string) =>
     apiClient.post<{ changes: { label: string; from: number; to: number }[] }>(
         `/nestiz/properties/${propertyId}/reconcile-units`
     ).then((r) => r.data)
+
+// ---- channel connection ---------------------------------------------------
+
+export type NestizPlatform = {
+    channel: string
+    name?: string
+    category?: string
+    main?: boolean
+    /** property_id needs a hotel id; oauth sends the owner to the platform; account needs a username and password. */
+    connection?: string
+    credentials?: { key: string; secret?: boolean }[]
+    /** The provider the owner must accept in that platform's extranet first. */
+    connectivity_provider?: string | null
+}
+
+export type PreflightCheck = { id: string; label: string; ok: boolean; detail?: string }
+export type Preflight = { roomTypeId: string; roomTypeLabel: string; ready: boolean; checks: PreflightCheck[] }
+
+export type OccupancyPlan = {
+    pricing: string
+    /** Exactly what Lemas will send to Nestiz for this mapping. */
+    willSend: Record<string, unknown>
+    explanation: string
+    occupancies?: number[]
+}
+
+export type ChannelOption = {
+    optionId?: string
+    room_id?: string
+    room_title?: string
+    rate_id?: string
+    rate_title?: string
+    title?: string
+    readonly?: boolean
+    pricing?: string
+    occupancies?: number[]
+    linked_rate_ids?: string[]
+    linked_to?: string | null
+    currency?: string
+    plan: OccupancyPlan
+}
+
+export type ChannelOptionsResponse = {
+    roomType: { id: string; label: string; maxGuests: number; otaRateUSD: number }
+    options: ChannelOption[]
+}
+
+export type LiveChannel = {
+    channel: string
+    status?: string
+    paused?: boolean
+    hotel_id?: string
+    external_id?: string
+    external_title?: string
+    error?: string | null
+    authorization_url?: string
+}
+
+export const getPlatforms = () =>
+    apiClient.get<{ main: NestizPlatform[]; all: NestizPlatform[] }>('/nestiz/platforms').then((r) => r.data)
+
+export const getPreflight = (roomTypeId: string) =>
+    apiClient.get<Preflight>(`/nestiz/room-types/${roomTypeId}/preflight`).then((r) => r.data)
+
+export const getLiveChannels = (roomTypeId: string) =>
+    apiClient.get<{ data: LiveChannel[] }>(`/nestiz/room-types/${roomTypeId}/channels`).then((r) => r.data)
+
+export const connectChannel = (
+    roomTypeId: string,
+    body: { channel: string; hotelId?: string; credentials?: Record<string, string>; returnUrl?: string }
+) => apiClient.post<LiveChannel>(`/nestiz/room-types/${roomTypeId}/channels`, body).then((r) => r.data)
+
+export const getChannelOptions = (roomTypeId: string, channel: string) =>
+    apiClient.get<ChannelOptionsResponse>(`/nestiz/room-types/${roomTypeId}/channels/${channel}/options`).then((r) => r.data)
+
+export const activateChannel = (
+    roomTypeId: string,
+    channel: string,
+    body: { optionId: string; importCalendar?: boolean; guestsIncluded?: number; extraGuestFee?: number; force?: boolean }
+) => apiClient.post(`/nestiz/room-types/${roomTypeId}/channels/${channel}/activate`, body).then((r) => r.data)
+
+export const channelAction = (roomTypeId: string, channel: string, action: 'pause' | 'resume' | 'resync' | 'import-bookings') =>
+    apiClient.post(`/nestiz/room-types/${roomTypeId}/channels/${channel}/${action}`).then((r) => r.data)
+
+export const disconnectChannel = (roomTypeId: string, channel: string) =>
+    apiClient.delete(`/nestiz/room-types/${roomTypeId}/channels/${channel}`).then((r) => r.data)
+
+export const pushExistingBookings = (propertyId: string) =>
+    apiClient.post<{ considered: number; queued: number; alreadySent: number; skipped: { reason: string; count: number }[] }>(
+        `/nestiz/properties/${propertyId}/backfill`
+    ).then((r) => r.data)

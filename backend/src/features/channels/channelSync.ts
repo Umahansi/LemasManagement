@@ -9,6 +9,7 @@ import { notifySyncChanges } from './syncNotifications'
 import { DAY_MS, roundToDay, todayUtc } from './calendarDays'
 import ChannelConnection, { CHANNEL_LABELS, recordChannelStatus, type ChannelKey } from './ChannelConnection'
 import { onSyncedBookingChanged, onSyncedBookingRemoved } from '../nestiz/nestizBookingHooks'
+import { isChannelManagedByNestiz } from '../nestiz/nestizChannels'
 
 /**
  * Direct calendar sync for Airbnb, Expedia and Agoda - each site's own iCal
@@ -242,6 +243,14 @@ export async function syncDirectChannels(propertyId?: string, channels: ChannelK
 
     const titles = new Map<string, string>()
     for (const conn of conns) {
+        // Once Nestiz manages this channel for this property, its reservations
+        // arrive through Nestiz and this feed must stand down. Two importers
+        // would create the same stay twice, and two writers on one calendar
+        // flap against each other.
+        if (await isChannelManagedByNestiz(conn.propertyId, conn.channel)) {
+            console.log(`[Channel Sync] ${conn.channel} (${conn._id}): skipped - Nestiz manages this channel for this property`)
+            continue
+        }
         const key = String(conn.propertyId)
         if (!titles.has(key)) {
             const property = await Property.findById(conn.propertyId).select('title').lean<{ title?: string }>()

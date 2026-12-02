@@ -9,6 +9,9 @@ import {
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
+import {
+    optionIdOf, planOccupancy, preflight, recordChannelState,
+} from './nestizChannels';
 import { authenticate, requireAdmin } from '../auth/auth';
 
 const router = Router();
@@ -200,6 +203,310 @@ router.post('/properties/:id/backfill', async (req: Request, res: Response) => {
         // accepted rather than a count of things queued.
         const outbox = result.queued > 0 ? await runNestizOutbox(client) : undefined;
         res.json({ ...result, ...(outbox ? { outbox } : {}) });
+    } catch (error) { fail(error, res); }
+});
+
+/** Loads a room type, or answers 404. Used by every channel route below. */
+async function roomTypeOr404(id: string, res: Response) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+        res.status(404).json({ message: 'Room type not found' });
+        return undefined;
+    }
+    const roomType = await NestizRoomType.findById(id);
+    if (!roomType) {
+        res.status(404).json({ message: 'Room type not found' });
+        return undefined;
+    }
+    if (!roomType.nestizListingId) {
+        res.status(400).json({ message: 'This room type has no Nestiz listing yet - run Send to Nestiz first' });
+        return undefined;
+    }
+    return roomType;
+}
+
+/**
+ * @swagger
+ * /api/nestiz/platforms:
+ *  get:
+ *    summary: Platforms that can be connected, with how each one authenticates (property_id, oauth, account) and any credentials it asks for.
+ */
+router.get('/platforms', async (_req: Request, res: Response) => {
+    try {
+        const platforms = await nestizClientFromEnv().platforms();
+        // The long tail is booking engines and bedbanks that are not relevant
+        // here; `main` marks the ones an owner would recognise.
+        res.json({
+            main: (platforms.data ?? []).filter((p) => p.main),
+            all: platforms.data ?? [],
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/preflight:
+ *  get:
+ *    summary: The five conditions for activating a platform on this room type - mode, rate, calendar depth, backfill, webhook - and which are missing.
+ */
+router.get('/room-types/:id/preflight', async (req: Request, res: Response) => {
+    try {
+        const client = nestizClientFromEnv();
+        const mode = (await client.ping()).mode;
+        res.json(await preflight(client, String(req.params.id), mode));
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels:
+ *  get:
+ *    summary: This room type's platform connections, as Nestiz reports them.
+ *  post:
+ *    summary: Start connecting a platform. Booking.com/Expedia/Agoda need hotelId (the property's id on that platform); Airbnb needs returnUrl and answers with an authorization_url for the owner to visit.
+ */
+router.get('/room-types/:id/channels', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        res.json(await nestizClientFromEnv().listChannels(roomType.nestizListingId!));
+    } catch (error) { fail(error, res); }
+});
+
+router.post('/room-types/:id/channels', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const { channel, hotelId, credentials, returnUrl, newAccount, sameAccountAs } = req.body ?? {};
+        if (!channel || typeof channel !== 'string') {
+            res.status(400).json({ message: 'channel is required' });
+            return;
+        }
+
+        const client = nestizClientFromEnv();
+        const platforms = await client.platforms();
+        const platform = (platforms.data ?? []).find((p) => p.channel === channel);
+        if (!platform) {
+            res.status(400).json({ message: 'Nestiz does not list a platform called "' + channel + '"' });
+            return;
+        }
+
+        // Each connection style needs different things, and asking for the
+        // wrong one produces a 422 that reads like a bug in Lemas.
+        const body: Record<string, unknown> = { channel };
+        const label = platform.name ?? channel;
+
+        if (platform.connection === 'property_id') {
+            if (!hotelId) {
+                res.status(400).json({
+                    message: label + " needs the property's id on that platform (hotel_id)."
+                        + (platform.connectivity_provider
+                            ? ' The owner must also have accepted ' + platform.connectivity_provider
+                              + ' as the connectivity provider in the ' + label + ' extranet first.'
+                            : ''),
+                });
+                return;
+            }
+            body.hotel_id = String(hotelId);
+            const required = (platform.credentials ?? []).map((c) => c.key);
+            if (required.length > 0) {
+                const given: Record<string, string> = credentials && typeof credentials === 'object' ? credentials : {};
+                const missing = required.filter((k) => !given[k]);
+                if (missing.length) {
+                    res.status(400).json({ message: label + ' also needs: ' + missing.join(', ') });
+                    return;
+                }
+                body.credentials = given;
+            }
+        } else if (platform.connection === 'oauth') {
+            // The owner approves this on the platform itself, so we need
+            // somewhere to send them back to.
+            if (!returnUrl) {
+                res.status(400).json({ message: label + ' needs a returnUrl to come back to after the owner approves the connection.' });
+                return;
+            }
+            body.return_url = String(returnUrl);
+            if (newAccount === true) body.new_account = true;
+            if (sameAccountAs) body.same_account_as = String(sameAccountAs);
+        } else if (platform.connection === 'account') {
+            // Passed straight through and never stored in Lemas - the admin
+            // enters them each time.
+            const { username, password } = req.body ?? {};
+            if (!username || !password) {
+                res.status(400).json({ message: label + ' needs the account username and password.' });
+                return;
+            }
+            body.username = String(username);
+            body.password = String(password);
+        }
+
+        const connection = await client.connectChannel(roomType.nestizListingId!, body as any);
+        await recordChannelState(roomType._id, channel, {
+            ...(connection.status ? { status: connection.status } : {}),
+            ...(hotelId ? { hotelId: String(hotelId) } : {}),
+        });
+        res.json(connection);
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/options:
+ *  get:
+ *    summary: The rooms and rates the platform offers - each with how it prices (per_room or per_person), its occupancies, whether it is read-only, and exactly what Lemas would send if it were chosen.
+ */
+router.get('/room-types/:id/channels/:channel/options', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const client = nestizClientFromEnv();
+        const options = await client.channelOptions(roomType.nestizListingId!, String(req.params.channel));
+
+        const maxGuests = roomType.maxGuestsOverride ?? 2;
+        const rate = roomType.otaRateUSD ?? 0;
+
+        res.json({
+            roomType: { id: String(roomType._id), label: roomType.unitTypeLabel, maxGuests, otaRateUSD: rate },
+            options: (options.data ?? []).map((option) => ({
+                ...option,
+                optionId: optionIdOf(option),
+                // Computed per option so the admin sees, before choosing, what
+                // each mapping would mean for the price guests are quoted.
+                plan: planOccupancy(option, maxGuests, rate),
+            })),
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/activate:
+ *  post:
+ *    summary: Map the chosen option and go live. Refuses unless every preflight check passes, because activating opens the whole calendar for sale.
+ */
+router.post('/room-types/:id/channels/:channel/activate', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const { optionId, importCalendar, guestsIncluded, extraGuestFee, force } = req.body ?? {};
+        if (!optionId) {
+            res.status(400).json({ message: 'optionId is required - choose one of the platform options first' });
+            return;
+        }
+
+        const client = nestizClientFromEnv();
+        const mode = (await client.ping()).mode;
+
+        // The gate. `force` exists so an operator who understands the
+        // consequence is not locked out by a check that is wrong about their
+        // situation - but it has to be asked for explicitly.
+        const checks = await preflight(client, String(roomType._id), mode);
+        if (!checks.ready && force !== true) {
+            res.status(409).json({
+                message: 'Not ready to activate yet - fix these first, or pass force: true if you are certain.',
+                preflight: checks,
+            });
+            return;
+        }
+
+        // Re-read the chosen option so the occupancy decision rests on what
+        // the platform says now, not on what the browser was shown earlier.
+        const options = await client.channelOptions(roomType.nestizListingId!, channel);
+        const chosen = (options.data ?? []).find((o) => optionIdOf(o) === String(optionId));
+        if (!chosen) {
+            res.status(400).json({ message: 'The platform no longer offers option "' + optionId + '" - reload the options and choose again' });
+            return;
+        }
+        if (chosen.readonly) {
+            res.status(400).json({ message: 'That option is read-only on the platform and cannot be mapped' });
+            return;
+        }
+
+        const maxGuests = roomType.maxGuestsOverride ?? 2;
+        const plan = planOccupancy(chosen, maxGuests, roomType.otaRateUSD ?? 0, {
+            ...(Number.isInteger(guestsIncluded) ? { guestsIncluded } : {}),
+            ...(Number.isFinite(extraGuestFee) ? { extraGuestFee } : {}),
+        });
+
+        // A per-person rate needs its occupancy terms on the LISTING before
+        // activation, or the platform reads the flat rate as a one-guest price
+        // and multiplies it.
+        if (Object.keys(plan.willSend).length > 0) {
+            await client.updateListing(roomType.nestizListingId!, plan.willSend as any);
+        }
+
+        const connection = await client.activateChannel(roomType.nestizListingId!, channel, {
+            option_id: String(optionId),
+            ...(importCalendar === true ? { import_calendar: true } : {}),
+        });
+
+        await recordChannelState(roomType._id, channel, {
+            status: connection.status ?? 'connected',
+            optionId: String(optionId),
+            ...(chosen.pricing ? { pricing: chosen.pricing } : {}),
+        });
+
+        res.json({ connection, plan, preflight: checks });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/{action}:
+ *  post:
+ *    summary: pause (the documented first move when a platform shows nothing for sale), resume (resends the whole calendar), resync (after a rejected update), or import-bookings.
+ */
+router.post('/room-types/:id/channels/:channel/:action', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const action = String(req.params.action);
+        const client = nestizClientFromEnv();
+        const listingId = roomType.nestizListingId!;
+
+        let result: unknown;
+        switch (action) {
+            case 'pause': result = await client.pauseChannel(listingId, channel); break;
+            case 'resume': result = await client.resumeChannel(listingId, channel); break;
+            case 'resync': result = await client.resyncChannel(listingId, channel); break;
+            case 'import-bookings': result = await client.importChannelBookings(listingId, channel); break;
+            default:
+                res.status(404).json({ message: 'Unknown action "' + action + '"' });
+                return;
+        }
+
+        // Re-read rather than guess: pause and resume both change status, and
+        // Nestiz is the authority on it.
+        try {
+            const fresh = await client.getChannel(listingId, channel);
+            await recordChannelState(roomType._id, channel, {
+                ...(fresh.status ? { status: fresh.status } : {}),
+                ...(fresh.option_id ? { optionId: fresh.option_id } : {}),
+            });
+        } catch { /* the action worked; a stale status is not worth failing on */ }
+
+        res.json({ action, result });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}:
+ *  delete:
+ *    summary: Disconnect the platform and drop its mapping. Prefer pause, which keeps it.
+ */
+router.delete('/room-types/:id/channels/:channel', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        await nestizClientFromEnv().disconnectChannel(roomType.nestizListingId!, channel);
+        // Removed entirely rather than marked disconnected: the mapping is
+        // gone on their side, and a stale optionId would mislead. Lemas's own
+        // iCal import for this channel becomes the authority again.
+        await NestizRoomType.updateOne({ _id: roomType._id }, { $pull: { channels: { channel } } });
+        res.json({ disconnected: channel });
     } catch (error) { fail(error, res); }
 });
 

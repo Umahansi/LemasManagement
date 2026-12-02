@@ -18,6 +18,9 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { Request, Response } from 'express';
 import NestizWebhookEvent from './NestizWebhookEvent';
+import NestizRoomType from './NestizRoomType';
+import Property from '../properties/property';
+import { sendPushToAllUsers } from '../notifications/pushService';
 import { processNestizBooking, type NestizBookingPayload } from './nestizInbound';
 import { currentMode } from './nestizSync';
 import { nestizClientFromEnv } from './nestizClient';
@@ -88,14 +91,89 @@ export function verifySignature(
 const BOOKING_EVENTS = new Set(['booking.created', 'booking.updated', 'booking.cancelled']);
 
 /**
+ * Events about the connection itself rather than a booking. All opt-in, so
+ * they only arrive because the registration script asks for them by name.
+ *
+ * Each of these is a way for a channel to stop working without anything
+ * obviously breaking - a rate the platform rejected, a listing it dropped, a
+ * reservation for a room type nobody mapped. They are recorded on the room
+ * type and pushed to staff, because the alternative is finding out from a
+ * guest.
+ */
+const CHANNEL_EVENTS: Record<string, string> = {
+    'channel.updated': 'Connection status changed',
+    'channel.warning': 'The platform raised a warning',
+    'channel.rate_error': 'The platform rejected a rate update',
+    'channel.listing_disconnected': 'The platform disconnected this listing',
+    'booking.unmapped': 'A booking arrived for a room type that is not mapped',
+};
+
+/**
+ * Records a channel event against the room type it concerns and tells staff.
+ *
+ * `channel.rate_error` matters most: Nestiz answering 200 only means Nestiz
+ * saved the update, and the platform can reject it afterwards - rejecting the
+ * whole update, prices included. Without this the calendar would look pushed
+ * while the platform still held the old rates.
+ */
+async function handleChannelEvent(type: string, data: any): Promise<void> {
+    const listingId = data?.listing_id ?? data?.listing?.id;
+    const channel = data?.channel ?? data?.platform ?? 'a platform';
+    const status = data?.status;
+    const detail = data?.error ?? data?.message ?? data?.reason ?? undefined;
+    const label = CHANNEL_EVENTS[type] ?? type;
+
+    let roomType = listingId ? await NestizRoomType.findOne({ nestizListingId: listingId }) : null;
+
+    if (roomType) {
+        // Written onto the matching channel entry so the panel can show it
+        // next to the connection it belongs to.
+        const update: Record<string, unknown> = { 'channels.$[c].lastSyncAt': new Date() };
+        if (status) update['channels.$[c].status'] = String(status);
+        if (type !== 'channel.updated' || detail) {
+            update['channels.$[c].lastError'] = `${label}${detail ? `: ${detail}` : ''}`.slice(0, 300);
+        }
+        await NestizRoomType.updateOne(
+            { _id: roomType._id },
+            { $set: update },
+            { arrayFilters: [{ 'c.channel': channel }] }
+        ).catch(async () => {
+            // No entry for that channel yet - record it rather than drop it.
+            await NestizRoomType.updateOne({ _id: roomType!._id }, {
+                $push: { channels: { channel, ...(status ? { status: String(status) } : {}), lastError: label, lastSyncAt: new Date() } },
+            });
+        });
+    }
+
+    // channel.updated carrying a healthy status is routine; everything else
+    // is worth interrupting someone for.
+    const routine = type === 'channel.updated' && ['connected', 'authorized'].includes(String(status));
+    if (routine) return;
+
+    const property = roomType ? await Property.findById(roomType.propertyId).select('title').lean<any>() : null;
+    await sendPushToAllUsers({
+        title: `${property?.title ?? 'Lemas'}: ${channel}`,
+        body: `${label}${detail ? ` - ${detail}` : ''}`,
+        url: property ? `/properties/${roomType!.propertyId}/settings` : '/',
+    }).catch((err) => console.error('[push] send failed', err));
+}
+
+/**
  * Processes one recorded event. Called after the response has been sent, and
  * also by the retry path, so it must be safe to run twice.
  */
 export async function processWebhookEvent(eventId: string, type: string, data: unknown): Promise<void> {
     try {
+        if (type in CHANNEL_EVENTS) {
+            await handleChannelEvent(type, data);
+            console.log(`[nestiz webhook] ${type} ${eventId} -> recorded and alerted`);
+            await NestizWebhookEvent.updateOne({ eventId }, { $set: { processedAt: new Date() } });
+            return;
+        }
+
         if (!BOOKING_EVENTS.has(type)) {
             // Everything else is logged rather than handled: messages,
-            // reviews, channel warnings. Recorded so the gap is visible if one
+            // reviews, Airbnb requests. Recorded so the gap is visible if one
             // turns out to matter.
             console.log(`[nestiz webhook] ${type} received and logged (no handler)`);
             await NestizWebhookEvent.updateOne({ eventId }, { $set: { processedAt: new Date() } });
