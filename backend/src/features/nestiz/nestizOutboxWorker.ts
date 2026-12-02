@@ -1,0 +1,147 @@
+// Drains NestizOutbox. Everything Lemas sends to Nestiz goes through here, so
+// that a push is never lost to a brief outage and never duplicated by a retry.
+//
+// The retry is deliberately slower than the client's own. The client retries
+// within one call, over seconds, for a blip. This worker retries over minutes
+// and hours, for an outage - and because it reuses the row's stored
+// idempotency key, an attempt tomorrow is as safe as an attempt now: if the
+// original call did reach Nestiz, the replay returns the stored answer instead
+// of acting twice.
+
+import type { Types } from 'mongoose';
+import NestizOutbox from './NestizOutbox';
+import NestizRoomType from './NestizRoomType';
+import { NestizError, type NestizClient } from './nestizClient';
+
+/**
+ * Backoff per attempt, in minutes, then hourly. Roughly Nestiz's own webhook
+ * ladder - long enough to ride out a deploy or a platform outage without
+ * hammering a service that is already struggling.
+ */
+const BACKOFF_MINUTES = [1, 5, 15, 60, 180, 360, 720];
+const MAX_ATTEMPTS = BACKOFF_MINUTES.length + 1;
+
+/** How many rows one run will take on, so a backlog cannot monopolise a dyno. */
+const BATCH = 25;
+
+export type OutboxRunResult = {
+    claimed: number;
+    succeeded: number;
+    retrying: number;
+    failed: number;
+    errors: string[];
+};
+
+function nextAttemptAt(attempts: number, error: NestizError | undefined, now: Date): Date {
+    // When Nestiz says how long to wait, waiting exactly that long beats
+    // guessing - and a shorter guess just earns another 429.
+    const retryAfter = Number(error?.details?.['retry_after']);
+    if (error?.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+        return new Date(now.getTime() + retryAfter * 1000);
+    }
+    const minutes = BACKOFF_MINUTES[Math.min(attempts - 1, BACKOFF_MINUTES.length - 1)]!;
+    return new Date(now.getTime() + minutes * 60_000);
+}
+
+/**
+ * Sends one row. Split out from the loop so a single push can be driven
+ * directly from a test or a route without a worker tick.
+ */
+async function dispatch(client: NestizClient, row: any): Promise<void> {
+    const payload = row.payload ?? {};
+    switch (row.kind) {
+        case 'calendar.put': {
+            await client.putCalendar(payload.listingId, payload.ranges);
+            // Only recorded AFTER Nestiz accepted it. Writing it when the row
+            // was queued would let a failed push leave the window looking
+            // covered, and those nights would never be sent again.
+            if (row.roomTypeId && payload.pushedThrough) {
+                await NestizRoomType.updateOne(
+                    { _id: row.roomTypeId },
+                    { $set: { calendarPushedThrough: new Date(`${payload.pushedThrough}T00:00:00Z`), lastCalendarPushAt: new Date() } }
+                );
+            }
+            return;
+        }
+        case 'listing.update': {
+            await client.updateListing(payload.listingId, payload.patch);
+            if (row.roomTypeId && typeof payload.patch?.units === 'number') {
+                await NestizRoomType.updateOne({ _id: row.roomTypeId }, { $set: { units: payload.patch.units } });
+            }
+            return;
+        }
+        default:
+            // A kind this build does not handle must not be silently dropped,
+            // nor retried forever.
+            throw new Error(`unsupported outbox kind "${row.kind}"`);
+    }
+}
+
+export async function runNestizOutbox(client: NestizClient, now: Date = new Date()): Promise<OutboxRunResult> {
+    const result: OutboxRunResult = { claimed: 0, succeeded: 0, retrying: 0, failed: 0, errors: [] };
+
+    for (let i = 0; i < BATCH; i++) {
+        // Claim atomically: two workers (the cron and an external pinger
+        // arriving together) must not both send the same push. The claim flips
+        // nextAttemptAt forward so the row is not immediately re-selected.
+        const row = await NestizOutbox.findOneAndUpdate(
+            { status: 'pending', nextAttemptAt: { $lte: now } },
+            { $set: { nextAttemptAt: new Date(now.getTime() + 60_000) }, $inc: { attempts: 1 } },
+            { sort: { nextAttemptAt: 1 }, returnDocument: 'after' }
+        );
+        if (!row) break;
+        result.claimed++;
+
+        try {
+            await dispatch(client, row);
+            await NestizOutbox.updateOne({ _id: row._id }, {
+                $set: { status: 'done', completedAt: new Date() },
+                $unset: { lastError: '' },
+            });
+            result.succeeded++;
+        } catch (error) {
+            const nestizError = error instanceof NestizError ? error : undefined;
+            const message = (error as Error)?.message ?? String(error);
+            const attempts = row.attempts ?? 1;
+
+            // A 4xx that is not retryable will never succeed, however long we
+            // wait - a bad rate, a deleted listing, a rejected mapping. Parking
+            // it as failed puts it in front of a human instead of burning
+            // attempts on it.
+            const permanent = nestizError ? !nestizError.isRetryable : !(error instanceof NestizError);
+            const exhausted = attempts >= MAX_ATTEMPTS;
+
+            if (permanent || exhausted) {
+                await NestizOutbox.updateOne({ _id: row._id }, {
+                    $set: {
+                        status: 'failed',
+                        lastError: `${permanent ? 'permanent' : `gave up after ${attempts} attempts`}: ${message}`.slice(0, 500),
+                        ...(nestizError?.requestId ? { nestizRequestId: nestizError.requestId } : {}),
+                    },
+                });
+                result.failed++;
+            } else {
+                await NestizOutbox.updateOne({ _id: row._id }, {
+                    $set: {
+                        nextAttemptAt: nextAttemptAt(attempts, nestizError, now),
+                        lastError: message.slice(0, 500),
+                        ...(nestizError?.requestId ? { nestizRequestId: nestizError.requestId } : {}),
+                    },
+                });
+                result.retrying++;
+            }
+            result.errors.push(`${row.kind}: ${message}`);
+        }
+    }
+
+    return result;
+}
+
+/** Re-queues a failed row for a human who has fixed the cause. */
+export async function retryFailedOutboxRow(id: string | Types.ObjectId): Promise<boolean> {
+    const updated = await NestizOutbox.updateOne(
+        { _id: id, status: 'failed' },
+        { $set: { status: 'pending', attempts: 0, nextAttemptAt: new Date() }, $unset: { lastError: '' } }
+    );
+    return updated.modifiedCount > 0;
+}

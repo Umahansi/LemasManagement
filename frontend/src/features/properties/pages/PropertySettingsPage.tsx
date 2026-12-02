@@ -15,6 +15,7 @@ import { uploadCoverImage, updateCoverImagePosition } from '../services/property
 import { useAuth } from '../../auth/AuthContext'
 import { generateRoomNames } from '../utils/roomNames'
 import { useSelectedProperty } from '../../../shared/SelectedPropertyContext'
+import NestizPanel from '../components/NestizPanel'
 
 const TEMPLATE_SLOTS: { kind: InvoiceTemplateKind; currency: InvoiceTemplateCurrency; label: string }[] = [
     { kind: 'invoice', currency: 'LKR', label: 'Invoice - LKR' },
@@ -370,6 +371,15 @@ function PropertySettingsPage() {
                             <X className="h-4 w-4" />
                         </button>
                     </div>
+                )}
+
+                {admin && (
+                    <Card
+                        title="Nestiz channel manager"
+                        description="Pushes room types and USD rates to Booking.com, Airbnb, Expedia and Agoda. OTA rates are set here in USD and are separate from the LKR rates used inside Lemas."
+                    >
+                        <NestizPanel propertyId={property._id} />
+                    </Card>
                 )}
 
                 {admin && (

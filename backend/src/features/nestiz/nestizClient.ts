@@ -147,6 +147,17 @@ export type NestizCalendarNight = {
 
 export type NestizList<T> = { object: 'list'; data: T[]; has_more: boolean; next_cursor: string | null };
 
+export type NestizChecklistStep = { id: string; title: string; done: boolean; how?: string };
+
+export type NestizChecklist = {
+    object: 'checklist';
+    mode: NestizMode;
+    ready_for_live: boolean;
+    done: number;
+    total: number;
+    steps: NestizChecklistStep[];
+};
+
 export type NestizPlatform = {
     object: 'platform';
     channel: string;
@@ -220,6 +231,25 @@ export class NestizClient {
     /** Rate bounds live here - a rate outside them is rejected by the calendar. */
     currencies(): Promise<NestizList<NestizCurrency>> {
         return this.request({ method: 'GET', path: '/currencies' });
+    }
+
+    /** Integration readiness, as Nestiz scores it. Shown on the status endpoint. */
+    checklist(): Promise<NestizChecklist> {
+        return this.request({ method: 'GET', path: '/checklist' });
+    }
+
+    /**
+     * Finding what we already created, by our own id. The safer half of
+     * duplicate recovery: a 409 is documented to carry the existing id for
+     * listings but not for properties, so a lookup is what makes the recovery
+     * path work for both.
+     */
+    listProperties(query: {
+        external_id?: string | undefined;
+        limit?: number | undefined;
+        cursor?: string | undefined;
+    } = {}): Promise<NestizList<NestizProperty>> {
+        return this.request({ method: 'GET', path: '/properties', query });
     }
 
     createProperty(input: NestizPropertyInput, idempotencyKey?: string): Promise<NestizProperty> {

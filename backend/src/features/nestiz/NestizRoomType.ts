@@ -71,6 +71,11 @@ const nestizRoomType = new mongoose.Schema({
     // night with no price is never for sale).
     otaRateUSD: { type: Number },
     otaMinStay: { type: Number },
+    // Overrides the max_guests sent to Nestiz, which otherwise comes from
+    // Unit.capacity. Needed because the platform's own idea of occupancy can
+    // differ from the room's: Booking.com sells the Bungalow per guest up to
+    // 10, while Unit.capacity describes how many beds it actually has.
+    maxGuestsOverride: { type: Number, min: 1, max: 30 },
     channels: { type: [channelState], default: [] },
     // How far ahead rates have been written, so a push can extend the window
     // instead of rewriting all 730 nights every time.

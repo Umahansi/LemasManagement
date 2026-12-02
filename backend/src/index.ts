@@ -18,6 +18,8 @@ import adminRoutes from './features/auth/adminRoute'
 import { seedAllowedEmails } from './features/auth/seedAllowedEmails'
 import notificationRoutes from './features/notifications/notificationRoute'
 import ownerRoutes from './features/owner/ownerRoute'
+import nestizRoutes from './features/nestiz/nestizRoute'
+import { startNestizCrons } from './features/nestiz/nestizCron'
 import { startPushCleanupCrons } from './features/notifications/pushCleanup'
 import { startBookingReminderCron } from './features/notifications/bookingReminders'
 dotenv.config();
@@ -49,6 +51,9 @@ app.use('/api/ai', aiRoutes)
 app.use('/api/notifications', notificationRoutes)
 app.use('/api/owner', ownerRoutes)
 app.use('/api/channels', channelRoutes)
+// POST /api/nestiz/tick is public (secret-guarded) for the external pinger;
+// everything else under it is admin-only - see nestizRoute.ts.
+app.use('/api/nestiz', nestizRoutes)
 
 //swagger
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))
@@ -59,6 +64,7 @@ runAllCalendarSyncs()
 startCalendarSync()
 startPushCleanupCrons()
 startBookingReminderCron()
+startNestizCrons()
 
 app.get('/', (req, res) => {
     res.send("Hello Lemas database system");

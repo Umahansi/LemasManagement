@@ -1,0 +1,72 @@
+import cron from 'node-cron';
+import { extendCalendarWindows, reconcileUnitCounts } from './nestizSync';
+import { runNestizOutbox } from './nestizOutboxWorker';
+import { nestizClientFromEnv } from './nestizClient';
+
+// Two schedules, for two different jobs.
+//
+// The outbox drains often, because it is what stands between a saved booking
+// and an OTA that still thinks the room is free. The window extension runs
+// once a day, because it only ever has one new night to add.
+//
+// Both are also reachable from POST /api/nestiz/tick, and that matters more
+// than it looks: node-cron only fires while this process is awake, and on
+// Render's free tier the service spins down when idle. The same external
+// pinger that already drives the iCal sync is what makes these reliable - the
+// cron is the convenience, not the guarantee.
+
+let running = false;
+
+async function tick(label: string, work: () => Promise<unknown>): Promise<void> {
+    if (running) {
+        console.log(`[nestiz] ${label} skipped - a run is already in progress`);
+        return;
+    }
+    running = true;
+    try {
+        await work();
+    } catch (error) {
+        console.error(`[nestiz] ${label} failed:`, (error as Error).message);
+    } finally {
+        running = false;
+    }
+}
+
+export function startNestizCrons(): void {
+    if (!process.env.NESTIZ_API_KEY) {
+        // Not an error: a developer without a key should still be able to run
+        // the app, and a cron that threw every five minutes would bury real
+        // errors in the log.
+        console.log('[nestiz] NESTIZ_API_KEY not set - channel manager jobs disabled');
+        return;
+    }
+
+    // Drain the outbox every 5 minutes.
+    cron.schedule('*/5 * * * *', () => {
+        void tick('outbox', async () => {
+            const result = await runNestizOutbox(nestizClientFromEnv());
+            if (result.claimed > 0) {
+                console.log(`[nestiz] outbox: ${result.succeeded} sent, ${result.retrying} retrying, ${result.failed} failed`);
+            }
+        });
+    });
+
+    // Extend the rolling window and check unit counts once a day, at 03:10
+    // Colombo time (21:40 UTC) - a quiet hour, and before the business day
+    // rather than during it.
+    cron.schedule('40 21 * * *', () => {
+        void tick('daily', async () => {
+            const extended = await extendCalendarWindows();
+            const reconciled = await reconcileUnitCounts();
+            if (extended.length || reconciled.length) {
+                console.log(`[nestiz] daily: extended ${extended.length} listing(s), ${reconciled.length} unit-count change(s)`);
+            }
+            const result = await runNestizOutbox(nestizClientFromEnv());
+            if (result.claimed > 0) {
+                console.log(`[nestiz] daily outbox: ${result.succeeded} sent, ${result.failed} failed`);
+            }
+        });
+    });
+
+    console.log('[nestiz] channel manager jobs started (outbox every 5 min, window extension daily)');
+}
