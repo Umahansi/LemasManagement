@@ -20,6 +20,7 @@ import notificationRoutes from './features/notifications/notificationRoute'
 import ownerRoutes from './features/owner/ownerRoute'
 import nestizRoutes from './features/nestiz/nestizRoute'
 import { startNestizCrons } from './features/nestiz/nestizCron'
+import { handleNestizWebhook } from './features/nestiz/nestizWebhook'
 import { startPushCleanupCrons } from './features/notifications/pushCleanup'
 import { startBookingReminderCron } from './features/notifications/bookingReminders'
 dotenv.config();
@@ -33,6 +34,12 @@ const allowedOrigins = [
 app.use(cors({
     origin: allowedOrigins,
 }));
+
+// Mounted BEFORE express.json() on purpose. The Nestiz signature is an HMAC
+// over the RAW request body, and once express.json() has parsed and
+// re-serialised it the bytes can differ (key order, whitespace) and the digest
+// will never match. Public and unauthenticated - the signature is the auth.
+app.post('/api/nestiz/webhook', express.raw({ type: '*/*', limit: '1mb' }), handleNestizWebhook);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

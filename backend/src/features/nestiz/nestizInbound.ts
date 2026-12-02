@@ -1,0 +1,440 @@
+// Turning a Nestiz booking into a Lemas booking.
+//
+// One function for both arrival routes: the webhook (fast, may be missed) and
+// the poller (slower, never misses). They must agree exactly, so neither owns
+// any logic - both hand the same payload to processNestizBooking, which is
+// idempotent and can be called with the same booking any number of times.
+//
+// The four things this file exists to get right:
+//
+//  1. Never create a duplicate. Three separate guards, because each catches a
+//     case the others miss: the stored nestizBookingId (exact repeat), the
+//     reference echo (a direct booking we ourselves pushed up), and the
+//     go-live merge (a reservation Lemas already has from iCal).
+//
+//  2. Never apply a stale version. Webhook deliveries can arrive out of
+//     order, so a payload is applied only when its revision is strictly
+//     higher than the one held.
+//
+//  3. Never drop a booking. If no physical room is free the reservation is
+//     still saved, flagged, and alerted on. A dropped booking is a guest
+//     turning up to no room; a flagged overbooking is a problem someone can
+//     actually solve.
+//
+//  4. Never push back. Nothing here writes to the outbox. A booking that came
+//     from Nestiz must not be sent to Nestiz, or the two sides would bounce
+//     the same stay between them forever.
+
+import mongoose, { type Types } from 'mongoose';
+import Booking from '../bookings/Booking';
+import Property from '../properties/property';
+import Unit from '../properties/Unit';
+import { isUnitAvailable } from '../properties/availability';
+import { roomTypeSlug } from '../properties/directIcalExport';
+import { notifySyncChanges } from '../channels/syncNotifications';
+import NestizRoomType from './NestizRoomType';
+import type { NestizMode } from './nestizClient';
+
+/** Nestiz `platform` -> Lemas `source`. */
+export const PLATFORM_TO_SOURCE: Record<string, string> = {
+    booking: 'booking.com',
+    airbnb: 'airbnb',
+    expedia: 'expedia',
+    agoda: 'agoda',
+    vrbo: 'vrbo',
+    google: 'google',
+    direct: 'direct',
+    other: 'other',
+};
+
+/** Sources an iCal-imported OTA reservation can already be sitting under. */
+const OTA_SOURCES = ['booking.com', 'airbnb', 'expedia', 'agoda', 'vrbo', 'google', 'other'];
+
+export type NestizGuest = {
+    name?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    country?: string | null;
+};
+
+export type NestizBookingPayload = {
+    id: string;
+    object?: string;
+    platform?: string;
+    listing_id?: string;
+    property_id?: string;
+    status?: string;
+    arrival?: string;
+    departure?: string;
+    nights?: number;
+    guest?: NestizGuest | null;
+    guest_name?: string | null;
+    adults?: number | null;
+    children?: number | null;
+    infants?: number | null;
+    rooms?: number | null;
+    amount?: number | null;
+    currency?: string | null;
+    ota_reservation_code?: string | null;
+    notes?: string | null;
+    revision?: number;
+};
+
+export type InboundAction =
+    | 'created' | 'updated' | 'cancelled' | 'merged'
+    | 'echo-ignored' | 'stale-ignored' | 'unmapped' | 'needs-review' | 'replaced';
+
+export type InboundResult = {
+    action: InboundAction;
+    bookingId?: string;
+    message?: string;
+    needsAttention?: boolean;
+};
+
+const asDay = (value: string | undefined | null): Date | undefined => {
+    if (!value) return undefined;
+    const date = new Date(`${String(value).slice(0, 10)}T00:00:00Z`);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+};
+
+const guestCount = (payload: NestizBookingPayload): number | undefined => {
+    const adults = Number(payload.adults ?? 0);
+    const children = Number(payload.children ?? 0);
+    const total = adults + children;   // infants need no bed, so they are not a head count here
+    return total > 0 ? total : undefined;
+};
+
+const guestName = (payload: NestizBookingPayload, source: string): string => {
+    const name = payload.guest?.name ?? payload.guest_name;
+    if (name && String(name).trim()) return String(name).trim();
+    // Matches what the iCal syncs already produce, so a nameless reservation
+    // reads the same however it arrived.
+    const label = source === 'booking.com' ? 'Booking.com' : source.charAt(0).toUpperCase() + source.slice(1);
+    return `${label} Guest`;
+};
+
+/**
+ * A free physical room of the given type, or null.
+ *
+ * Nestiz only ever says "a Deluxe Room", never which one - it tracks a count,
+ * not an inventory - so the physical room has to be chosen here, the same way
+ * the iCal sync has always done it.
+ */
+async function findFreeUnitOfType(
+    propertyId: Types.ObjectId | string,
+    unitTypeSlug: string,
+    checkIn: Date,
+    checkOut: Date,
+    excludeBookingId?: string
+): Promise<Types.ObjectId | null> {
+    const units = await Unit.find({ propertyId, status: 'Active' })
+        .select('_id type').lean<{ _id: Types.ObjectId; type?: string }[]>();
+    for (const unit of units) {
+        if (roomTypeSlug(unit.type) !== unitTypeSlug) continue;
+        if (await isUnitAvailable(unit._id, checkIn, checkOut, excludeBookingId)) return unit._id;
+    }
+    return null;
+}
+
+/**
+ * The reservation Lemas may already hold for this stay, imported from iCal
+ * before Nestiz took the channel over.
+ *
+ * This is the whole point of the go-live merge. On the day the Bungalow
+ * switches, Nestiz redelivers every Booking.com reservation Lemas already has
+ * sitting there with an icalUid, no guest name and no price. Without this
+ * every one of them would be created a second time, and the property would
+ * look doubly booked for weeks.
+ *
+ * Matched on property plus exact dates, because that is all an iCal
+ * reservation carries - it has no reservation code and no guest to match on.
+ * Exactly one candidate is merged; several is reported rather than guessed at,
+ * since merging the wrong one attaches a real guest's details to someone
+ * else's stay.
+ */
+export async function findMergeCandidates(
+    propertyId: Types.ObjectId | string,
+    checkIn: Date,
+    checkOut: Date
+) {
+    return Booking.find({
+        propertyId,
+        checkIn,
+        checkOut,
+        source: { $in: OTA_SOURCES.map((source) => new RegExp(`^${source.replace('.', '\\.')}$`, 'i')) },
+        // In MongoDB `null` matches a missing field as well as an explicit
+        // null, which is precisely "never been near Nestiz".
+        nestizBookingId: null,
+        status: { $not: /^cancelled$/i },
+    }).sort({ createdAt: 1 });
+}
+
+export type ProcessOptions = {
+    mode: NestizMode;
+    /** Suppress the staff push - used when replaying a backlog. */
+    quiet?: boolean;
+};
+
+/**
+ * Apply one Nestiz booking to Lemas. Idempotent.
+ */
+export async function processNestizBooking(
+    payload: NestizBookingPayload,
+    options: ProcessOptions
+): Promise<InboundResult> {
+    if (!payload?.id) return { action: 'unmapped', message: 'payload had no booking id' };
+
+    const revision = Number(payload.revision ?? 1);
+    const platform = String(payload.platform ?? 'other').toLowerCase();
+    const source = PLATFORM_TO_SOURCE[platform] ?? 'other';
+    const reference = payload.ota_reservation_code ? String(payload.ota_reservation_code) : undefined;
+
+    // --- which Lemas property and room type is this? ----------------------
+    const roomType = payload.listing_id
+        ? await NestizRoomType.findOne({ nestizListingId: payload.listing_id })
+        : null;
+    if (!roomType) {
+        // Deliberately not an error: a listing we do not know about may belong
+        // to another property that is not enabled yet. Logged and skipped, so
+        // the cursor still advances rather than wedging on it forever.
+        return { action: 'unmapped', message: `no room type mapped to listing ${payload.listing_id}` };
+    }
+    if (roomType.nestizMode !== options.mode) {
+        return { action: 'unmapped', message: `room type ${roomType.unitTypeLabel} belongs to ${roomType.nestizMode} mode, key is ${options.mode}` };
+    }
+
+    const property = await Property.findById(roomType.propertyId)
+        .select('title nestizEnabled nestizMode').lean<{ _id: Types.ObjectId; title: string; nestizEnabled?: boolean; nestizMode?: string } | null>();
+    if (!property) return { action: 'unmapped', message: 'mapped property no longer exists' };
+    if (!property.nestizEnabled) {
+        return { action: 'unmapped', message: `${property.title} is not Nestiz-enabled` };
+    }
+    if (property.nestizMode !== options.mode) {
+        return { action: 'unmapped', message: `${property.title} was created in ${property.nestizMode} mode, key is ${options.mode}` };
+    }
+
+    const checkIn = asDay(payload.arrival);
+    const checkOut = asDay(payload.departure);
+    const cancelled = String(payload.status ?? '').toLowerCase() === 'cancelled';
+
+    // --- guard 1: have we seen this exact Nestiz booking before? ----------
+    const known = await Booking.findOne({ nestizBookingId: payload.id });
+
+    // --- guard 2: is this a direct booking we pushed up ourselves? --------
+    // It comes back to us as platform "direct" carrying our own _id in
+    // ota_reservation_code, because that is what we sent as `reference`.
+    // Without this it would be imported as a brand new reservation on top of
+    // the one it came from.
+    if (!known && platform === 'direct' && reference && mongoose.Types.ObjectId.isValid(reference)) {
+        const ours = await Booking.findById(reference);
+        if (ours) {
+            await Booking.updateOne({ _id: ours._id }, {
+                $set: {
+                    nestizBookingId: payload.id,
+                    nestizRevision: revision,
+                    ...(reference ? { otaReservationCode: reference } : {}),
+                    ...(cancelled ? { status: 'Cancelled', cancelledAt: new Date() } : {}),
+                },
+            });
+            return {
+                action: 'echo-ignored',
+                bookingId: String(ours._id),
+                message: `our own direct booking ${reference} came back from Nestiz; linked, not recreated`,
+            };
+        }
+    }
+
+    // --- an already-known booking: update, cancel, or ignore as stale -----
+    if (known) {
+        const storedRevision = Number(known.nestizRevision ?? 0);
+        if (revision <= storedRevision) {
+            return {
+                action: 'stale-ignored',
+                bookingId: String(known._id),
+                message: `revision ${revision} is not newer than the stored ${storedRevision}`,
+            };
+        }
+
+        if (cancelled) {
+            await Booking.updateOne({ _id: known._id }, {
+                $set: { status: 'Cancelled', cancelledAt: new Date(), nestizRevision: revision },
+            });
+            // The unit is freed implicitly: every availability query excludes
+            // cancelled bookings, so nothing has to be unset.
+            if (!options.quiet) {
+                notifySyncChanges({
+                    propertyId: property._id, propertyTitle: property.title,
+                    siteLabel: sourceLabel(source), created: [], cancelled: 1,
+                });
+            }
+            return { action: 'cancelled', bookingId: String(known._id) };
+        }
+
+        const update: Record<string, unknown> = { nestizRevision: revision };
+        const datesChanged = Boolean(
+            checkIn && checkOut
+            && (known.checkIn.getTime() !== checkIn.getTime() || known.checkOut.getTime() !== checkOut.getTime())
+        );
+        if (checkIn) update.checkIn = checkIn;
+        if (checkOut) update.checkOut = checkOut;
+        const guests = guestCount(payload);
+        if (guests !== undefined) update.guests = guests;
+        if (payload.guest?.name) update.guestName = String(payload.guest.name).trim();
+        if (payload.guest?.email) update.guestEmail = String(payload.guest.email);
+        if (payload.guest?.phone) update.guestPhone = String(payload.guest.phone);
+        if (payload.guest?.country) update.guestCountry = String(payload.guest.country);
+        if (typeof payload.amount === 'number') update.amountUSD = payload.amount;
+        if (reference) update.otaReservationCode = reference;
+
+        // Dates moved, so the room it was in may now be taken by someone else.
+        if (datesChanged && checkIn && checkOut) {
+            const stillFree = known.unitId
+                ? await isUnitAvailable(known.unitId, checkIn, checkOut, String(known._id))
+                : false;
+            if (!stillFree) {
+                const unitId = await findFreeUnitOfType(property._id, roomType.unitTypeSlug, checkIn, checkOut, String(known._id));
+                if (unitId) {
+                    update.unitId = unitId;
+                    update.needsAttention = false;
+                    update.attentionReason = null;
+                } else {
+                    // Keep the booking and the new dates; flag the clash.
+                    update.needsAttention = true;
+                    update.attentionReason = `Moved to ${payload.arrival}-${payload.departure} but no ${roomType.unitTypeLabel} is free`;
+                }
+            }
+        }
+
+        await Booking.updateOne({ _id: known._id }, { $set: update });
+        return {
+            action: 'updated',
+            bookingId: String(known._id),
+            ...(update.needsAttention ? { needsAttention: true } : {}),
+            ...(datesChanged ? { message: 'dates changed, unit re-checked' } : {}),
+        };
+    }
+
+    // A cancellation for something we never had is nothing to do.
+    if (cancelled) {
+        return { action: 'stale-ignored', message: `cancellation for unknown booking ${payload.id}` };
+    }
+
+    if (!checkIn || !checkOut || checkOut <= checkIn) {
+        return { action: 'unmapped', message: `booking ${payload.id} has unusable dates (${payload.arrival} - ${payload.departure})` };
+    }
+
+    // --- guard 3: a room-type change arrives as a NEW booking id ----------
+    // Nestiz models it as "cancel the old, create a new one on the new room
+    // type". Both halves share one ota_reservation_code, which is the only
+    // thing tying them together.
+    let replaces: string | undefined;
+    if (reference) {
+        const sibling = await Booking.findOne({
+            otaReservationCode: reference,
+            nestizBookingId: { $ne: payload.id, $exists: true },
+            status: { $not: /^cancelled$/i },
+        });
+        if (sibling) {
+            await Booking.updateOne({ _id: sibling._id }, {
+                $set: { status: 'Cancelled', cancelledAt: new Date() },
+            });
+            replaces = String(sibling._id);
+        }
+    }
+
+    // --- guard 4: the go-live merge --------------------------------------
+    const candidates = await findMergeCandidates(property._id, checkIn, checkOut);
+    if (candidates.length > 1) {
+        return {
+            action: 'needs-review',
+            message: `${candidates.length} existing bookings for ${property.title} match ${payload.arrival}-${payload.departure}; `
+                + `attach Nestiz booking ${payload.id} by hand rather than risk merging the wrong one`,
+        };
+    }
+
+    const guests = guestCount(payload);
+    const commonFields: Record<string, unknown> = {
+        nestizBookingId: payload.id,
+        nestizRevision: revision,
+        source,
+        status: 'Confirmed',
+        guestName: guestName(payload, source),
+        ...(payload.guest?.email ? { guestEmail: String(payload.guest.email) } : {}),
+        ...(payload.guest?.phone ? { guestPhone: String(payload.guest.phone) } : {}),
+        ...(payload.guest?.country ? { guestCountry: String(payload.guest.country) } : {}),
+        ...(guests !== undefined ? { guests } : {}),
+        // The OTAs are priced in USD. amountLKR is deliberately left alone:
+        // Lemas has no exchange rate anywhere, and inventing one would put a
+        // made-up number in the income reports. Staff fill LKR in by hand, as
+        // they already do for every iCal-synced reservation.
+        currency: 'USD',
+        ...(typeof payload.amount === 'number' ? { amountUSD: payload.amount } : {}),
+        ...(reference ? { otaReservationCode: reference } : {}),
+        ...(payload.notes ? { notes: String(payload.notes).slice(0, 2000) } : {}),
+    };
+
+    if (candidates.length === 1) {
+        const existing = candidates[0]!;
+        // Merge rather than create: same stay, now with the details iCal could
+        // never carry. The icalUid is left in place on purpose - it is the
+        // record of where the booking originally came from, and clearing it
+        // would let the iCal cleanup pass treat the row as foreign.
+        await Booking.updateOne({ _id: existing._id }, {
+            $set: {
+                ...commonFields,
+                // Do not overwrite a name staff may have corrected by hand
+                // with a generic placeholder.
+                guestName: payload.guest?.name ? String(payload.guest.name).trim() : existing.guestName,
+                ...(replaces ? { attentionReason: `Replaces booking ${replaces} after a room-type change` } : {}),
+            },
+        });
+        return {
+            action: 'merged',
+            bookingId: String(existing._id),
+            message: `merged into the existing ${existing.source} booking for ${payload.arrival}-${payload.departure}`,
+        };
+    }
+
+    // --- create -----------------------------------------------------------
+    const unitId = await findFreeUnitOfType(property._id, roomType.unitTypeSlug, checkIn, checkOut);
+    const overbooked = unitId === null;
+
+    const created = await Booking.create({
+        propertyId: property._id,
+        ...(unitId ? { unitId } : {}),
+        checkIn,
+        checkOut,
+        ...commonFields,
+        ...(overbooked
+            ? {
+                // Saved anyway. A dropped booking is a guest arriving to no
+                // room; a flagged one is a problem someone can still fix.
+                needsAttention: true,
+                attentionReason: `No ${roomType.unitTypeLabel} was free for ${payload.arrival}-${payload.departure} - possible overbooking`,
+            }
+            : {}),
+        ...(replaces ? { replacesBookingId: replaces } : {}),
+    });
+
+    if (!options.quiet) {
+        notifySyncChanges({
+            propertyId: property._id,
+            propertyTitle: property.title,
+            siteLabel: overbooked ? `${sourceLabel(source)} (NO ROOM FREE)` : sourceLabel(source),
+            created: [{ bookingId: created._id, checkIn, checkOut }],
+            cancelled: replaces ? 1 : 0,
+        });
+    }
+
+    return {
+        action: replaces ? 'replaced' : 'created',
+        bookingId: String(created._id),
+        ...(overbooked ? { needsAttention: true } : {}),
+        ...(replaces ? { message: `replaces ${replaces} after a room-type change` } : {}),
+    };
+}
+
+function sourceLabel(source: string): string {
+    if (source === 'booking.com') return 'Booking.com';
+    return source.charAt(0).toUpperCase() + source.slice(1);
+}

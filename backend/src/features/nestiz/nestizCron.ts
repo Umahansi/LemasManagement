@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { extendCalendarWindows, reconcileUnitCounts } from './nestizSync';
 import { runNestizOutbox } from './nestizOutboxWorker';
+import { pollNestizBookings } from './nestizPoller';
 import { nestizClientFromEnv } from './nestizClient';
 
 // Two schedules, for two different jobs.
@@ -41,10 +42,14 @@ export function startNestizCrons(): void {
         return;
     }
 
-    // Drain the outbox every 5 minutes.
+    // Poll for inbound bookings and drain the outbox every 5 minutes. The
+    // poll is the backstop under the webhook: it catches anything the webhook
+    // lost to a deploy, a cold start or a handler that threw after replying.
     cron.schedule('*/5 * * * *', () => {
-        void tick('outbox', async () => {
-            const result = await runNestizOutbox(nestizClientFromEnv());
+        void tick('poll+outbox', async () => {
+            const client = nestizClientFromEnv();
+            await pollNestizBookings(client);
+            const result = await runNestizOutbox(client);
             if (result.claimed > 0) {
                 console.log(`[nestiz] outbox: ${result.succeeded} sent, ${result.retrying} retrying, ${result.failed} failed`);
             }
@@ -68,5 +73,5 @@ export function startNestizCrons(): void {
         });
     });
 
-    console.log('[nestiz] channel manager jobs started (outbox every 5 min, window extension daily)');
+    console.log('[nestiz] channel manager jobs started (poll + outbox every 5 min, window extension daily)');
 }

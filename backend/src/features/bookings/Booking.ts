@@ -109,6 +109,17 @@ const booking = new mongoose.Schema({
     // that holds a nestizBookingId loses the only handle for releasing those
     // nights upstream - the room would stay closed on every OTA forever.
     cancelledAt : {type:Date},
+    // An OTA reservation that arrived when no physical room of its type was
+    // free. The booking is saved anyway and flagged here rather than dropped:
+    // a dropped booking is a guest turning up to no room, while a flagged
+    // overbooking is a problem staff can still solve.
+    needsAttention : {type:Boolean},
+    attentionReason : {type:String},
+    // A hotel room-type change is modelled by Nestiz as "cancel the old
+    // booking, create a new one with a new id" - both halves carry the same
+    // otaReservationCode. This points the replacement back at what it
+    // replaced, so the pair is still legible after the fact.
+    replacesBookingId : {type:mongoose.Schema.Types.ObjectId},
 }, {
     // Adds createdAt/updatedAt automatically - only populated going forward,
     // bookings that already existed before this was added have neither.

@@ -147,6 +147,16 @@ export type NestizCalendarNight = {
 
 export type NestizList<T> = { object: 'list'; data: T[]; has_more: boolean; next_cursor: string | null };
 
+export type NestizWebhook = {
+    object: 'webhook';
+    id: string;
+    url: string;
+    events?: string[];
+    enabled?: boolean;
+    /** Returned ONCE, at creation. Not retrievable afterwards. */
+    secret?: string;
+};
+
 export type NestizChecklistStep = { id: string; title: string; done: boolean; how?: string };
 
 export type NestizChecklist = {
@@ -231,6 +241,49 @@ export class NestizClient {
     /** Rate bounds live here - a rate outside them is rejected by the calendar. */
     currencies(): Promise<NestizList<NestizCurrency>> {
         return this.request({ method: 'GET', path: '/currencies' });
+    }
+
+    /**
+     * Bookings in the order of their last change, so a modification or a
+     * cancellation brings a booking back to the front. `cursor` marks the last
+     * row read; pass it back exactly as received.
+     *
+     * Note that next_cursor comes back null on an empty page, despite the docs
+     * saying it never does - see advanceCursor in nestizRules.ts.
+     */
+    listBookings(query: {
+        cursor?: string | undefined;
+        limit?: number | undefined;
+        listing_id?: string | undefined;
+        property_id?: string | undefined;
+        status?: 'confirmed' | 'cancelled' | undefined;
+        updated_since?: string | undefined;
+    } = {}): Promise<NestizList<Record<string, unknown>>> {
+        return this.request({ method: 'GET', path: '/bookings', query });
+    }
+
+    /** Registers a webhook endpoint. The whsec_ secret is returned ONCE. */
+    createWebhook(url: string, events?: string[]): Promise<NestizWebhook> {
+        return this.request({
+            method: 'POST', path: '/webhooks',
+            body: { url, ...(events ? { events } : {}) },
+        });
+    }
+
+    listWebhooks(): Promise<NestizList<NestizWebhook>> {
+        return this.request({ method: 'GET', path: '/webhooks' });
+    }
+
+    deleteWebhook(id: string): Promise<unknown> {
+        return this.request({ method: 'DELETE', path: `/webhooks/${encodeURIComponent(id)}` });
+    }
+
+    testWebhook(id: string): Promise<unknown> {
+        return this.request({ method: 'POST', path: `/webhooks/${encodeURIComponent(id)}/test` });
+    }
+
+    webhookDeliveries(id: string): Promise<NestizList<Record<string, unknown>>> {
+        return this.request({ method: 'GET', path: `/webhooks/${encodeURIComponent(id)}/deliveries` });
     }
 
     /** Integration readiness, as Nestiz scores it. Shown on the status endpoint. */

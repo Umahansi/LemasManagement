@@ -7,6 +7,7 @@ import {
     reconcileUnitCounts, syncPropertyToNestiz, validateRateUSD,
 } from './nestizSync';
 import { runNestizOutbox } from './nestizOutboxWorker';
+import { pollNestizBookings } from './nestizPoller';
 import { authenticate, requireAdmin } from '../auth/auth';
 
 const router = Router();
@@ -27,10 +28,13 @@ router.post('/tick', async (req: Request, res: Response) => {
         const client = nestizClientFromEnv();
         // Extend first, then drain: a window extended this tick goes out in
         // the same tick rather than waiting for the next one.
+        // Inbound first: a booking that arrived while the process was asleep
+        // should be in Lemas before anything recalculates availability from it.
+        const polled = await pollNestizBookings(client);
         const extended = await extendCalendarWindows();
         const reconciled = await reconcileUnitCounts();
         const outbox = await runNestizOutbox(client);
-        res.json({ extended: extended.length, reconciled, outbox });
+        res.json({ polled, extended: extended.length, reconciled, outbox });
     } catch (error) {
         res.status(500).json({ message: (error as Error).message });
     }
