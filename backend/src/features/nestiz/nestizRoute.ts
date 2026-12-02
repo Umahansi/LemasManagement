@@ -872,6 +872,29 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
             set.extraGuestFee = fee;
         }
 
+        // A supplement is not a rate, so Nestiz bounds the one and not the
+        // other - but what a platform quotes is the two multiplied together,
+        // and a mistyped step turns $420 a night into $7,990 with nothing
+        // along the way objecting. Checked against the bounds the rates
+        // themselves are held to, since a quote outside them is a quote
+        // Nestiz would refuse to carry as a rate anywhere.
+        const effectiveBase = Number(set.otaRateUSD ?? roomType.otaRateUSD ?? 0);
+        const effectiveIncluded = unset.guestsIncluded !== undefined
+            ? maxGuests
+            : Number(set.guestsIncluded ?? roomType.guestsIncluded ?? maxGuests);
+        const effectiveFee = unset.extraGuestFee !== undefined
+            ? 0
+            : Number(set.extraGuestFee ?? roomType.extraGuestFee ?? 0);
+        const ladder = occupancyLadder(effectiveBase, maxGuests, effectiveIncluded, effectiveFee);
+        const top = ladder[ladder.length - 1];
+        if (effectiveFee > 0 && top && top.price > bounds.max) {
+            res.status(400).json({
+                message: `At ${maxGuests} guests that works out as USD ${top.price} a night, above the `
+                    + `${bounds.max} Nestiz allows. Lower the charge per extra guest.`,
+            });
+            return;
+        }
+
         await NestizRoomType.updateOne({ _id: roomType._id }, {
             $set: { ...set, ...(ranges.length ? { rateRanges: ranges } : {}) },
             $unset: { ...unset, ...(ranges.length ? {} : { rateRanges: '' }) },

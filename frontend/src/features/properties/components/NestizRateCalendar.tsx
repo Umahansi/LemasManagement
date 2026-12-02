@@ -47,6 +47,7 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
     const [awaitingEnd, setAwaitingEnd] = useState(false)
     const [draftRate, setDraftRate] = useState('')
     const [draftMinStay, setDraftMinStay] = useState('')
+    const [ladderDraft, setLadderDraft] = useState<{ guests: number; text: string } | null>(null)
     const [dirty, setDirty] = useState(false)
     const [loading, setLoading] = useState(true)
     const [busy, setBusy] = useState(false)
@@ -144,6 +145,7 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
         setAwaitingEnd(thenAwaitEnd)
         setDraftRate('')
         setDraftMinStay('')
+        setLadderDraft(null)
     }
 
     /** One pick, however it arrived: extend a pending span, or start a new one. */
@@ -212,14 +214,34 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
      * Typing a price for a party size sets the step, back-solved from the rate
      * those nights carry. Nestiz holds one step per listing, so this is the
      * same on every date - said once, under the row.
+     *
+     * The box has to hold what is being typed, not what the figure currently
+     * works out as. Bound straight to the computed price it fought back: a box
+     * reading 420 took a keystroke, solved an impossible step, clamped it to
+     * zero, and painted 420 again - so typing "450" over it appended instead
+     * of replacing, and 420 became 4205. The draft lives here until the box is
+     * left or Enter is pressed, and only then does it mean anything.
      */
-    const onLadderEdit = (guests: number, value: string) => {
+    const commitLadder = () => {
+        if (!ladderDraft) return
+        const { guests, text } = ladderDraft
+        setLadderDraft(null)
         const anchorRate = selectionRate ?? baseRate
-        if (anchorRate == null || guests <= inc) return
-        const wanted = Number(value)
-        if (!Number.isFinite(wanted)) return
-        const step = Math.max(0, Math.round(((wanted - anchorRate) / (guests - inc)) * 100) / 100)
-        setExtraFee(String(step))
+        if (anchorRate == null || guests <= inc || text.trim() === '') return
+        const wanted = Number(text)
+        if (!Number.isFinite(wanted)) {
+            setError(`"${text}" is not a price`)
+            return
+        }
+        // Below the nightly rate would be a discount for bringing more
+        // people. Nestiz has no field for it, and silently clamping to zero
+        // is what made the box look broken.
+        if (wanted < anchorRate) {
+            setError(`A party of ${guests} cannot cost less than the USD ${anchorRate} these nights already cost`)
+            return
+        }
+        setError(null)
+        setExtraFee(String(Math.round(((wanted - anchorRate) / (guests - inc)) * 100) / 100))
         setDirty(true)
     }
 
@@ -307,7 +329,18 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                 <label className="text-xs text-muted-foreground">
                     Max guests
                     <input
-                        value={maxGuestsDraft} onChange={(e) => { setMaxGuestsDraft(e.target.value); setDirty(true) }}
+                        value={maxGuestsDraft}
+                        onChange={(e) => {
+                            // "Everyone is included" is how Lemas prices a whole
+                            // unit, and it is written as guests included = max
+                            // guests. Raising the ceiling on its own would quietly
+                            // turn the new places into chargeable extras, which is
+                            // never what raising it meant.
+                            if (Number(included) === maxGuests) setIncluded(e.target.value)
+                            setMaxGuestsDraft(e.target.value)
+                            setLadderDraft(null)
+                            setDirty(true)
+                        }}
                         inputMode="numeric" placeholder="2"
                         className="mt-0.5 block h-9 w-20 rounded-md border border-input bg-card px-2 text-sm text-foreground"
                     />
@@ -488,8 +521,11 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                                 <label key={guests} className="text-center text-[10px] text-muted-foreground">
                                     {guests} guest{guests === 1 ? '' : 's'}
                                     <input
-                                        value={price ?? ''} readOnly={guests <= inc}
-                                        onChange={(e) => onLadderEdit(guests, e.target.value)}
+                                        value={ladderDraft?.guests === guests ? ladderDraft.text : price ?? ''}
+                                        readOnly={guests <= inc}
+                                        onChange={(e) => setLadderDraft({ guests, text: e.target.value })}
+                                        onBlur={commitLadder}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitLadder() } }}
                                         inputMode="decimal"
                                         title={guests <= inc ? 'Covered by the nightly rate' : 'Sets the charge per extra guest'}
                                         className={`mt-0.5 block h-8 w-20 rounded-md border px-2 text-sm tabular-nums ${
