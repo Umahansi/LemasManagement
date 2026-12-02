@@ -45,7 +45,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "nestiz:ping": "ts-node src/features/nestiz/nestizPing.ts",
-    "test:nestiz": "ts-node src/features/nestiz/nestizClient.test.ts && ts-node src/features/nestiz/nestizRules.test.ts && ts-node src/features/nestiz/nestizLongStays.test.ts && ts-node src/features/nestiz/nestizSync.test.ts && ts-node src/features/nestiz/nestizInbound.test.ts && ts-node src/features/nestiz/nestizOutbound.test.ts",
+    "test:nestiz": "ts-node src/features/nestiz/nestizClient.test.ts && ts-node src/features/nestiz/nestizRules.test.ts && ts-node src/features/nestiz/nestizLongStays.test.ts && ts-node src/features/nestiz/nestizRateCalendar.test.ts && ts-node src/features/nestiz/nestizSync.test.ts && ts-node src/features/nestiz/nestizInbound.test.ts && ts-node src/features/nestiz/nestizOutbound.test.ts",
     "test:ical": "ts-node src/features/properties/directIcalExport.test.ts",
     "db:copy-to-dev": "node scripts/copy-prod-to-dev.js"
   },

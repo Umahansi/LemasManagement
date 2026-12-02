@@ -1,0 +1,134 @@
+// Tests for resolving a base rate plus dated overrides into Nestiz ranges.
+// Run via `npm run test:nestiz`.
+import {
+    MAX_NIGHTS_PER_CALL, occupancyLadder, rateForNight, resolveRateCalendar, validateOverride,
+} from './nestizRateCalendar';
+
+let failures = 0;
+const check = (name: string, actual: unknown, expected: unknown) => {
+    const a = JSON.stringify(actual), e = JSON.stringify(expected);
+    if (a !== e) { failures++; console.log(`FAIL ${name}\n  expected ${e}\n  actual   ${a}`); }
+    else console.log(`ok   ${name}`);
+};
+const day = (s: string) => new Date(`${s}T00:00:00Z`);
+const USD = { min: 3, max: 2000 };
+
+console.log('--- one night at a time ---');
+check('no override means the base rate', rateForNight(day('2027-03-05'), 400, []), { rate: 400 });
+const season = [{ from: day('2027-12-20'), to: day('2028-01-05'), rateUSD: 650 }];
+check('inside an override', rateForNight(day('2027-12-25'), 400, season), { rate: 650 });
+check('the first night of an override is included', rateForNight(day('2027-12-20'), 400, season), { rate: 650 });
+check('the last night of an override is included', rateForNight(day('2028-01-05'), 400, season), { rate: 650 });
+check('the night after is back to base', rateForNight(day('2028-01-06'), 400, season), { rate: 400 });
+// A narrower rule entered later is what someone means by an exception.
+const stacked = [
+    { from: day('2027-12-01'), to: day('2027-12-31'), rateUSD: 500 },
+    { from: day('2027-12-24'), to: day('2027-12-26'), rateUSD: 900 },
+];
+check('a later, narrower override wins', rateForNight(day('2027-12-25'), 400, stacked), { rate: 900 });
+check('and the wider one still applies either side', rateForNight(day('2027-12-10'), 400, stacked), { rate: 500 });
+check('min stay rides along',
+    rateForNight(day('2027-12-25'), 400, [{ from: day('2027-12-20'), to: day('2027-12-28'), rateUSD: 650, minStay: 3 }]),
+    { rate: 650, minStay: 3 });
+
+console.log('\n--- resolving a span into ranges ---');
+check('a flat rate is one range',
+    resolveRateCalendar(400, [], day('2027-01-01'), day('2027-01-10')),
+    [{ from: '2027-01-01', to: '2027-01-10', rate: 400, closed: false }]);
+{
+    const r = resolveRateCalendar(400, [{ from: day('2027-01-04'), to: day('2027-01-06'), rateUSD: 650 }],
+        day('2027-01-01'), day('2027-01-10'));
+    check('an override splits it into three', r.length, 3);
+    check('  before', r[0], { from: '2027-01-01', to: '2027-01-03', rate: 400, closed: false });
+    check('  during', r[1], { from: '2027-01-04', to: '2027-01-06', rate: 650, closed: false });
+    check('  after', r[2], { from: '2027-01-07', to: '2027-01-10', rate: 400, closed: false });
+}
+{
+    // Adjacent nights at the same price are one range, not many - 365 daily
+    // ranges would blow the 500-range limit for no reason.
+    const r = resolveRateCalendar(400, [], day('2027-01-01'), day('2027-12-31'));
+    check('a whole year at one price is a single range', r.length, 1);
+    check('  covering all of it', [r[0]!.from, r[0]!.to], ['2027-01-01', '2027-12-31']);
+}
+{
+    const r = resolveRateCalendar(400, [
+        { from: day('2027-01-04'), to: day('2027-01-05'), rateUSD: 650 },
+        { from: day('2027-01-06'), to: day('2027-01-07'), rateUSD: 650 },
+    ], day('2027-01-01'), day('2027-01-10'));
+    check('two touching overrides at the same price coalesce', r.length, 3);
+    check('  into one block', r[1], { from: '2027-01-04', to: '2027-01-07', rate: 650, closed: false });
+}
+check('a single night override',
+    resolveRateCalendar(400, [{ from: day('2027-01-05'), to: day('2027-01-05'), rateUSD: 900 }],
+        day('2027-01-05'), day('2027-01-05')),
+    [{ from: '2027-01-05', to: '2027-01-05', rate: 900, closed: false }]);
+check('min stay comes through on its own range',
+    resolveRateCalendar(400, [{ from: day('2027-01-02'), to: day('2027-01-03'), rateUSD: 400, minStay: 2 }],
+        day('2027-01-01'), day('2027-01-04')).map((r) => r.min_stay ?? null),
+    [null, 2, null]);
+
+console.log('\n--- nights with no price are left out, not sent as zero ---');
+// A night without a price is simply not for sale; sending 0 would be a rate.
+check('no base rate and no override yields nothing',
+    resolveRateCalendar(undefined, [], day('2027-01-01'), day('2027-01-10')), []);
+{
+    const r = resolveRateCalendar(0, [{ from: day('2027-01-04'), to: day('2027-01-06'), rateUSD: 650 }],
+        day('2027-01-01'), day('2027-01-10'));
+    check('only the priced nights are sent', r, [{ from: '2027-01-04', to: '2027-01-06', rate: 650, closed: false }]);
+}
+
+console.log('\n--- the limits Nestiz imposes ---');
+check('730 nights is allowed',
+    resolveRateCalendar(400, [], day('2027-01-01'), new Date(day('2027-01-01').getTime() + (MAX_NIGHTS_PER_CALL - 1) * 864e5)).length, 1);
+try {
+    resolveRateCalendar(400, [], day('2027-01-01'), day('2030-01-01'));
+    failures++; console.log('FAIL an over-long span should be refused');
+} catch (e) {
+    check('an over-long span is refused', /at most 730/.test((e as Error).message), true);
+}
+try {
+    // A different price every night is the pathological case for the range cap.
+    const daily = Array.from({ length: 600 }, (_, i) => ({
+        from: new Date(day('2027-01-01').getTime() + i * 864e5),
+        to: new Date(day('2027-01-01').getTime() + i * 864e5),
+        rateUSD: 300 + i,
+    }));
+    resolveRateCalendar(400, daily, day('2027-01-01'), new Date(day('2027-01-01').getTime() + 599 * 864e5));
+    failures++; console.log('FAIL too many ranges should be refused');
+} catch (e) {
+    check('too many ranges is refused', /at most 500/.test((e as Error).message), true);
+}
+
+console.log('\n--- validating an override before it is stored ---');
+// Checked on the way in: the push is all-or-nothing, so one bad figure would
+// reject a whole year from a background job hours later.
+check('a good override', validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 650 }, USD), null);
+check('reversed dates', validateOverride({ from: day('2027-01-05'), to: day('2027-01-01'), rateUSD: 650 }, USD),
+    'The last night cannot be before the first');
+check('a single night is fine', validateOverride({ from: day('2027-01-01'), to: day('2027-01-01'), rateUSD: 650 }, USD), null);
+check('zero rate', validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 0 }, USD),
+    'A rate above zero is needed');
+check('below the Nestiz minimum',
+    validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 2 }, USD),
+    'The rate must be between 3 and 2000 USD (Nestiz\'s own bounds)');
+check('above the Nestiz maximum',
+    validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 5000 }, USD),
+    'The rate must be between 3 and 2000 USD (Nestiz\'s own bounds)');
+check('a bad min stay',
+    validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 650, minStay: 0 }, USD),
+    'Minimum stay must be a whole number of nights between 1 and 90');
+check('no min stay is fine', validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 650, minStay: null }, USD), null);
+
+console.log('\n--- what a per-guest platform will quote ---');
+// Nestiz carries one rate plus guests_included and extra_guest_fee, so the
+// ladder it can express rises by the same step each time.
+check('everyone included means one price for any party',
+    occupancyLadder(400, 4, 4, 0).map((r) => r.price), [400, 400, 400, 400]);
+check('two included, then $50 a head',
+    occupancyLadder(400, 5, 2, 50).map((r) => r.price), [400, 400, 450, 500, 550]);
+check('one included, then $60 a head',
+    occupancyLadder(180, 4, 1, 60).map((r) => r.price), [180, 240, 300, 360]);
+check('the ladder is as long as max guests', occupancyLadder(400, 10, 10, 0).length, 10);
+
+console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);

@@ -10,6 +10,7 @@ import {
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
+import { occupancyLadder, validateOverride } from './nestizRateCalendar';
 import {
     optionIdOf, planOccupancy, preflight, recordChannelState, resolveWebhookBase,
 } from './nestizChannels';
@@ -714,6 +715,134 @@ router.put('/properties/:id/enabled', async (req: Request, res: Response) => {
         res.json({
             nestizEnabled: true, nestizType, nestizCurrency,
             message: `${property.title} is switched on. Next: Send to Nestiz, set the USD rate, push prices, then push existing bookings.`,
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/** USD bounds, from Nestiz itself rather than hardcoded. */
+async function usdBounds(client: ReturnType<typeof nestizClientFromEnv>) {
+    const currencies = await client.currencies();
+    const usd = currencies.data.find((c) => c.code === 'USD');
+    return usd?.rate_bounds ?? { min: 3, max: 2000 };
+}
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/rates:
+ *  get:
+ *    summary: The base rate, the dated overrides, and the occupancy terms for this room type, with the price ladder a per-guest platform would quote.
+ *  put:
+ *    summary: Replace the dated rate overrides and occupancy terms, then push the affected nights.
+ */
+router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const maxGuests = roomType.maxGuestsOverride ?? 2;
+        const guestsIncluded = roomType.guestsIncluded ?? maxGuests;
+        const extraGuestFee = roomType.extraGuestFee ?? 0;
+        res.json({
+            roomTypeId: String(roomType._id),
+            label: roomType.unitTypeLabel,
+            otaRateUSD: roomType.otaRateUSD ?? null,
+            otaMinStay: roomType.otaMinStay ?? null,
+            maxGuests,
+            guestsIncluded,
+            extraGuestFee,
+            rateRanges: (roomType.rateRanges ?? []).map((r: any) => ({
+                from: r.from?.toISOString().slice(0, 10),
+                to: r.to?.toISOString().slice(0, 10),
+                rateUSD: r.rateUSD,
+                minStay: r.minStay ?? null,
+                label: r.label ?? null,
+            })),
+            // What a per-guest platform would quote, so the figures can be
+            // read before they are sent rather than discovered on the site.
+            ladder: occupancyLadder(roomType.otaRateUSD ?? 0, maxGuests, guestsIncluded, extraGuestFee),
+            calendarPushedThrough: roomType.calendarPushedThrough ?? null,
+        });
+    } catch (error) { fail(error, res); }
+});
+
+router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const client = nestizClientFromEnv();
+        const bounds = await usdBounds(client);
+
+        const incoming = Array.isArray(req.body?.rateRanges) ? req.body.rateRanges : [];
+        const ranges: { from: Date; to: Date; rateUSD: number; minStay?: number; label?: string }[] = [];
+        for (const [i, raw] of incoming.entries()) {
+            const problem = validateOverride(raw, bounds);
+            if (problem) {
+                // Named by position, because the editor shows them as a list
+                // and "row 3" is the only way to say which one.
+                res.status(400).json({ message: `Rate ${i + 1}: ${problem}` });
+                return;
+            }
+            const minStay = raw.minStay === undefined || raw.minStay === null || raw.minStay === ''
+                ? undefined : Number(raw.minStay);
+            ranges.push({
+                from: new Date(`${String(raw.from).slice(0, 10)}T00:00:00Z`),
+                to: new Date(`${String(raw.to).slice(0, 10)}T00:00:00Z`),
+                rateUSD: Number(raw.rateUSD),
+                ...(minStay === undefined ? {} : { minStay }),
+                ...(raw.label ? { label: String(raw.label).slice(0, 80) } : {}),
+            });
+        }
+
+        const maxGuests = roomType.maxGuestsOverride ?? 2;
+        const set: Record<string, unknown> = {};
+        const unset: Record<string, string> = {};
+
+        if (req.body?.guestsIncluded === null || req.body?.guestsIncluded === '') {
+            unset.guestsIncluded = '';
+        } else if (req.body?.guestsIncluded !== undefined) {
+            const n = Number(req.body.guestsIncluded);
+            if (!Number.isInteger(n) || n < 1 || n > maxGuests) {
+                // Nestiz refuses guests_included above max_guests, and the
+                // error it returns names a field rather than the problem.
+                res.status(400).json({ message: `Guests included must be a whole number between 1 and ${maxGuests}, this room type's maximum.` });
+                return;
+            }
+            set.guestsIncluded = n;
+        }
+
+        if (req.body?.extraGuestFee === null || req.body?.extraGuestFee === '') {
+            unset.extraGuestFee = '';
+        } else if (req.body?.extraGuestFee !== undefined) {
+            const fee = Number(req.body.extraGuestFee);
+            if (!Number.isFinite(fee) || fee < 0) {
+                res.status(400).json({ message: 'The extra guest fee cannot be negative' });
+                return;
+            }
+            set.extraGuestFee = fee;
+        }
+
+        await NestizRoomType.updateOne({ _id: roomType._id }, {
+            $set: { ...set, ...(ranges.length ? { rateRanges: ranges } : {}) },
+            $unset: { ...unset, ...(ranges.length ? {} : { rateRanges: '' }) },
+        });
+
+        // Changing a rate changes nights already covered, so the rolling
+        // window's "already pushed" marker has to go or the new prices would
+        // never be sent. Cleared here and a full push queued.
+        await NestizRoomType.updateOne({ _id: roomType._id }, { $unset: { calendarPushedThrough: '' } });
+
+        const plans = req.body?.push === false
+            ? []
+            : await enqueueCalendarPush(String(roomType.propertyId), { full: true });
+        const outbox = plans.length ? await runNestizOutbox(client) : undefined;
+
+        const fresh = await NestizRoomType.findById(roomType._id);
+        res.json({
+            rateRanges: fresh?.rateRanges ?? [],
+            guestsIncluded: fresh?.guestsIncluded ?? maxGuests,
+            extraGuestFee: fresh?.extraGuestFee ?? 0,
+            ladder: occupancyLadder(fresh?.otaRateUSD ?? 0, maxGuests, fresh?.guestsIncluded ?? maxGuests, fresh?.extraGuestFee ?? 0),
+            pushed: plans.length,
+            ...(outbox ? { outbox } : {}),
         });
     } catch (error) { fail(error, res); }
 });

@@ -6,6 +6,7 @@ import {
     LayoutDashboard,
     PanelLeftClose,
     PanelLeftOpen,
+    Plug,
     RefreshCw,
     ShieldCheck,
     SlidersHorizontal,
@@ -28,6 +29,7 @@ const propertyNav: { label: string; to: string; icon: LucideIcon; module?: Clien
     { label: 'Guest Details', to: 'guests', icon: Users },
     { label: 'Finance', to: 'finance', icon: Wallet, module: 'finance' },
     { label: 'Sync calendars', to: 'sync', icon: RefreshCw },
+    { label: 'Channel manager', to: 'channel-manager', icon: Plug },
     { label: 'Property settings', to: 'settings', icon: SlidersHorizontal },
 ]
 

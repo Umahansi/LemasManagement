@@ -27,6 +27,7 @@ import NestizRoomType, { type NestizChannel } from './NestizRoomType';
 import NestizOutbox from './NestizOutbox';
 import { NestizError, type NestizClient, type NestizMode } from './nestizClient';
 import { needsCreating } from './nestizRules';
+import { resolveRateCalendar, type RateOverride } from './nestizRateCalendar';
 import { randomUUID } from 'crypto';
 
 /** Fixed for every Lemas property - see the Phase 2 decisions. */
@@ -240,6 +241,8 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     property_id: nestizPropertyId!,
                     units: group.count,
                     max_guests: maxGuests,
+                    guests_included: existing?.guestsIncluded ?? maxGuests,
+                    extra_guest_fee: existing?.extraGuestFee ?? 0,
                     // city/country/currency/timezone are inherited from the
                     // property; sending them on a listing with a property_id
                     // is a 422.
@@ -255,6 +258,14 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                 name: group.label,
                 units: group.count,
                 max_guests: maxGuests,
+                // Pushed on every sync, not only at creation: these decide
+                // what a per-guest platform quotes, and a listing left with
+                // stale terms prices every booking wrongly. Defaulting
+                // guests_included to max_guests is how Lemas prices whole
+                // units - one price for any party - and is what stops a flat
+                // rate being read as a one-guest price and multiplied up.
+                guests_included: existing?.guestsIncluded ?? maxGuests,
+                extra_guest_fee: existing?.extraGuestFee ?? 0,
             });
         }
 
@@ -326,8 +337,11 @@ export type CalendarPushPlan = {
     from: string;
     to: string;
     nights: number;
+    /** The base rate. Nights covered by an override are priced from it instead. */
     rate: number;
     minStay?: number;
+    /** Dated exceptions that apply within this span. */
+    overrides?: RateOverride[];
 };
 
 /**
@@ -351,6 +365,7 @@ export function planCalendarPush(
         otaRateUSD?: number | undefined;
         otaMinStay?: number | undefined;
         calendarPushedThrough?: Date | undefined;
+        rateRanges?: RateOverride[] | undefined;
     },
     today: Date,
     windowDays: number = CALENDAR_WINDOW_DAYS
@@ -382,18 +397,26 @@ export function planCalendarPush(
         nights,
         rate: roomType.otaRateUSD,
         ...(typeof roomType.otaMinStay === 'number' ? { minStay: roomType.otaMinStay } : {}),
+        ...(roomType.rateRanges?.length ? { overrides: roomType.rateRanges } : {}),
     };
 }
 
-/** The ranges payload for a plan. Open for sale at a flat rate. */
+/**
+ * The ranges payload for a plan: the base rate with any dated overrides
+ * resolved on top, coalesced so adjacent nights at the same price travel as
+ * one range rather than 365 of them.
+ */
 export function calendarRangesFor(plan: CalendarPushPlan) {
-    return [{
-        from: plan.from,
-        to: plan.to,
-        rate: plan.rate,
-        closed: false,
-        ...(plan.minStay !== undefined ? { min_stay: plan.minStay } : {}),
-    }];
+    const resolved = resolveRateCalendar(
+        plan.rate,
+        plan.overrides ?? [],
+        new Date(`${plan.from}T00:00:00Z`),
+        new Date(`${plan.to}T00:00:00Z`)
+    );
+    // A room-type-wide minimum stay applies wherever an override has not set
+    // one of its own; the override's value is more specific and wins.
+    if (plan.minStay === undefined) return resolved;
+    return resolved.map((r) => (r.min_stay === undefined ? { ...r, min_stay: plan.minStay } : r));
 }
 
 /**
@@ -431,6 +454,7 @@ export async function enqueueCalendarPush(
                 ...(roomType.nestizListingId ? { nestizListingId: roomType.nestizListingId } : {}),
                 ...(typeof roomType.otaRateUSD === 'number' ? { otaRateUSD: roomType.otaRateUSD } : {}),
                 ...(typeof roomType.otaMinStay === 'number' ? { otaMinStay: roomType.otaMinStay } : {}),
+                ...(roomType.rateRanges?.length ? { rateRanges: roomType.rateRanges as RateOverride[] } : {}),
                 // A full push ignores what is already covered.
                 ...(options.full || !roomType.calendarPushedThrough ? {} : { calendarPushedThrough: roomType.calendarPushedThrough }),
             },

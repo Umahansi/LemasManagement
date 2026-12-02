@@ -223,3 +223,43 @@ export const getWebhookStatus = () =>
 
 export const registerWebhook = () =>
     apiClient.post<WebhookRegistration>('/nestiz/webhook/register', {}).then((r) => r.data)
+
+// ---- rates ----------------------------------------------------------------
+
+export type RateRange = {
+    from: string
+    to: string
+    rateUSD: number
+    minStay?: number | null
+    label?: string | null
+}
+
+export type RoomTypeRates = {
+    roomTypeId: string
+    label: string
+    otaRateUSD: number | null
+    otaMinStay: number | null
+    maxGuests: number
+    /** Guests covered by the base rate; above this, extraGuestFee applies. */
+    guestsIncluded: number
+    extraGuestFee: number
+    rateRanges: RateRange[]
+    /** What a per-guest platform would quote, so it can be read before sending. */
+    ladder: { guests: number; price: number }[]
+    calendarPushedThrough: string | null
+}
+
+export const getRoomTypeRates = (roomTypeId: string) =>
+    apiClient.get<RoomTypeRates>(`/nestiz/room-types/${roomTypeId}/rates`).then((r) => r.data)
+
+export const saveRoomTypeRates = (
+    roomTypeId: string,
+    body: { rateRanges: RateRange[]; guestsIncluded?: number | null; extraGuestFee?: number | null; push?: boolean }
+) => apiClient.put<{
+    rateRanges: RateRange[]
+    guestsIncluded: number
+    extraGuestFee: number
+    ladder: { guests: number; price: number }[]
+    pushed: number
+    outbox?: { succeeded: number; failed: number }
+}>(`/nestiz/room-types/${roomTypeId}/rates`, body).then((r) => r.data)

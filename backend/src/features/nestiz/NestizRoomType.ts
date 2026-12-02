@@ -71,6 +71,35 @@ const nestizRoomType = new mongoose.Schema({
     // night with no price is never for sale).
     otaRateUSD: { type: Number },
     otaMinStay: { type: Number },
+    // Dated exceptions to the base rate: a season, a holiday, one weekend.
+    // Nights with no override are sold at otaRateUSD. A later entry wins over
+    // an earlier one where they overlap, so a narrow rule added on top of a
+    // wide one behaves the way someone means it to.
+    rateRanges: {
+        type: [new mongoose.Schema({
+            // Both inclusive: `to` is a night the guest sleeps, not a
+            // checkout date. The calendar push converts to whatever each
+            // endpoint wants.
+            from: { type: Date, required: true },
+            to: { type: Date, required: true },
+            rateUSD: { type: Number, required: true },
+            minStay: { type: Number },
+            label: { type: String },
+        }, { _id: false })],
+        default: undefined,
+    },
+    // Occupancy pricing, for platforms whose rate plan is per guest.
+    //
+    // Nestiz carries one rate per night plus these two, so the ladder it can
+    // express rises by the same step for every guest past the included
+    // count. A platform grid that steps unevenly cannot be sent this way and
+    // stays in that platform's own extranet.
+    //
+    // Left unset, everyone is included and no supplement is added - which is
+    // how Lemas prices whole units, and what stops a flat rate being read as
+    // a one-guest price and multiplied.
+    guestsIncluded: { type: Number, min: 1, max: 30 },
+    extraGuestFee: { type: Number, min: 0 },
     // Overrides the max_guests sent to Nestiz, which otherwise comes from
     // Unit.capacity. Needed because the platform's own idea of occupancy can
     // differ from the room's: Booking.com sells the Bungalow per guest up to
