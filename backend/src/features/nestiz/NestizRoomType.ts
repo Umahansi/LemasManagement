@@ -35,6 +35,12 @@ const channelState = new mongoose.Schema({
     // Phase 6 has to read it rather than assume. Captured from the option's
     // `pricing` field when the mapping is chosen.
     pricing: { type: String },
+    // The largest party the platform's own grid prices, from the chosen
+    // option's `occupancies`. Worth keeping because it is routinely NOT the
+    // same as this room type's max_guests - Expedia had the Bungalow at 12
+    // while Lemas had it at 10 - and the difference decides which parties
+    // Lemas prices and which the platform prices from its own table.
+    maxOccupancy: { type: Number },
     lastError: { type: String },
     lastSyncAt: { type: Date },
 }, { _id: false });

@@ -178,6 +178,10 @@ export type OccupancyPlan = {
     /** What will actually be sent to Nestiz, for the admin to read before activating. */
     willSend: Record<string, unknown>;
     explanation: string;
+    /** The biggest party the platform itself prices, which need not be ours. */
+    platformMaxOccupancy?: number;
+    /** Set when that number is bigger than ours, so some parties are priced by the platform. */
+    warning?: string;
     occupancies?: number[];
 };
 
@@ -203,12 +207,17 @@ export function planOccupancy(
     override?: { guestsIncluded?: number; extraGuestFee?: number }
 ): OccupancyPlan {
     const pricing = String(option.pricing ?? 'per_room');
+    const platformMax = platformMaxOccupancy(option);
+    const gap = occupancyGap(platformMax, maxGuests);
+    const warning = gap ? ' ' + gap : '';
 
     if (pricing !== 'per_person') {
         return {
             pricing,
             willSend: {},
-            explanation: `This rate is priced per room, so $${rateUSD} is the nightly price for the whole ${maxGuests === 1 ? 'unit' : 'room'} regardless of how many guests stay. Nothing extra needs sending.`,
+            explanation: `This rate is priced per room, so $${rateUSD} is the nightly price for the whole ${maxGuests === 1 ? 'unit' : 'room'} regardless of how many guests stay. Nothing extra needs sending.` + warning,
+            ...(platformMax ? { platformMaxOccupancy: platformMax } : {}),
+            ...(gap ? { warning: gap } : {}),
             ...(option.occupancies ? { occupancies: option.occupancies } : {}),
         };
     }
@@ -224,12 +233,44 @@ export function planOccupancy(
             ? `This rate is priced PER GUEST on the platform, up to ${maxGuests}. Lemas prices whole units, so `
                 + `guests_included is set to ${guestsIncluded} and extra_guest_fee to 0 - meaning $${rateUSD} per night `
                 + `for any number of guests up to ${maxGuests}. Without this the platform would treat $${rateUSD} as the `
-                + `one-guest price and quote $${rateUSD * maxGuests} for ${maxGuests} guests.`
+                + `one-guest price and quote $${rateUSD * maxGuests} for ${maxGuests} guests.` + warning
             : `Priced PER GUEST up to ${maxGuests}. $${rateUSD} per night covers ${guestsIncluded} guest(s); each `
                 + `additional guest adds $${extraGuestFee}, so ${maxGuests} guests would be quoted `
-                + `$${rateUSD + Math.max(0, maxGuests - guestsIncluded) * extraGuestFee}.`,
+                + `$${rateUSD + Math.max(0, maxGuests - guestsIncluded) * extraGuestFee}.` + warning,
+        ...(platformMax ? { platformMaxOccupancy: platformMax } : {}),
+        ...(gap ? { warning: gap } : {}),
         ...(option.occupancies ? { occupancies: option.occupancies } : {}),
     };
+}
+
+/**
+ * The largest party the platform's own grid prices, when the option says.
+ *
+ * Nestiz sends one rate per night. A platform that keeps a price per party
+ * size applies that rate to one row of its grid and holds its own figures for
+ * the rest, so this number is the difference between "Lemas sets the price"
+ * and "Lemas sets one of the platform's prices".
+ */
+export function platformMaxOccupancy(option: Pick<NestizChannelOption, 'occupancies'>): number | undefined {
+    const usable = (option.occupancies ?? []).filter((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
+    if (usable.length === 0) return undefined;
+    return Math.max(...usable);
+}
+
+/**
+ * Says so when the platform sells to bigger parties than this room type
+ * admits, and returns null when it does not.
+ *
+ * Found the hard way on Expedia: the Bungalow's listing said 10 guests, the
+ * Expedia room said 12, and the nightly rate Lemas sent landed on the
+ * 12-guest row while parties of 1 to 11 kept whatever Expedia's own table
+ * already held. Nothing failed and nothing was logged - the only symptom was
+ * a price nobody in Lemas had chosen, visible only in Expedia's extranet.
+ */
+export function occupancyGap(platformMax: number | undefined, maxGuests: number): string | null {
+    if (!platformMax || platformMax <= maxGuests) return null;
+    return `The platform sells this room to parties of up to ${platformMax}, but Lemas has it at ${maxGuests}. `
+        + `Set Max guests to ${platformMax} so the price Lemas sends is the one those parties are quoted.`;
 }
 
 /** Normalises whatever shape an option comes back in to a single id. */
@@ -245,7 +286,10 @@ export const optionIdOf = (option: NestizChannelOption): string | undefined =>
 export async function recordChannelState(
     roomTypeId: string | Types.ObjectId,
     channel: NestizChannel | string,
-    state: { status?: string; hotelId?: string; optionId?: string; pricing?: string; lastError?: string }
+    state: {
+        status?: string; hotelId?: string; optionId?: string; pricing?: string;
+        maxOccupancy?: number; lastError?: string;
+    }
 ): Promise<void> {
     const entry: Record<string, unknown> = {
         channel,
@@ -254,6 +298,7 @@ export async function recordChannelState(
         ...(state.hotelId ? { hotelId: state.hotelId } : {}),
         ...(state.optionId ? { optionId: state.optionId } : {}),
         ...(state.pricing ? { pricing: state.pricing } : {}),
+        ...(state.maxOccupancy ? { maxOccupancy: state.maxOccupancy } : {}),
         ...(state.lastError ? { lastError: state.lastError } : {}),
     };
     // Drop any existing entry for this channel, then add the new one.

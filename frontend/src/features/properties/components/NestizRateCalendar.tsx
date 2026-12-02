@@ -39,6 +39,7 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
     const [nights, setNights] = useState<Map<string, Night>>(new Map())
     const [base, setBase] = useState('')
     const [baseMinStay, setBaseMinStay] = useState('')
+    const [maxGuestsDraft, setMaxGuestsDraft] = useState('')
     const [included, setIncluded] = useState('')
     const [extraFee, setExtraFee] = useState('')
     const [month, setMonth] = useState(() => startOfMonth(today()))
@@ -61,6 +62,7 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
         setNights(expand(d.rateRanges))
         setBase(d.otaRateUSD != null ? String(d.otaRateUSD) : '')
         setBaseMinStay(d.otaMinStay != null ? String(d.otaMinStay) : '')
+        setMaxGuestsDraft(String(d.maxGuests))
         setIncluded(String(d.guestsIncluded))
         setExtraFee(String(d.extraGuestFee))
         setDirty(false)
@@ -96,7 +98,12 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
 
     const baseRate = base.trim() === '' ? null : Number(base)
     const baseMin = baseMinStay.trim() === '' ? undefined : Number(baseMinStay)
-    const maxGuests = data?.maxGuests ?? 2
+    // The typed value leads, so the ladder and the "guests in the rate" list
+    // grow as soon as the number is raised rather than only after a save.
+    const typedMax = Number(maxGuestsDraft)
+    const maxGuests = Number.isInteger(typedMax) && typedMax >= 1 && typedMax <= 30
+        ? typedMax
+        : data?.maxGuests ?? 2
     const inc = Math.min(Math.max(1, Number(included) || maxGuests), maxGuests)
     const fee = Number(extraFee) || 0
 
@@ -234,13 +241,15 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                 rateRanges: ranges,
                 otaRateUSD: baseRate,
                 otaMinStay: baseMin ?? null,
+                maxGuestsOverride: maxGuests,
                 guestsIncluded: inc,
                 extraGuestFee: fee,
             })
             setNotice(`Saved. ${result.pushed} room type(s) pushed`
                 + (result.outbox
-                    ? `, ${result.outbox.succeeded} sent${result.outbox.failed ? `, ${result.outbox.failed} failed` : ''}.`
-                    : '.'))
+                    ? `, ${result.outbox.succeeded} sent${result.outbox.failed ? `, ${result.outbox.failed} failed` : ''}`
+                    : '')
+                + (result.listingSynced ? `, guest limit re-sent to the platforms.` : '.'))
             apply(await getRoomTypeRates(roomTypeId))
             onSaved?.()
         } catch (err) {
@@ -293,6 +302,16 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                         className="mt-0.5 block h-9 w-20 rounded-md border border-input bg-card px-2 text-sm text-foreground"
                     />
                 </label>
+                {/* The ceiling everything else here is bounded by, and the one
+                    figure the platforms disagree with most often. */}
+                <label className="text-xs text-muted-foreground">
+                    Max guests
+                    <input
+                        value={maxGuestsDraft} onChange={(e) => { setMaxGuestsDraft(e.target.value); setDirty(true) }}
+                        inputMode="numeric" placeholder="2"
+                        className="mt-0.5 block h-9 w-20 rounded-md border border-input bg-card px-2 text-sm text-foreground"
+                    />
+                </label>
                 <label className="text-xs text-muted-foreground">
                     Guests in the rate
                     <select
@@ -306,9 +325,21 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                 </label>
                 <p className="min-w-[12rem] flex-1 text-xs text-muted-foreground">
                     Every night sells at the standard rate unless you price it on the calendar.
-                    Up to {maxGuests} guests.
+                    Changing max guests re-sends the listing to the platforms.
                 </p>
             </div>
+
+            {/* Each platform keeps its own idea of how big a party the room
+                takes, and Lemas does not get a vote. Where it reaches past
+                ours, the parties in between are priced from the platform's own
+                table and the only sign of it is in that platform's extranet. */}
+            {data.channels.some((c) => c.gap) && (
+                <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+                    {data.channels.filter((c) => c.gap).map((c) => (
+                        <p key={c.channel}><strong className="capitalize">{c.channel}</strong>: {c.gap}</p>
+                    ))}
+                </div>
+            )}
 
             {/* ---- the calendar ---- */}
             <div>
@@ -484,6 +515,22 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                             The step per extra guest is one figure for the whole room type, so setting it
                             here sets it on every date.
                         </p>
+                        {/* What the platforms do with it afterwards is theirs,
+                            not ours - Booking.com discounts smaller parties by
+                            its own rules, Expedia keeps a fixed table. Naming
+                            the number here is the only warning anyone gets
+                            before reading it off a live listing. */}
+                        {data.channels.filter((c) => c.maxOccupancy).length > 0 && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                {data.channels.filter((c) => c.maxOccupancy).map((c) => (
+                                    <span key={c.channel} className="mr-3 inline-block">
+                                        <span className="capitalize">{c.channel}</span> prices parties of 1&ndash;{c.maxOccupancy}
+                                        {c.pricing === 'per_room' ? ' from its own table' : ''}.
+                                    </span>
+                                ))}
+                                Check each platform&rsquo;s own grid for what a smaller party is quoted.
+                            </p>
+                        )}
                     </div>
                 </div>
             )}

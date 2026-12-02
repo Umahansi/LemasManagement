@@ -246,6 +246,16 @@ export type RoomTypeRates = {
     rateRanges: RateRange[]
     /** What a per-guest platform would quote, so it can be read before sending. */
     ladder: { guests: number; price: number }[]
+    /** How each connected platform prices parties - which is not Lemas's decision to make. */
+    channels: {
+        channel: string
+        /** per_room or per_person, as the platform's own option reports it. */
+        pricing: string | null
+        /** The biggest party the platform itself prices. Often not the same as maxGuests. */
+        maxOccupancy: number | null
+        /** Set when the platform reaches past maxGuests, so some parties are priced by it, not by us. */
+        gap: string | null
+    }[]
     calendarPushedThrough: string | null
 }
 
@@ -259,6 +269,8 @@ export const saveRoomTypeRates = (
         /** The standard rate. Saved in the same call as the dated ones so the two halves cannot disagree. */
         otaRateUSD?: number | null
         otaMinStay?: number | null
+        /** A listing attribute, not a calendar one: changing it re-syncs the listing. */
+        maxGuestsOverride?: number | null
         guestsIncluded?: number | null
         extraGuestFee?: number | null
         push?: boolean
@@ -270,6 +282,9 @@ export const saveRoomTypeRates = (
     guestsIncluded: number
     extraGuestFee: number
     ladder: { guests: number; price: number }[]
+    maxGuests: number
+    /** True when max guests changed, so the listing itself was re-sent. */
+    listingSynced: boolean
     pushed: number
     outbox?: { succeeded: number; failed: number }
 }>(`/nestiz/room-types/${roomTypeId}/rates`, body).then((r) => r.data)

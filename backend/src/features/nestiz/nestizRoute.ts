@@ -12,7 +12,7 @@ import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
 import { occupancyLadder, validateOverride } from './nestizRateCalendar';
 import {
-    optionIdOf, planOccupancy, preflight, recordChannelState, resolveWebhookBase,
+    occupancyGap, optionIdOf, planOccupancy, preflight, recordChannelState, resolveWebhookBase,
 } from './nestizChannels';
 import { authenticate, requireAdmin } from '../auth/auth';
 
@@ -479,6 +479,7 @@ router.post('/room-types/:id/channels/:channel/activate', async (req: Request, r
             status: connection.status ?? 'connected',
             optionId: String(optionId),
             ...(chosen.pricing ? { pricing: chosen.pricing } : {}),
+            ...(plan.platformMaxOccupancy ? { maxOccupancy: plan.platformMaxOccupancy } : {}),
         });
 
         res.json({ connection, plan, listingPatch, preflight: checks });
@@ -759,6 +760,17 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
             // What a per-guest platform would quote, so the figures can be
             // read before they are sent rather than discovered on the site.
             ladder: occupancyLadder(roomType.otaRateUSD ?? 0, maxGuests, guestsIncluded, extraGuestFee),
+            // And how each connected platform prices parties, which is not a
+            // thing Lemas gets to decide. A platform that sells to bigger
+            // parties than this room type admits prices those parties from its
+            // own table, and the only sign of it is a figure in that
+            // platform's extranet nobody in Lemas chose.
+            channels: (roomType.channels ?? []).map((c: any) => ({
+                channel: c.channel,
+                pricing: c.pricing ?? null,
+                maxOccupancy: c.maxOccupancy ?? null,
+                gap: occupancyGap(c.maxOccupancy ?? undefined, maxGuests),
+            })),
             calendarPushedThrough: roomType.calendarPushedThrough ?? null,
         });
     } catch (error) { fail(error, res); }
@@ -792,9 +804,29 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
             });
         }
 
-        const maxGuests = roomType.maxGuestsOverride ?? 2;
+        // Max guests is edited here because it is the ceiling every other
+        // figure on this screen is bounded by: guests_included cannot exceed
+        // it, and the per-guest ladder is as long as it. Reading the new value
+        // first means the rest of this handler validates against what the user
+        // just chose rather than against the stored one.
+        let maxGuests = roomType.maxGuestsOverride ?? 2;
+        let maxGuestsChanged = false;
         const set: Record<string, unknown> = {};
         const unset: Record<string, string> = {};
+
+        if (req.body?.maxGuestsOverride === null || req.body?.maxGuestsOverride === '') {
+            unset.maxGuestsOverride = '';
+            maxGuestsChanged = roomType.maxGuestsOverride != null;
+        } else if (req.body?.maxGuestsOverride !== undefined) {
+            const n = Number(req.body.maxGuestsOverride);
+            if (!Number.isInteger(n) || n < 1 || n > 30) {
+                res.status(400).json({ message: 'Max guests must be a whole number between 1 and 30' });
+                return;
+            }
+            set.maxGuestsOverride = n;
+            maxGuestsChanged = n !== roomType.maxGuestsOverride;
+            maxGuests = n;
+        }
 
         // The base rate is edited on the same screen as the dated ones, so it
         // is saved in the same call. Without this the editor would have to
@@ -850,6 +882,18 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         // never be sent. Cleared here and a full push queued.
         await NestizRoomType.updateOne({ _id: roomType._id }, { $unset: { calendarPushedThrough: '' } });
 
+        // max_guests lives on the LISTING, not on the calendar, so a calendar
+        // push would store the new number in Lemas and leave Nestiz on the old
+        // one. That exact gap is what refused the Expedia activation with
+        // "guests_included cannot be more than max_guests": the override was
+        // set in Lemas months before anything pushed it. Syncing here means
+        // saving the figure is the same action as sending it.
+        let listingSynced = false;
+        if (maxGuestsChanged) {
+            await syncPropertyToNestiz(client, String(roomType.propertyId));
+            listingSynced = true;
+        }
+
         const plans = req.body?.push === false
             ? []
             : await enqueueCalendarPush(String(roomType.propertyId), { full: true });
@@ -860,8 +904,10 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
             otaRateUSD: fresh?.otaRateUSD ?? null,
             otaMinStay: fresh?.otaMinStay ?? null,
             rateRanges: fresh?.rateRanges ?? [],
+            maxGuests: fresh?.maxGuestsOverride ?? maxGuests,
             guestsIncluded: fresh?.guestsIncluded ?? maxGuests,
             extraGuestFee: fresh?.extraGuestFee ?? 0,
+            listingSynced,
             ladder: occupancyLadder(fresh?.otaRateUSD ?? 0, maxGuests, fresh?.guestsIncluded ?? maxGuests, fresh?.extraGuestFee ?? 0),
             pushed: plans.length,
             ...(outbox ? { outbox } : {}),
