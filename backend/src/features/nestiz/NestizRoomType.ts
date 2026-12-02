@@ -54,6 +54,12 @@ const nestizRoomType = new mongoose.Schema({
     // repairs itself after a timeout rather than duplicating.
     externalId: { type: String, required: true },
     nestizListingId: { type: String },
+    // The mode nestizListingId was created in. Same rule as on Property: a
+    // listing id from the sandbox is meaningless to a live key, so when the
+    // key's mode stops matching this the listing counts as not created and is
+    // made again. Stored per room type rather than inherited from the property
+    // so a half-migrated state is visible rather than assumed.
+    nestizMode: { type: String, enum: ['test', 'live'] },
     // Identical rooms of this type. Must track the live count of Active Units:
     // if a fifth Deluxe Room is added and this stays at 4, Nestiz under-sells;
     // if a room is removed and this stays high, it oversells.

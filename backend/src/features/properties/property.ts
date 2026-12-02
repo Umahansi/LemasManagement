@@ -33,6 +33,13 @@ const property = new mongoose.Schema({
     // Bungalow only; Leopard Eye and Victoria Hideout stay on iCal untouched.
     nestizEnabled: { type: Boolean, default: false },
     nestizPropertyId: { type: String },
+    // Which world nestizPropertyId belongs to. Test and live are completely
+    // separate - a live key cannot see a sandbox property - so an id is only
+    // meaningful together with the mode that created it. When the key's mode
+    // stops matching this, the property counts as NOT created and is made
+    // again under the live key (see isUsableInMode in nestizRules.ts). That is
+    // what stops a sandbox id from ever being used against real platforms.
+    nestizMode: { type: String, enum: ['test', 'live'] },
     // What we sent as Nestiz's external_id, so a retried create can find the
     // property it already made instead of making a second one.
     nestizExternalId: { type: String },
