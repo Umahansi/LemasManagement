@@ -55,6 +55,13 @@ async function dispatch(client: NestizClient, row: any): Promise<void> {
     switch (row.kind) {
         case 'calendar.put': {
             await client.putCalendar(payload.listingId, payload.ranges);
+            // A calendar push tied to a booking is a block being closed or
+            // released, not the rolling rate window. Recording which it was
+            // lets a later change know there are nights to reopen.
+            if (row.bookingId) {
+                const closing = (payload.ranges ?? []).some((r: { closed?: boolean }) => r.closed === true);
+                await Booking.updateOne({ _id: row.bookingId }, { $set: { nestizClosedNights: closing } });
+            }
             // Only recorded AFTER Nestiz accepted it. Writing it when the row
             // was queued would let a failed push leave the window looking
             // covered, and those nights would never be sent again.
@@ -82,12 +89,24 @@ async function dispatch(client: NestizClient, row: any): Promise<void> {
             if (row.bookingId && created?.id) {
                 await Booking.updateOne({ _id: row.bookingId }, {
                     $set: {
-                        nestizBookingId: created.id,
                         nestizRevision: Number(created.revision ?? 1),
                         nestizListingId: (payload as any).listing_id,
                         ...(created.ota_reservation_code ? { otaReservationCode: String(created.ota_reservation_code) } : {}),
                     },
+                    // Every piece of a split lands here. $addToSet rather than
+                    // $push so a retry that replays an already-stored id does
+                    // not record it twice.
+                    $addToSet: { nestizBookingIds: created.id },
                 });
+                // The single-id field keeps the FIRST piece, so anything that
+                // reads it - the echo guard, the status page - still finds a
+                // real id without knowing splitting exists. setOnInsert will
+                // not do here (the document already exists), so it is a
+                // conditional update instead.
+                await Booking.updateOne(
+                    { _id: row.bookingId, $or: [{ nestizBookingId: null }, { nestizBookingId: { $exists: false } }] },
+                    { $set: { nestizBookingId: created.id } }
+                );
             }
             return;
         }
@@ -97,6 +116,14 @@ async function dispatch(client: NestizClient, row: any): Promise<void> {
         }
         case 'booking.cancel': {
             await client.cancelBooking(payload.nestizBookingId, row.idempotencyKey);
+            // Nestiz no longer holds this piece, so neither should we - a
+            // stale id would be cancelled again on the next change, and for a
+            // split it would hide which pieces are still live.
+            if (row.bookingId) {
+                await Booking.updateOne({ _id: row.bookingId }, {
+                    $pull: { nestizBookingIds: payload.nestizBookingId },
+                });
+            }
             return;
         }
         default:

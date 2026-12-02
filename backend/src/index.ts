@@ -78,7 +78,17 @@ app.get('/', (req, res) => {
 });
 
 
-app.listen(process.env.PORT, () => {
-    console.log(`Server is running on port ${process.env.PORT}`);
-    console.log(`http://localhost:${process.env.PORT}/`);
+// Coerced and defaulted rather than passed through raw. A PORT that is set
+// but empty - which is what a hosting dashboard gives you when the variable
+// exists with no value - reaches app.listen as '' and throws
+// ERR_SOCKET_BAD_PORT before anything binds, taking the service down at boot.
+// A missing or unusable value should fall back, not crash.
+const port = Number(process.env.PORT) || 5000;
+if (process.env.PORT && Number.isNaN(Number(process.env.PORT))) {
+    console.warn(`[startup] PORT is "${process.env.PORT}", which is not a number - falling back to ${port}`);
+}
+
+app.listen(port, () => {
+    console.log(`Server is running on port ${port}`);
+    console.log(`http://localhost:${port}/`);
 });

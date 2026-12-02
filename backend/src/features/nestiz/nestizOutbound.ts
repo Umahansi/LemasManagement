@@ -36,7 +36,8 @@ import { roomTypeSlug } from '../properties/directIcalExport';
 import NestizRoomType, { type NestizChannel } from './NestizRoomType';
 import NestizOutbox, { type NestizOutboxKind } from './NestizOutbox';
 import { isUsableInMode } from './nestizRules';
-import { isoDay } from './nestizSync';
+import { isoDay, todayInColombo } from './nestizSync';
+import { closedRangesFor, shapeFor, splitStay, type StayShape } from './nestizLongStays';
 import type { NestizMode } from './nestizClient';
 import { randomUUID } from 'crypto';
 
@@ -58,6 +59,10 @@ const isCancelled = (status: string | null | undefined): boolean =>
     /^cancel/i.test(String(status ?? ''));
 
 export type BookingLike = {
+    guestEmail?: string | null;
+    guestPhone?: string | null;
+    nestizBookingIds?: string[] | null;
+    nestizClosedNights?: boolean | null;
     _id: Types.ObjectId | string;
     propertyId: Types.ObjectId | string;
     unitId?: Types.ObjectId | string | null;
@@ -68,6 +73,10 @@ export type BookingLike = {
     status?: string | null;
     icalUid?: string | null;
     nestizBookingId?: string | null;
+    /** Set only when WE created the Nestiz record - see weOwnTheNestizBooking. */
+    nestizListingId?: string | null;
+    /** Our own id comes back here for bookings we pushed; a platform code otherwise. */
+    otaReservationCode?: string | null;
     guestName?: string | null;
 };
 
@@ -219,13 +228,55 @@ export async function enqueueOutbound(
     });
 }
 
+/**
+ * Queues whatever Nestiz needs for a stay it has never seen, in the shape it
+ * can actually hold: one booking, several consecutive bookings, or closed
+ * calendar nights. Returns the shape so callers can report it.
+ */
+export async function queueOutboundFor(
+    booking: BookingLike,
+    plan: Extract<OutboundPlan, { send: true }>
+): Promise<StayShape> {
+    const shape = shapeFor(booking);
+    const refs = { bookingId: booking._id, propertyId: plan.propertyId, roomTypeId: plan.roomTypeId };
+    // Nights already past cannot be pushed - Nestiz rejects a range ending
+    // before yesterday - and protecting them would achieve nothing anyway.
+    const today = todayInColombo();
+
+    if (shape === 'closed') {
+        const ranges = closedRangesFor(booking.checkIn, booking.checkOut, { closed: true, from: today });
+        if (ranges.length === 0) return shape;
+        // Deliberately no pushedThrough: this is a closure, not the rolling
+        // rate window, and recording it as coverage would stop real rates
+        // being sent for those nights.
+        await enqueueOutbound('calendar.put', { listingId: plan.listingId, ranges }, refs);
+        return shape;
+    }
+
+    if (shape === 'split') {
+        const pieces = splitStay(booking.checkIn, booking.checkOut, { from: today });
+        for (const piece of pieces) {
+            await enqueueOutbound('booking.create', {
+                ...plan.payload,
+                arrival: piece.arrival,
+                departure: piece.departure,
+                // Each piece carries the same reference, so every one of them
+                // echoes back recognisable as this single Lemas booking.
+                reference: String(booking._id),
+            }, refs);
+        }
+        return shape;
+    }
+
+    await enqueueOutbound('booking.create', plan.payload, refs);
+    return shape;
+}
+
 /** Queue a create for a booking that qualifies. No-op when it does not. */
 export async function queueBookingCreate(booking: BookingLike, mode: NestizMode): Promise<OutboundPlan> {
     const plan = await planOutbound(booking, mode);
     if (!plan.send || plan.operation !== 'create') return plan;
-    await enqueueOutbound('booking.create', plan.payload, {
-        bookingId: booking._id, propertyId: plan.propertyId, roomTypeId: plan.roomTypeId,
-    });
+    await queueOutboundFor(booking, plan);
     return plan;
 }
 
@@ -238,11 +289,17 @@ export async function queueBookingUpdate(booking: BookingLike, mode: NestizMode)
     if (!plan.send) return plan;
 
     if (plan.operation === 'create') {
-        // Never sent before - a property only just enabled, or a booking that
-        // failed its first push. Create rather than silently skip.
-        await enqueueOutbound('booking.create', plan.payload, {
-            bookingId: booking._id, propertyId: plan.propertyId, roomTypeId: plan.roomTypeId,
-        });
+        // Never sent before - a property only just enabled, or a booking whose
+        // first push failed. Create rather than silently skip.
+        await queueOutboundFor(booking, plan);
+        return plan;
+    }
+
+    // A stay that is no longer a single booking cannot be patched into shape:
+    // release whatever Nestiz holds and send it again in the right form.
+    if (shapeFor(booking) !== 'booking' || (booking.nestizBookingIds?.length ?? 0) > 1 || booking.nestizClosedNights) {
+        await queueReleaseOf(booking, { listingId: plan.listingId, roomTypeId: plan.roomTypeId });
+        await queueOutboundFor(booking, plan);
         return plan;
     }
 
@@ -272,15 +329,77 @@ export async function queueBookingUpdate(booking: BookingLike, mode: NestizMode)
     return plan;
 }
 
+/**
+ * Releases everything Nestiz currently holds for this booking, whatever shape
+ * it took: one booking, each piece of a split, or the closed nights.
+ */
+export async function queueReleaseOf(
+    booking: BookingLike,
+    where: { listingId?: string | undefined; roomTypeId?: Types.ObjectId | undefined }
+): Promise<number> {
+    const refs = {
+        bookingId: booking._id,
+        propertyId: booking.propertyId,
+        ...(where.roomTypeId ? { roomTypeId: where.roomTypeId } : {}),
+    };
+    let queued = 0;
+
+    if (booking.nestizClosedNights && where.listingId) {
+        const ranges = closedRangesFor(booking.checkIn, booking.checkOut, { closed: false, from: todayInColombo() });
+        if (ranges.length > 0) {
+            // Only clears the closed flag. Availability is units minus
+            // bookings, so a night a real reservation still holds stays
+            // unsellable and this cannot resell an occupied room.
+            await enqueueOutbound('calendar.put', { listingId: where.listingId, ranges }, refs);
+            queued++;
+        }
+    }
+
+    const ids = booking.nestizBookingIds?.length
+        ? booking.nestizBookingIds
+        : (booking.nestizBookingId ? [booking.nestizBookingId] : []);
+    for (const id of ids) {
+        await enqueueOutbound('booking.cancel', { nestizBookingId: id }, refs);
+        queued++;
+    }
+    return queued;
+}
+
+/**
+ * Whether the Nestiz record for this booking is one WE created.
+ *
+ * `source` cannot answer this. A booking can carry source "booking.com"
+ * because Lemas imported it from Booking.com's iCal feed and then pushed it
+ * up itself - in which case Nestiz holds it as a direct booking of ours and
+ * will happily cancel it. Judging by source refused exactly those, so the
+ * nights they held could never be released from Lemas: that is what stranded
+ * 32 nights on the Bungalow on 2 December 2026.
+ *
+ * Two markers, either of which settles it:
+ *  - nestizListingId, written only by the outbox worker when it creates a
+ *    booking in Nestiz on our behalf;
+ *  - otaReservationCode equal to this booking's own id, because that is the
+ *    `reference` we send and Nestiz echoes back. A reservation that really
+ *    came from a platform carries the platform's code there instead.
+ */
+export function weOwnTheNestizBooking(booking: BookingLike & { nestizListingId?: string | null }): boolean {
+    if (booking.nestizListingId) return true;
+    return Boolean(booking.otaReservationCode) && String(booking.otaReservationCode) === String(booking._id);
+}
+
 /** Queue a cancel. Only meaningful for a booking Nestiz actually holds for us. */
-export async function queueBookingCancel(booking: BookingLike, mode: NestizMode): Promise<OutboundPlan> {
+export async function queueBookingCancel(
+    booking: BookingLike & { nestizListingId?: string | null },
+    mode: NestizMode
+): Promise<OutboundPlan> {
     if (!booking.nestizBookingId) {
         return { send: false, reason: 'booking was never sent to Nestiz' };
     }
-    // An OTA booking is cancelled on the platform, not by us - Nestiz answers
-    // 409 not_direct.
-    if (SOURCE_TO_CHANNEL[String(booking.source ?? '').trim().toLowerCase()]) {
-        return { send: false, reason: 'booking originated at an OTA; cancel it there' };
+    // A reservation that genuinely came from a platform is cancelled there,
+    // not here - Nestiz answers 409 not_direct. But one WE pushed up is ours
+    // to release however its source reads.
+    if (!weOwnTheNestizBooking(booking)) {
+        return { send: false, reason: 'this Nestiz booking came from the platform; cancel it there' };
     }
     const property = await Property.findById(booking.propertyId)
         .select('title nestizEnabled nestizMode nestizPropertyId')
@@ -289,16 +408,29 @@ export async function queueBookingCancel(booking: BookingLike, mode: NestizMode)
         return { send: false, reason: 'property is not Nestiz-enabled in this mode' };
     }
 
-    await enqueueOutbound('booking.cancel', { nestizBookingId: booking.nestizBookingId }, {
-        bookingId: booking._id, propertyId: booking.propertyId,
+    // Every piece of a split, and the closed nights of a block - not just the
+    // first id. Releasing one of three pieces would leave two thirds of the
+    // stay closed on every platform with nothing left pointing at them.
+    //
+    // The listing is only needed to reopen closed nights; cancelling a
+    // booking needs just its id, so a stay whose listing can no longer be
+    // resolved still gets released.
+    const roomType = booking.nestizListingId
+        ? await NestizRoomType.findOne({ nestizListingId: booking.nestizListingId })
+        : null;
+    const queued = await queueReleaseOf(booking, {
+        ...(booking.nestizListingId ? { listingId: booking.nestizListingId } : {}),
+        ...(roomType ? { roomTypeId: roomType._id } : {}),
     });
-    return { send: false, reason: 'queued cancel' };
+    return { send: false, reason: `queued ${queued} release(s)` };
 }
 
 export type BackfillResult = {
     considered: number;
     queued: number;
     alreadySent: number;
+    /** Already in the queue from an earlier press, not queued again. */
+    alreadyQueued: number;
     skipped: { reason: string; count: number }[];
 };
 
@@ -321,11 +453,30 @@ export async function backfillProperty(propertyId: string, mode: NestizMode, tod
         status: { $not: /^cancel/i },
     }).sort({ checkIn: 1 }).lean<BookingLike[]>();
 
-    const result: BackfillResult = { considered: bookings.length, queued: 0, alreadySent: 0, skipped: [] };
+    const result: BackfillResult = {
+        considered: bookings.length, queued: 0, alreadySent: 0, alreadyQueued: 0, skipped: [],
+    };
     const reasons = new Map<string, number>();
+
+    // Everything this property already has in flight or sent. Checking only
+    // nestizBookingId is not enough: that id is written when the WORKER
+    // succeeds, so pressing the button twice before the queue drains re-queues
+    // every booking still waiting - and the platform then refuses the second
+    // copy with "already booked". That is what produced four of the seven
+    // failed rows on the Bungalow on 2 December 2026.
+    const inFlight = new Set(
+        (await NestizOutbox.find({
+            propertyId,
+            kind: 'booking.create',
+            status: { $in: ['pending', 'done'] },
+            bookingId: { $ne: null },
+        }).select('bookingId').lean<{ bookingId?: Types.ObjectId }[]>())
+            .map((row) => String(row.bookingId))
+    );
 
     for (const booking of bookings) {
         if (booking.nestizBookingId) { result.alreadySent++; continue; }
+        if (inFlight.has(String(booking._id))) { result.alreadyQueued++; continue; }
         const plan = await planOutbound(booking, mode);
         if (!plan.send) {
             reasons.set(plan.reason, (reasons.get(plan.reason) ?? 0) + 1);
@@ -334,6 +485,7 @@ export async function backfillProperty(propertyId: string, mode: NestizMode, tod
         await enqueueOutbound('booking.create', plan.payload, {
             bookingId: booking._id, propertyId: plan.propertyId, roomTypeId: plan.roomTypeId,
         });
+        inFlight.add(String(booking._id));
         result.queued++;
     }
 

@@ -91,10 +91,20 @@ export type InboundResult = {
     needsAttention?: boolean;
 };
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
 const asDay = (value: string | undefined | null): Date | undefined => {
     if (!value) return undefined;
     const date = new Date(`${String(value).slice(0, 10)}T00:00:00Z`);
     return Number.isNaN(date.getTime()) ? undefined : date;
+};
+
+/** Nights the payload covers, from its own dates rather than its `nights` field. */
+const nightsOf = (payload: NestizBookingPayload): number => {
+    const a = asDay(payload.arrival);
+    const d = asDay(payload.departure);
+    if (!a || !d) return 0;
+    return Math.round((d.getTime() - a.getTime()) / MS_PER_DAY);
 };
 
 const guestCount = (payload: NestizBookingPayload): number | undefined => {
@@ -283,7 +293,12 @@ export async function processNestizBooking(
         if (payload.guest?.email) update.guestEmail = String(payload.guest.email);
         if (payload.guest?.phone) update.guestPhone = String(payload.guest.phone);
         if (payload.guest?.country) update.guestCountry = String(payload.guest.country);
-        if (typeof payload.amount === 'number') update.amountUSD = payload.amount;
+        if (typeof payload.amount === 'number') {
+            update.amountUSD = payload.amount;
+            update.totalPrice = payload.amount;
+            const n = nightsOf(payload);
+            if (n > 0) update.pricePerNight = payload.amount / n;
+        }
         if (reference) update.otaReservationCode = reference;
 
         // Dates moved, so the room it was in may now be taken by someone else.
@@ -369,6 +384,21 @@ export async function processNestizBooking(
         // they already do for every iCal-synced reservation.
         currency: 'USD',
         ...(typeof payload.amount === 'number' ? { amountUSD: payload.amount } : {}),
+        // Also written as the booking's own price, not just as money received.
+        // Without these the booking has no price at all, and the booking form
+        // falls back to the unit's rate - which is in LKR - while the booking
+        // says USD. A $261.78 reservation then reads as "USD 60,000", which is
+        // what the Bungalow's first live booking showed.
+        //
+        // `amount` is what the guest pays. The host payout after commission is
+        // lower and sits in `totals.host_payout`, but what belongs here is the
+        // figure the booking was made at.
+        ...(typeof payload.amount === 'number'
+            ? {
+                totalPrice: payload.amount,
+                ...(nightsOf(payload) > 0 ? { pricePerNight: payload.amount / nightsOf(payload) } : {}),
+            }
+            : {}),
         ...(reference ? { otaReservationCode: reference } : {}),
         ...(payload.notes ? { notes: String(payload.notes).slice(0, 2000) } : {}),
     };

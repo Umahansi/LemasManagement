@@ -100,6 +100,17 @@ const booking = new mongoose.Schema({
     // (cancel there, create anew) is told apart from a move to another unit of
     // the SAME type, which Nestiz cannot see and must not be sent.
     nestizListingId : {type:String},
+    // A stay longer than 90 nights cannot be one Nestiz booking - the API
+    // refuses it - so it goes up as consecutive pieces and every piece's id
+    // is kept here. nestizBookingId holds the first of them, so a reader that
+    // knows nothing about splitting still finds a real id. Changing or
+    // cancelling the stay has to act on all of them.
+    nestizBookingIds : {type:[String], default: undefined},
+    // Set when this booking is held in Nestiz as closed calendar nights
+    // rather than as a booking - a long maintenance or owner block, where
+    // there is no guest and inventing one to satisfy the booking endpoint
+    // would be worse than saying plainly that the room cannot be sold.
+    nestizClosedNights : {type:Boolean},
     // Nestiz's version counter: starts at 1 and rises by 1 per change. Apply
     // an incoming version only when its revision is strictly HIGHER than this
     // - webhook deliveries can arrive out of order, and a redelivery that

@@ -390,6 +390,14 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
         if (form.pricePerNight !== '' && !unitChanged) return;
         lastAutoFilledUnitIdRef.current = form.unitId || null;
 
+        // Only ever autofill a NEW booking. A saved one keeps whatever it was
+        // sold at, including nothing: a reservation that arrived from an OTA
+        // has its own amount in its own currency, and filling the unit's LKR
+        // rate into it made a $261.78 Booking.com stay read as "USD 60,000".
+        // An empty price on an existing booking is information - it means
+        // nobody recorded one - and inventing a figure hides that.
+        if (isEditMode) return;
+
         const effectiveUnit = form.unitId
             ? units.find((u) => u._id === form.unitId)
             : (activeUnits.length === 1 ? activeUnits[0] : undefined);

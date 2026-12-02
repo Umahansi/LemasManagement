@@ -47,6 +47,26 @@ const SYNC_HORIZON_MS = 365 * 24 * 60 * 60 * 1000
 const isBeyondHorizon = (checkIn: Date) => checkIn.getTime() - Date.now() > SYNC_HORIZON_MS
 
 /**
+ * Longer than this and it is a closed run, not somebody's holiday.
+ *
+ * Booking.com marks genuine reservations "CLOSED - Not available" exactly as
+ * it marks blocked dates, so the summary cannot tell them apart. The length
+ * can: a guest does not book a bungalow for three months, and Nestiz itself
+ * refuses a booking over 90 nights, so anything longer could never be
+ * mirrored anyway.
+ *
+ * This is what let a 31-night "CLOSED" block through on 2 December 2026 and
+ * put the Bungalow's whole December into Lemas as a reservation.
+ */
+const MAX_PLAUSIBLE_STAY_NIGHTS = 90
+
+const nightsBetween = (checkIn: Date, checkOut: Date) =>
+    Math.round((checkOut.getTime() - checkIn.getTime()) / DAY_MS)
+
+export const isImplausiblyLongStay = (checkIn: Date, checkOut: Date) =>
+    nightsBetween(checkIn, checkOut) > MAX_PLAUSIBLE_STAY_NIGHTS
+
+/**
  * True when every night of this Booking.com event is already booked in Lemas
  * from another source - i.e. it's a date Booking.com closed because of another
  * calendar (our own export, or an Airbnb/Expedia calendar it imports), not a
@@ -73,6 +93,20 @@ async function isLikelySelfReflectedBooking(
         ...(unitId ? { $or: [{ unitId }, { unitId: null }, { unitId: { $exists: false } }] } : {}),
     }).select('checkIn checkOut').lean()
     if (others.length === 0) return false
+
+    // On a feed that belongs to ONE room, a genuine new reservation cannot
+    // overlap a stay that room already has - that would be a double booking,
+    // which Booking.com does not make. So any overlap at all means this event
+    // is a closed date rather than a reservation.
+    //
+    // The whole-stay rule below is kept for the legacy property-level feed,
+    // where an overlap is perfectly normal: a different room was sold.
+    //
+    // Without this, a 31-night "CLOSED" block straddling two real stays was
+    // imported as the gaps around them, which is exactly what happened to the
+    // Bungalow on 2 December 2026.
+    if (unitId) return true
+
     for (let night = checkIn.getTime(); night < checkOut.getTime(); night += DAY_MS) {
         const covered = others.some(
             (b) => roundToDay(b.checkIn as Date).getTime() <= night && roundToDay(b.checkOut as Date).getTime() > night
@@ -154,6 +188,14 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
             // existed clear themselves out on the next run.
             if (isBeyondHorizon(checkIn)) {
                 console.log(`[iCal Sync]   ${label}: ignoring event ${event.uid} - check-in ${checkIn.toDateString()} is past the sync horizon, treating it as a calendar-window block rather than a reservation`)
+                continue
+            }
+
+            // Before seenUids.push, like the guards around it: leaving the
+            // uid out means the cleanup pass removes any copy a previous
+            // version of this sync already stored.
+            if (isImplausiblyLongStay(checkIn, checkOut)) {
+                console.log(`[iCal Sync]   ${label}: ignoring event ${event.uid} - ${nightsBetween(checkIn, checkOut)} nights is a closed run, not a reservation`)
                 continue
             }
 
