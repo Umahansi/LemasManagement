@@ -198,6 +198,15 @@ try {
     check('all room types recovered', recovered.roomTypes.every((r) => r.recovered), true);
 
     console.log('\n  mode mismatch: recreates under the new mode');
+    // Give the test-mode rows a calendar marker and a connected channel, so
+    // the reset below is actually exercised.
+    await NestizRoomType.updateMany({ propertyId }, {
+        $set: {
+            calendarPushedThrough: day('2028-01-01'),
+            lastCalendarPushAt: new Date(),
+            channels: [{ channel: 'booking', status: 'connected' }],
+        },
+    });
     let liveCreates: string[] = [];
     const live = await syncPropertyToNestiz(fakeClient({
         // Same stored ids, but the key is now live - every id must be treated
@@ -219,6 +228,18 @@ try {
     check('property and both listings remade', liveCreates.length, 3);
     const afterLive = await Property.findById(propertyId).lean<any>();
     check('stored mode updated to live', afterLive.nestizMode, 'live');
+    // The reason this matters: a calendar marker left over from the old
+    // listing would make the rolling window think the year is already priced,
+    // so Push prices would send nothing, preflight would show a green
+    // "calendar pushed" against an empty calendar, and the channel would go
+    // live with no rates at all.
+    const remadeRows = await NestizRoomType.find({ propertyId }).lean<any[]>();
+    check('a recreated listing has no calendar marker',
+        remadeRows.every((r) => r.calendarPushedThrough === undefined), true);
+    check('and no lastCalendarPushAt',
+        remadeRows.every((r) => r.lastCalendarPushAt === undefined), true);
+    check('and no channels carried over from the old listing',
+        remadeRows.every((r) => (r.channels ?? []).length === 0), true);
     check('sandbox id overwritten', afterLive.nestizPropertyId, 'prop-LIVE');
     const liveRows = await NestizRoomType.find({ propertyId }).lean<any[]>();
     check('every room type now holds a live id', liveRows.every((r) => String(r.nestizListingId).startsWith('lst-LIVE')), true);

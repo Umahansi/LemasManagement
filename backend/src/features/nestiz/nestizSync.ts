@@ -227,7 +227,12 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
         let recovered = false;
         let created = false;
 
-        if (needsCreating({ nestizMode: existing?.nestizMode }, listingId, mode)) {
+        // A listing made under a different key is gone as far as this key is
+        // concerned, so everything recorded ABOUT that listing is stale too -
+        // not just its id. See the reset below.
+        const remade = needsCreating({ nestizMode: existing?.nestizMode }, listingId, mode);
+
+        if (remade) {
             const result = await createOrRecover(
                 () => client.createListing({
                     name: group.label,
@@ -262,7 +267,18 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     nestizListingId: listingId,
                     nestizMode: mode,
                     units: group.count,
+                    // A brand new listing has no calendar and no platform
+                    // connected, whatever the old one had.
+                    ...(remade ? { channels: [] } : {}),
                 },
+                // Clearing the calendar marker matters more than it looks. It
+                // records how far ahead THAT listing was priced, and the new
+                // one is priced nowhere. Left behind, the rolling window would
+                // see the year as already covered and push nothing, preflight
+                // would show a green "calendar pushed" against an empty
+                // calendar, and the channel would go live with no rates - the
+                // exact state that takes a property off sale.
+                ...(remade ? { $unset: { calendarPushedThrough: '', lastCalendarPushAt: '' } } : {}),
             },
             { upsert: true }
         );
