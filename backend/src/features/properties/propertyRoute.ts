@@ -6,6 +6,13 @@ import Unit from './Unit';
 import Booking from '../bookings/Booking';
 import cloudinary from '../../config/cloudinary';
 import { buildIcsFeed } from './icalExport';
+import {
+    buildDirectIcsFeed,
+    roomTypeSlug,
+    selectDirectBookings,
+    todayInColombo,
+    toDirectEvents,
+} from './directIcalExport';
 import { getFullyOccupiedDateRanges, getUnitOccupiedDateRanges } from './availability';
 import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
 import { runAllCalendarSyncs } from '../channels/channelSync';
@@ -84,6 +91,108 @@ router.get('/:id/ical-export.ics', async (req, res) => {
     const channel = Array.isArray(req.query.channel) ? req.query.channel[0] : req.query.channel;
     await sendIcalExport(req.params.id, unitId ? String(unitId) : undefined, normalizeExportChannel(channel), res);
 });
+
+/**
+ * @swagger
+ * /api/properties/{id}/ical/nestiz/direct.ics:
+ *  get:
+ *    summary: Live iCal feed of this property's DIRECT bookings only - everything created inside Lemas (direct, phone, walk-in, agent, website, and staff-entered closures), with everything imported from a platform left out. For a channel manager (Nestiz) to import so it closes those nights on every platform it manages.
+ *    description: Public and unauthenticated, so it carries dates only - no guest names, contact details or prices. One VEVENT per booking with a UID stable across regenerations. Returns a valid empty VCALENDAR when there is nothing to block.
+ *    parameters:
+ *      - in: path
+ *        name: id
+ *        schema:
+ *          type: string
+ *        required: true
+ *    responses:
+ *      200:
+ *        description: text/calendar feed
+ *      404:
+ *        description: Unknown property
+ */
+// Registered BEFORE /:id/ical/:channel/:scope.ics on purpose. That route
+// would also match this path (channel "nestiz", scope "direct"), and since
+// normalizeExportChannel falls back to "booking.com" for anything it does not
+// recognise, it would quietly serve the merged-occupancy Booking.com feed
+// instead of this one. Express takes the first match, so this must come first.
+router.get('/:id/ical/nestiz/direct.ics', async (req, res) => {
+    await sendDirectIcalExport(req.params.id, undefined, res);
+});
+
+/**
+ * @swagger
+ * /api/properties/{id}/room-types/{roomTypeId}/ical/nestiz/direct.ics:
+ *  get:
+ *    summary: As /ical/nestiz/direct.ics, but covering one room type only - a channel manager keeps a separate calendar per room type. roomTypeId is the slug of the room type's name ("deluxe-room"), since room types are the distinct Unit.type values of a property rather than their own records with ids.
+ *    responses:
+ *      200:
+ *        description: text/calendar feed
+ *      404:
+ *        description: Unknown property, or no room type of this property matches that slug
+ */
+router.get('/:id/room-types/:roomTypeId/ical/nestiz/direct.ics', async (req, res) => {
+    await sendDirectIcalExport(req.params.id, String(req.params.roomTypeId), res);
+});
+
+/**
+ * Builds the direct-only feed. Pass roomTypeId to narrow it to the units of
+ * one room type; leave it undefined for the whole property.
+ */
+async function sendDirectIcalExport(propertyId: string, roomTypeId: string | undefined, res: Response) {
+    try {
+        // A malformed id is a 404, not a 500 - findById would otherwise throw
+        // a CastError on anything that isn't a valid ObjectId.
+        if (!mongoose.Types.ObjectId.isValid(propertyId)) {
+            res.status(404).json({ message: 'Property not found' });
+            return;
+        }
+
+        // Checked explicitly so an unknown property 404s. Serving it an empty
+        // calendar instead would be read by the channel manager as "nothing is
+        // booked here" and open every night for sale.
+        const property = await Property.findById(propertyId).select('_id').lean();
+        if (!property) {
+            res.status(404).json({ message: 'Property not found' });
+            return;
+        }
+
+        const query: Record<string, unknown> = { propertyId };
+
+        if (roomTypeId !== undefined) {
+            const wanted = roomTypeSlug(roomTypeId);
+            const units = await Unit.find({ propertyId }).select('_id type').lean<{ _id: mongoose.Types.ObjectId; type?: string }[]>();
+            const matching = units.filter((unit) => roomTypeSlug(unit.type) === wanted);
+            if (matching.length === 0) {
+                res.status(404).json({ message: 'Room type not found for this property' });
+                return;
+            }
+            // Bookings with no unitId are deliberately left out of a room-type
+            // feed - there is nothing to say which room type they belong to,
+            // and guessing would block the wrong calendar.
+            query.unitId = { $in: matching.map((unit) => unit._id) };
+        }
+
+        const today = todayInColombo();
+        // Narrow on the indexed, selective fields here and apply the
+        // source/status rules in selectDirectBookings: those two fields have
+        // never been normalised (both "Confirmed" and "confirmed" exist in the
+        // data), so they need case-insensitive comparison that is far clearer
+        // - and easier to test - in one place than as query regexes.
+        query.checkOut = { $gte: today };
+
+        const bookings = await Booking.find(query)
+            .select('_id checkIn checkOut icalUid source status')
+            .sort({ checkIn: 1 })
+            .lean<{ _id: mongoose.Types.ObjectId; checkIn: Date; checkOut: Date; icalUid?: string; source?: string; status?: string }[]>();
+
+        const ics = buildDirectIcsFeed(toDirectEvents(selectDirectBookings(bookings, today)));
+        res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(ics);
+    } catch (error) {
+        res.status(500).json({ message: 'Error generating direct iCal export' });
+    }
+}
 
 /**
  * @swagger
