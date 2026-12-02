@@ -74,37 +74,33 @@ If anything about staff's day has changed at this point, stop and roll back.
 
 ## 3. Register the webhook
 
-The live key stays on Render. Log in to the **live site as an admin** and call:
+**Have the Render environment page open in another tab before you start.** The
+secret appears once.
 
-```
-POST https://lemasmanagement.onrender.com/api/nestiz/webhook/register
-```
+On the **live site**, as an admin: any property → Settings → **Nestiz channel
+manager** → the **Webhook** block → **Register this site**.
 
-It uses the server's own `NESTIZ_API_KEY`, registers
-`https://lemasmanagement.onrender.com/api/nestiz/webhook`, subscribes to all
-eight events, and returns:
+It asks for confirmation, then asks the server to register its own address
+using the `NESTIZ_API_KEY` already in its environment — so the live key never
+has to be copied anywhere. Any webhook already registered for this mode is
+removed first, and all eight events are subscribed.
 
-```json
-{ "mode": "live", "endpoint": "https://…/api/nestiz/webhook",
-  "webhookId": "…", "secret": "whsec_…",
-  "next": "Set NESTIZ_WEBHOOK_SECRET to this value …" }
-```
+The secret then appears in an amber block with a **Copy** button.
 
-**Copy that `secret` into `NESTIZ_WEBHOOK_SECRET` in Render and redeploy.**
+**Paste it into `NESTIZ_WEBHOOK_SECRET` in Render and redeploy.**
 
-Nestiz issues it **once** and it cannot be fetched again. It is not logged, not
-stored in the database and not written to any file — if you lose it, delete the
-webhook and register again.
+Nestiz issues it **once**. It is not logged, not stored in the database, not
+written to any file, and not kept by the browser. If you lose it, the only
+recovery is to register again, which issues a different one.
 
-Confirm afterwards:
+The same block then shows **"A signing secret is configured on this server"**
+and the recent delivery counts. Until the secret is set, every webhook is
+rejected with `401`, and Nestiz disables the endpoint after 100 consecutive
+failures.
 
-```
-GET https://lemasmanagement.onrender.com/api/nestiz/webhook/status
-```
-
-`secretConfigured` must be `true` and `mode` must be `live`. Until the secret
-is set, every webhook is rejected with `401`, and Nestiz disables the endpoint
-after 100 consecutive failures.
+> Equivalent API calls, if you would rather: `POST /api/nestiz/webhook/register`
+> and `GET /api/nestiz/webhook/status`, both admin-only. Swagger cannot be used
+> for these — no security scheme is configured, so it sends no token.
 
 ---
 
