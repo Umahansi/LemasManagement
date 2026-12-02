@@ -193,3 +193,33 @@ export const setNestizEnabled = (
 ) => apiClient.put<{ nestizEnabled: boolean; message: string }>(
     `/nestiz/properties/${propertyId}/enabled`, body
 ).then((r) => r.data)
+
+export type WebhookRegistration = {
+    mode: string
+    endpoint: string
+    webhookId: string
+    events?: string[]
+    removed: string[]
+    /** Returned ONCE by Nestiz. Never stored anywhere by Lemas. */
+    secret: string | null
+    next: string
+}
+
+export type WebhookStatus = {
+    mode: string
+    /** Whether the server has a signing secret - never the value. */
+    secretConfigured: boolean
+    webhooks: {
+        id: string
+        url: string
+        enabled: boolean
+        events?: string[]
+        recentDeliveries: { created_at?: string; event_type?: string; status?: string; http_status?: number; error?: string }[]
+    }[]
+}
+
+export const getWebhookStatus = () =>
+    apiClient.get<WebhookStatus>('/nestiz/webhook/status').then((r) => r.data)
+
+export const registerWebhook = () =>
+    apiClient.post<WebhookRegistration>('/nestiz/webhook/register', {}).then((r) => r.data)

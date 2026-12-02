@@ -6,6 +6,7 @@ import {
     setNestizEnabled, setRoomTypeRate, syncPropertyToNestiz, type NestizStatus,
 } from '../services/nestizService'
 import NestizConnect from './NestizConnect'
+import NestizWebhook from './NestizWebhook'
 
 // Admin panel for the Nestiz channel manager, on the property settings page.
 //
@@ -329,6 +330,11 @@ export default function NestizPanel({ propertyId }: { propertyId: string }) {
                     </tbody>
                 </table>
             </div>
+
+            {/* Account-wide rather than per property, but this is where the
+                admin already is at go-live, and without it nothing arrives
+                except on the 5-minute poll. */}
+            <NestizWebhook />
 
             {/* One connect block per room type: a platform is mapped to a
                 listing, and a listing is one room type. */}
