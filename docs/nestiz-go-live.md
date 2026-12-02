@@ -1,234 +1,379 @@
-# Nestiz go-live checklist
+# Nestiz go-live runbook — Lemas Holiday Bungalow, production
 
-Every step in order. **The order is the whole point**: steps 7 and 8 must
-happen before step 9, because activating a platform opens the entire calendar
-for sale, and if Nestiz does not yet know about Lemas's existing reservations
-it will sell rooms that are already occupied.
+For taking **one property** live on Booking.com through Nestiz, on the real
+site. Everything is done from the Lemas admin panel except the three steps
+that have to happen elsewhere (Render, the Booking.com extranet, the pinger).
 
-Read the whole list before starting. Steps 1–6 are reversible; from step 9
-onwards real guests can book.
+**The order matters and is not negotiable.** Steps 7 and 8 must finish before
+step 11. Activating a channel opens the whole calendar for sale, and if Nestiz
+does not yet hold Lemas's existing reservations, Booking.com will sell rooms
+that are already occupied.
 
----
+Read it through once before starting. Steps 1–8 are reversible and invisible
+to guests. From step 11, real people can book.
 
-## Before the day
-
-**1. Decide the rate.** `otaRateUSD` per room type, in USD. The OTAs are
-priced in USD; the LKR rates in `Unit.pricePerNight` are internal and are
-never sent or converted. Set it in the Nestiz panel on the property's settings
-page. Nestiz refuses anything outside 3–2,000 USD.
-
-**2. Confirm `nestizType` and `nestizCurrency`.** Both are **immutable in
-Nestiz once the property exists** — getting either wrong means deleting the
-property and its room types and starting again. Currency is always `USD`.
-Types used: Bungalow → `guest_house`, Leopard Eye → `resort`, Victoria
-Hideout → `hotel`.
-
-**3. Check the room counts.** The Nestiz panel shows `rooms` as `stored → live`
-in amber when they differ. A count that is too low means rooms that can never
-be sold; too high means an overbooking waiting to happen. Press **Re-check
-room counts** to fix.
-
-**4. Register the live webhook.**
-
-```bash
-cd backend
-node scripts/register-nestiz-webhook.js https://lemasmanagement.onrender.com
-```
-
-This issues a **new** secret and overwrites `NESTIZ_WEBHOOK_SECRET` in
-`backend/.env`. **Also put that value into the Render dashboard** — `.env` is
-not deployed, and without it every webhook is rejected with 401.
-
-**5. Switch the key.** Put the `nz_live_` key into `NESTIZ_API_KEY` in Render.
-Nothing else changes: the code is identical in both modes.
-
-Run `npm run nestiz:ping` to confirm which mode a key opens onto.
-
-**6. Re-sync under the live key.** Every stored id was created in test mode and
-means nothing to a live key, so the property and its listings have to be
-created again. Press **Send to Nestiz**; the panel shows an amber warning
-while the stored mode and the key's mode disagree. Then **Push prices**.
+Allow about an hour, and do it when someone can watch the inbox.
 
 ---
 
-## The switchover
+## 0. Before the day
 
-**7. Back up.** The dev database is a copy, not a backup of the live one.
-Take a snapshot in Atlas before anything writes to production.
+**Only the Bungalow goes live.** `nestizEnabled` defaults to `false`, so after
+the deploy nothing changes for staff anywhere until step 5. Leopard Eye and
+Victoria Hideout keep using the iCal sync and are not touched.
 
-**8. BACKFILL — do not skip this.**
+**Take a database backup.** Atlas → Cluster → Backup → take a snapshot. The
+dev database is a copy for testing, not a backup.
+
+**Know the numbers:**
+
+| | |
+|---|---|
+| Property | Lemas Holiday Bungalow |
+| Booking.com hotel id | `1747354` |
+| OTA rate | **USD 400** per night |
+| Max guests | 10 |
+| Production API | `https://lemasmanagement.onrender.com` |
+
+---
+
+## 1. Set the environment variables in Render
+
+Dashboard → the Lemas backend service → **Environment**.
+
+| Variable | Value | Notes |
+|---|---|---|
+| `NESTIZ_API_KEY` | your `nz_live_…` key | **New.** Never put this in the repo or on a laptop |
+| `NESTIZ_WEBHOOK_SECRET` | leave **empty** for now | **New.** Filled in at step 3, once Nestiz issues it |
+| `ICAL_SYNC_SECRET` | unchanged | Already set. Reused by `/api/nestiz/tick` |
+
+Nothing else changes. No new database, no new service.
+
+> The same code runs in both modes — only the key differs. `nz_test_` is the
+> sandbox, `nz_live_` is real. Nothing in the repo decides which.
+
+---
+
+## 2. Deploy
+
+Merge `feature/nestiz` into `main` and let Render build.
+
+**Expected in the deploy log:**
 
 ```
-POST /api/nestiz/properties/:id/backfill
+[nestiz] channel manager jobs started (poll + outbox every 5 min, window extension daily)
 ```
 
-Sends every current and future qualifying booking to Nestiz: direct bookings,
-walk-ins, maintenance blocks, and iCal imports from channels Nestiz does not
-yet manage. Idempotent — running it twice sends nothing the second time.
+**Expected in Lemas:** nothing different. No property is enabled yet, so both
+scheduled jobs return immediately without calling Nestiz, and the Nestiz panel
+on every property says *"Not connected to Nestiz."*
 
-Check the response: `queued` should match roughly what you expect, and
-`skipped` explains every booking that was not sent. Confirm the calendar shows
-those nights closed before going further:
+If anything about staff's day has changed at this point, stop and roll back.
+
+---
+
+## 3. Register the webhook
+
+The live key stays on Render. Log in to the **live site as an admin** and call:
 
 ```
-GET /api/nestiz/properties/:id/status
+POST https://lemasmanagement.onrender.com/api/nestiz/webhook/register
 ```
 
-**9. Activate the platform.** Only now, and from the **Connect a platform**
-block in the property's Nestiz panel - one block per room type, since a
-platform maps to a listing and a listing is one room type.
+It uses the server's own `NESTIZ_API_KEY`, registers
+`https://lemasmanagement.onrender.com/api/nestiz/webhook`, subscribes to all
+eight events, and returns:
 
-The panel shows five preflight checks and **keeps Activate disabled until all
-five pass**. They are not a formality: activating with an empty calendar sells
-nothing, and activating before step 8 sells rooms that are already occupied.
+```json
+{ "mode": "live", "endpoint": "https://…/api/nestiz/webhook",
+  "webhookId": "…", "secret": "whsec_…",
+  "next": "Set NESTIZ_WEBHOOK_SECRET to this value …" }
+```
+
+**Copy that `secret` into `NESTIZ_WEBHOOK_SECRET` in Render and redeploy.**
+
+Nestiz issues it **once** and it cannot be fetched again. It is not logged, not
+stored in the database and not written to any file — if you lose it, delete the
+webhook and register again.
+
+Confirm afterwards:
+
+```
+GET https://lemasmanagement.onrender.com/api/nestiz/webhook/status
+```
+
+`secretConfigured` must be `true` and `mode` must be `live`. Until the secret
+is set, every webhook is rejected with `401`, and Nestiz disables the endpoint
+after 100 consecutive failures.
+
+---
+
+## 4. Point the pinger at the Nestiz tick
+
+Whatever already calls
+
+```
+GET https://lemasmanagement.onrender.com/api/properties/sync-ical?secret=<ICAL_SYNC_SECRET>
+```
+
+add a second job, same schedule and the same secret:
+
+```
+GET https://lemasmanagement.onrender.com/api/nestiz/tick?secret=<ICAL_SYNC_SECRET>
+```
+
+Every 5 minutes. `GET` and `POST` both work, so any pinger can drive it.
+
+**Why it matters:** Render's instance sleeps when idle, and `node-cron` only
+fires while the process is awake. The in-process schedule is a convenience;
+the pinger is what makes inbound bookings reliable. While no property is
+enabled the tick answers `{"skipped": "no property has nestizEnabled set"}`,
+so it is safe to add before step 5.
+
+---
+
+## 5. Enable the Bungalow
+
+Lemas → **Lemas Holiday Bungalow** → Settings → **Nestiz channel manager** →
+turn the property on.
+
+The badge should read **LIVE** in red. If it says TEST, the key in Render is
+still the sandbox one.
+
+---
+
+## 6. Send the property to Nestiz
+
+Press **Send to Nestiz**.
+
+Creates the Nestiz property and one listing per room type. The panel shows the
+new ids.
+
+> `nestizType` (`guest_house`) and `nestizCurrency` (`USD`) are **immutable in
+> Nestiz once created**. Getting either wrong means deleting the property and
+> its room types and starting over. Check them before pressing.
+
+---
+
+## 7. Set the rate and push the calendar
+
+Type **400** into **USD / night**. Leave Min stay empty. Max guests should read
+**10**.
+
+Press **Push prices**.
+
+**Expected:** *"Pushed 366 night(s) across 1 room type(s)."* The Calendar
+column changes to *covered to* a date about a year ahead.
+
+> OTA rates are USD and set here. `Unit.pricePerNight` is LKR, internal, and is
+> never sent or converted — Lemas has no exchange rate anywhere.
+
+To change a price later, pressing Push prices again only sends nights not
+already covered. To overwrite nights already sent:
+
+```
+POST /api/nestiz/properties/6a5d9f9f80122ccfb3ebe9be/push-calendar
+{ "full": true }
+```
+
+---
+
+## 8. Push the existing bookings — do not skip this
+
+Press **Push existing bookings**.
+
+**Expected:** *"Considered N: sent N, already known 0."* N is the Bungalow's
+current and future stays. Past and cancelled ones are not considered.
+
+Press it a second time: *"sent 0, already known N."* It is safe to run twice.
+
+**Check before going further.** Open
+
+```
+GET /api/nestiz/properties/6a5d9f9f80122ccfb3ebe9be/status
+```
+
+`outbox.pending` and `outbox.failed` must both be `0`.
+
+**This is the step that prevents double bookings.** Activating with the
+calendar open and Lemas's reservations unknown to Nestiz means the first hours
+sell occupied rooms.
+
+---
+
+## 9. Approve Channex.io in the Booking.com extranet
+
+Booking.com extranet → **Account → Connectivity provider** → search
+**Channex.io** → request the connection.
+
+Approval can take a few minutes, and is sometimes instant.
+
+> ⚠️ **This step alone takes availability away from you.** The moment a
+> connectivity provider is authorised, Booking.com stops accepting your manual
+> calendar and its iCal import, and hands control to the provider. If you stop
+> here, Booking.com shows **nothing for sale** — which is exactly what happened
+> in December 2026. Carry straight on to steps 10 and 11.
+
+---
+
+## 10. Connect Booking.com
+
+In **Connect a platform** under the room type:
+
+1. **Platform** — Booking.com.
+2. **Booking.com property id** — `1747354`.
+3. **Connect** → status becomes `authorized`.
+4. **Load rooms** → the rooms and rates Booking.com offers. Each row shows
+   whether it prices **per room** or **per guest**, its occupancies, the
+   currency, whether it is read-only, and exactly what Lemas would send.
+5. Check the five **preflight** lines. All five must be green; **Activate**
+   stays disabled otherwise.
 
 | Check | Why |
 |---|---|
 | Property and listing exist in this mode | A sandbox id means nothing to a live key |
 | A USD rate is set | Nestiz will not sell a night with no price; activation fails `409 no_rates` |
-| Calendar pushed >= 365 days | A calendar that stops in three weeks sells nothing beyond it |
-| Existing bookings sent, queue empty | This is step 8. Skipping it oversells |
-| A webhook is registered for this mode | Otherwise reservations only arrive on the 5-minute poll |
-
-The flow in the panel:
-
-1. **Platform** - pick it. The panel reads `GET /platforms`, so it knows how
-   each one authenticates: Booking.com, Expedia, Agoda and Trip.com by
-   *property id*; Airbnb by *OAuth*; Vrbo by *account*. Any credentials a
-   platform asks for appear as fields automatically.
-2. **Property id** - the platform's own id for the property. The Bungalow is
-   `1747354` on Booking.com. The panel reminds you that the owner must already
-   have accepted **Channex.io** as the connectivity provider in the extranet.
-   Airbnb has no id: pressing Connect opens Airbnb for the owner to approve and
-   returns them to this page.
-3. **Load rooms** - `GET .../options`. Each row shows the room and rate title,
-   whether the platform prices **per room** or **per guest**, its occupancies,
-   the currency, whether it is read-only, and any linked rates. Read-only
-   options cannot be selected.
-4. **Activate**.
+| Calendar pushed ≥ 365 days | A calendar that stops short sells nothing beyond it |
+| Existing bookings sent, queue empty | Step 8. Skipping it oversells |
+| A webhook is registered for this mode | Step 3 |
 
 ### Per-guest rates
 
-Booking.com prices the Bungalow **per guest, up to 10**. Nestiz sends one rate
-per night, so "per guest" has to be resolved before going live, and the panel
-shows exactly what will be sent.
+Booking.com prices the Bungalow **per guest, up to 10**, and Nestiz sends one
+rate per night — so this has to be resolved before going live.
 
-Lemas prices whole units - a bungalow at $400 is $400 whether two people stay
-or eight - so Lemas sends `guests_included = max_guests` and
-`extra_guest_fee = 0`. That means **$400 per night for any number of guests up
-to 10**.
-
-Left at the platform's default, Booking.com would read $400 as the *one-guest*
-price and quote **$4,000** for ten. The option row states this in words before
-you choose, and the chosen terms are written to the listing immediately before
-activation.
-
-To price per head instead, pass `guestsIncluded` and `extraGuestFee` on the
-activate call; the panel then shows the resulting quote for a full room.
-
-### If activation is refused
-
-Errors carry Nestiz's own code and request id, both shown in the panel:
-
-| Error | What it means |
-|---|---|
-| `409 no_rates` | No calendar. Steps 1 and 6 |
-| `409 already_connected` | This listing is already connected - disconnect first, or just map it |
-| `409 conflict` on a room | Another room type is already mapped to that platform room; two cannot share one |
-| `422` / `502 platform_refused` | The platform rejected it; `details` says why |
-| `409 not_authorized_yet` | The connectivity provider has not been accepted in the extranet yet, or is still propagating |
-
-Quote the **Nestiz-Request-Id** when asking Nestiz support about any of them.
-
-**10. Import what the platform already holds.**
-
-```
-POST /listings/{id}/channels/booking/import_bookings
-```
-
-Backfills reservations already sitting on Booking.com. These arrive through the
-normal inbound path, and the **go-live merge** attaches each one to the booking
-Lemas already has from iCal instead of creating a duplicate. Matching is on
-property plus exact dates; where two bookings match the same dates it is
-reported for manual review rather than guessed at, so watch for
-`needs-review` in the log.
-
-**11. iCal for that channel switches itself off.** Once a channel reads
-`connected` for any room type of the property, Lemas stops importing that
-channel's iCal feed for it automatically - `channelSync` and `icalSync` both
-check `isChannelManagedByNestiz` and skip. Two importers would create the same
-stay twice, and two writers on one calendar flap against each other.
-
-Outbound stops too: an iCal-imported reservation for a connected channel is no
-longer pushed up, because Nestiz hears it from the platform directly.
-
-You still have to remove the Lemas **export** feed pointed at that platform, in
-the property's Sync calendars settings. Booking.com drops its own iCal when a
-connectivity provider takes over; the others do not.
-
-**12. Watch for an hour.** The panel has **Pause**, **Resume**, **Resync** and
-**Disconnect** per channel.
-
-- **Pause** is the first move if a platform suddenly shows nothing for sale. It
-  stops Nestiz pushing but keeps the mapping. **Resume** resends the whole
-  calendar.
-- **Resync** resends the full calendar after a rejected update - a `200` from
-  Nestiz only means *Nestiz* saved it; the platform can reject it afterwards,
-  and it rejects the whole update, prices included.
-- **Disconnect** drops the mapping and hands the channel back to Lemas's own
-  iCal import. Prefer Pause.
-
-The webhook is subscribed to `channel.updated`, `channel.warning`,
-`channel.rate_error`, `channel.listing_disconnected` and `booking.unmapped`.
-These are opt-in - Nestiz does not send them unless asked - and each is a way
-for a channel to stop working without anything obviously breaking. They are
-recorded against the room type and pushed to staff.
-
-- `GET /api/nestiz/properties/:id/status` — `outbox.pending` should settle to 0
-  and `outbox.failed` stay at 0
-- `node scripts/register-nestiz-webhook.js --list` — the last deliveries, with
-  HTTP codes
-- Any booking with `needsAttention` set: a possible overbooking that needs a
-  human
-- The **LKR missing** badge on the income page: inbound OTA bookings arrive with
-  a USD amount and no LKR one, because Lemas has no exchange rate anywhere.
-  Staff record what was actually received.
+Lemas prices whole units, so it sends `guests_included = 10` and
+`extra_guest_fee = 0`: **$400 per night for any number of guests up to 10**.
+Left at Booking.com's default, $400 would be read as the *one-guest* price and
+a party of ten quoted **$4,000**. The option row says this in words and shows
+the exact payload before you choose.
 
 ---
 
-## If it goes wrong
+## 11. Activate
 
-**Availability has disappeared from the platform.** Almost certainly the
-calendar has no rates, or the listing's `units` is 0. Check
-`GET /listings/{id}/calendar`. This is what happened in December 2026 when the
-connectivity provider was authorised with nothing behind it — the grant alone
-hands availability control over, and an empty calendar reads as zero rooms.
+Choose the room that matches the Bungalow and press **Activate**.
 
-**Pause rather than disconnect:**
+**Expected:** status `connected`, with the mapped room's title beside it.
+
+Then pull in what Booking.com already holds:
 
 ```
-POST /listings/{id}/channels/booking/pause
-POST /listings/{id}/channels/booking/resume
+POST /listings/{listingId}/channels/booking/import_bookings
 ```
 
-Pausing stops Nestiz pushing; disconnecting loses the mapping.
-
-**Full rollback.** Set `nestizEnabled` to false for the property. Every
-outbound hook and the calendar jobs go quiet immediately. Then re-add the iCal
-links in the extranet and in Lemas. Inbound stops too, so reservations made on
-the platform in the meantime have to be entered by hand — check the extranet
-against Lemas before declaring it done.
+Those arrive through the normal inbound path, and the **go-live merge**
+attaches each to the booking Lemas already has from iCal instead of creating a
+duplicate. Matching is on property plus exact dates; where two bookings match
+the same dates it is reported rather than guessed at — **watch for
+`needs-review` in the log** and resolve those by hand.
 
 ---
 
-## Only one property at a time
+## 12. Checks
 
-`nestizEnabled` is per property. Lemas Holiday Bungalow goes first because it
-is a single unit, so binary availability is the correct model for it. Victoria
-Hideout needs this because iCal cannot express "3 of 8 rooms sold" at all.
-Leopard Eye works on iCal today and has no reason to move until the other two
-are proven.
+**On Booking.com** (extranet → Rates & Availability → Calendar):
 
-Victoria Hideout also appears on Booking.com as **two** properties
-(`17728717` and `17728385`), which the current one-Lemas-property-to-one-Nestiz-property
-mapping does not handle. That needs doing before it can go live.
+- [ ] The next 30 nights show **US$400**
+- [ ] Nights with a Lemas booking show **0 rooms available**
+- [ ] Free nights show **1 room available**
+- [ ] The calendar is populated roughly a year out
+
+**Test that a booking arrives.** The honest test is a real reservation, but a
+cheap check is to close a night from Lemas and watch Booking.com follow:
+
+1. In Lemas, add a booking for a free night (guest name "Test — delete me")
+2. Within a minute, Booking.com shows that night as unavailable
+3. Delete it in Lemas — it becomes a **cancellation**, not a deletion
+4. Booking.com reopens the night
+
+**In Lemas:**
+
+- [ ] `GET /api/nestiz/properties/6a5d9f9f80122ccfb3ebe9be/status` → `outbox.pending` 0, `outbox.failed` 0
+- [ ] `GET /api/nestiz/webhook/status` → recent deliveries all `2xx`
+- [ ] No booking marked **needs attention**
+- [ ] The **LKR missing** badge appears on inbound OTA bookings — expected, staff fill it in
+
+---
+
+## 13. Switch off the old iCal links
+
+**Inbound stops by itself.** Once Booking.com reads `connected`, Lemas stops
+importing its iCal feed for that property automatically. Within 15 minutes the
+log shows:
+
+```
+[iCal Sync] Lemas Holiday Bungalow: skipped - Nestiz manages Booking.com for it
+```
+
+**Outbound you must remove.** In the Bungalow's **Sync calendars** settings,
+remove the Lemas export feed pointed at Booking.com. Booking.com drops its own
+iCal when a provider takes over, but the export link is ours and keeps
+publishing.
+
+Leave Airbnb, Expedia and Agoda exactly as they are. They are still on iCal,
+and Lemas still pushes their reservations up to Nestiz so Booking.com does not
+sell those nights.
+
+---
+
+# Rollback
+
+Pick the smallest step that fixes the problem.
+
+### Booking.com shows nothing for sale
+
+Almost always an empty calendar or `units: 0`. Check
+`GET /listings/{id}/calendar`. Fix the rate, press **Push prices**, then
+**Resync** in the channel row.
+
+### A rate or availability update was rejected
+
+A `200` from Nestiz only means *Nestiz* saved it — the platform can reject it
+afterwards, and it rejects the whole update including prices. Press **Resync**
+(once a minute). `channel.rate_error` alerts fire for this.
+
+### Something is wrong and you need it to stop now
+
+Press **Pause** in the channel row. Nestiz stops pushing and keeps the mapping;
+**Resume** resends the whole calendar. This is reversible and is the right
+first move.
+
+### Full rollback to iCal
+
+1. **Pause** the channel, or **Disconnect** it to drop the mapping.
+2. Turn **`nestizEnabled` off** for the property. Every outbound hook, both
+   scheduled jobs and the tick go quiet immediately.
+3. In the Booking.com extranet, **remove Channex.io** as connectivity provider.
+   Availability control comes back to you — but check the calendar: rooms-to-sell
+   may be sitting at 0 and need re-entering by hand.
+4. Re-add the Booking.com iCal import link in Lemas, and the export link in
+   Sync calendars.
+5. **Inbound stopped while you were on Nestiz.** Any reservation Booking.com
+   took during the rollback window will not be in Lemas. Compare the extranet
+   against Lemas for the affected dates and enter anything missing before
+   declaring it done.
+
+### If a booking was lost or duplicated
+
+`GET /api/nestiz/properties/:id/status` shows the queue and its last error.
+Bookings carrying `needsAttention` are ones that arrived when no room was free
+— they were saved deliberately rather than dropped, and need a human.
+
+Nothing deletes a booking that Nestiz holds: `DELETE` is a soft cancel, because
+`nestizBookingId` is the only handle for releasing those nights.
+
+---
+
+# Afterwards
+
+**Victoria Hideout is the property that actually needs this** — iCal cannot
+express "3 of 8 rooms sold" at all. Two things must be solved first:
+
+- Its units have **no `pricePerNight`**, so there is no rate to push.
+- It appears on Booking.com as **two** properties (`17728717` and `17728385`),
+  which the current one-Lemas-property-to-one-Nestiz-property mapping does not
+  handle.
+
+**Leopard Eye works on iCal today** and has no reason to move until the other
+two are proven.

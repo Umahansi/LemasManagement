@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import mongoose from 'mongoose';
 import NestizRoomType from './NestizRoomType';
+import Property from '../properties/property';
 import { NestizError, nestizClientFromEnv } from './nestizClient';
 import {
     NestizSyncError, enqueueCalendarPush, extendCalendarWindows, getNestizStatus,
@@ -21,7 +22,7 @@ const router = Router();
  * pinger has no user session - the shared secret is what protects it, exactly
  * as it does for the existing iCal sync tick. Everything below it is admin-only.
  */
-router.post('/tick', async (req: Request, res: Response) => {
+const tickHandler = async (req: Request, res: Response) => {
     const expectedSecret = process.env.ICAL_SYNC_SECRET;
     const provided = req.query.secret ?? req.get('X-Sync-Secret');
     if (!expectedSecret || provided !== expectedSecret) {
@@ -29,6 +30,15 @@ router.post('/tick', async (req: Request, res: Response) => {
         return;
     }
     try {
+        // With no property switched on there is nothing to poll for and
+        // nothing to push, so the tick must not reach Nestiz at all. This is
+        // what makes deploying the integration a genuine no-op until someone
+        // enables a property deliberately.
+        if (await Property.countDocuments({ nestizEnabled: true }) === 0) {
+            res.json({ skipped: 'no property has nestizEnabled set' });
+            return;
+        }
+
         const client = nestizClientFromEnv();
         // Extend first, then drain: a window extended this tick goes out in
         // the same tick rather than waiting for the next one.
@@ -42,7 +52,13 @@ router.post('/tick', async (req: Request, res: Response) => {
     } catch (error) {
         res.status(500).json({ message: (error as Error).message });
     }
-});
+};
+
+// Both verbs on purpose. The external pinger that already drives
+// GET /api/properties/sync-ical can only issue GETs, and needing a POST here
+// would mean running a second kind of scheduler for no reason.
+router.get('/tick', tickHandler);
+router.post('/tick', tickHandler);
 
 router.use(authenticate, requireAdmin);
 
@@ -507,6 +523,94 @@ router.delete('/room-types/:id/channels/:channel', async (req: Request, res: Res
         // iCal import for this channel becomes the authority again.
         await NestizRoomType.updateOne({ _id: roomType._id }, { $pull: { channels: { channel } } });
         res.json({ disconnected: channel });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/webhook/register:
+ *  post:
+ *    summary: Register this deployment's webhook with Nestiz using the server's own API key, and return the signing secret ONCE.
+ *    description: Exists so a live key never has to be copied onto a laptop or into the repository. The key stays in the server's environment; an authenticated admin sees only the resulting whsec_ secret, once, over HTTPS, and then sets it as NESTIZ_WEBHOOK_SECRET in the host environment.
+ */
+router.post('/webhook/register', async (req: Request, res: Response) => {
+    try {
+        const client = nestizClientFromEnv();
+        const ping = await client.ping();
+
+        // Defaults to this deployment's own address rather than trusting the
+        // caller: a webhook pointed elsewhere would quietly send this
+        // property's reservations, with guest details, to a third party.
+        const provided = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+        const base = provided || `${req.protocol}://${req.get('host')}`;
+        if (!base.startsWith('https://')) {
+            res.status(400).json({ message: `The webhook URL must be https. Got "${base}".` });
+            return;
+        }
+        const endpoint = `${base.replace(/\/+$/, '')}/api/nestiz/webhook`;
+
+        // Nestiz allows five endpoints per mode, and a stale one collects
+        // failed deliveries until it is disabled after 100 of them.
+        const existing = await client.listWebhooks();
+        const removed: string[] = [];
+        if (req.body?.keepOld !== true) {
+            for (const hook of existing.data ?? []) {
+                await client.deleteWebhook(hook.id);
+                removed.push(hook.url);
+            }
+        }
+
+        const created = await client.createWebhook(endpoint, [
+            'booking.created', 'booking.updated', 'booking.cancelled',
+            'channel.updated', 'channel.warning', 'channel.rate_error',
+            'channel.listing_disconnected', 'booking.unmapped',
+        ]);
+
+        // Nestiz returns the secret once and never again. It is handed back
+        // here and deliberately NOT logged, NOT written to the database and
+        // NOT written to any file - the only place it belongs is the host's
+        // environment.
+        res.json({
+            mode: ping.mode,
+            endpoint,
+            webhookId: created.id,
+            events: created.events,
+            removed,
+            secret: created.secret ?? null,
+            next: created.secret
+                ? 'Set NESTIZ_WEBHOOK_SECRET to this value in the host environment and redeploy. It cannot be retrieved again.'
+                : 'Nestiz returned no secret - delete this webhook and register again, or signatures can never be verified.',
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/webhook/status:
+ *  get:
+ *    summary: Which webhooks Nestiz holds for this key, their recent deliveries, and whether this server has a signing secret configured.
+ */
+router.get('/webhook/status', async (_req: Request, res: Response) => {
+    try {
+        const client = nestizClientFromEnv();
+        const hooks = await client.listWebhooks();
+        const detail = [];
+        for (const hook of hooks.data ?? []) {
+            const deliveries = await client.webhookDeliveries(hook.id).catch(() => undefined);
+            detail.push({
+                id: hook.id,
+                url: hook.url,
+                enabled: hook.enabled !== false,
+                events: hook.events,
+                recentDeliveries: ((deliveries as { data?: unknown[] } | undefined)?.data ?? []).slice(0, 10),
+            });
+        }
+        res.json({
+            mode: (await client.ping()).mode,
+            // Only whether one is set - never the value.
+            secretConfigured: Boolean(process.env.NESTIZ_WEBHOOK_SECRET),
+            webhooks: detail,
+        });
     } catch (error) { fail(error, res); }
 });
 

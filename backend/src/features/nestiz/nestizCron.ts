@@ -3,6 +3,7 @@ import { extendCalendarWindows, reconcileUnitCounts } from './nestizSync';
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { nestizClientFromEnv } from './nestizClient';
+import Property from '../properties/property';
 
 // Two schedules, for two different jobs.
 //
@@ -17,6 +18,23 @@ import { nestizClientFromEnv } from './nestizClient';
 // cron is the convenience, not the guarantee.
 
 let running = false;
+
+/**
+ * Whether any property is switched on.
+ *
+ * Checked before every tick so that deploying this integration changes
+ * nothing until someone enables a property deliberately: no calls to Nestiz,
+ * no writes, nothing in the log. One indexed count against Mongo is a cheap
+ * price for that guarantee, and it also means a key left configured on a
+ * staging box does not quietly poll a live account.
+ */
+async function anyPropertyEnabled(): Promise<boolean> {
+    try {
+        return await Property.countDocuments({ nestizEnabled: true }) > 0;
+    } catch {
+        return false;
+    }
+}
 
 async function tick(label: string, work: () => Promise<unknown>): Promise<void> {
     if (running) {
@@ -47,6 +65,7 @@ export function startNestizCrons(): void {
     // lost to a deploy, a cold start or a handler that threw after replying.
     cron.schedule('*/5 * * * *', () => {
         void tick('poll+outbox', async () => {
+            if (!await anyPropertyEnabled()) return;
             const client = nestizClientFromEnv();
             await pollNestizBookings(client);
             const result = await runNestizOutbox(client);
@@ -61,6 +80,7 @@ export function startNestizCrons(): void {
     // rather than during it.
     cron.schedule('40 21 * * *', () => {
         void tick('daily', async () => {
+            if (!await anyPropertyEnabled()) return;
             const extended = await extendCalendarWindows();
             const reconciled = await reconcileUnitCounts();
             if (extended.length || reconciled.length) {
