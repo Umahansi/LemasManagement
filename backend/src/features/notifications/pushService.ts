@@ -2,6 +2,8 @@ import webpush from "web-push";
 import PushSubscription from "./PushSubscription";
 import PushDeliveryReceipt from "./PushDeliveryReceipt";
 import User from "../auth/User";
+import AllowedEmail from "../auth/AllowedEmail";
+import { DEFAULT_CLIENT_MODULES, type ClientModule } from "../auth/clientModules";
 
 type PushSubscriptionDoc = Awaited<ReturnType<typeof PushSubscription.find>>[number];
 
@@ -102,4 +104,53 @@ export async function sendPushToAllUsers(payload: PushPayload): Promise<void> {
         userId: { $in: staff.map((u) => u._id) },
     });
     await Promise.all(subs.map((sub) => sendToSubscription(sub, payload)));
+}
+
+/**
+ * The owners of one property, and nobody else.
+ *
+ * The counterpart to sendPushToAllUsers rather than a relaxation of it. That
+ * one names guests across every property and must never reach an owner; this
+ * one carries a single property's news to the people who own it. Keeping them
+ * apart means neither can quietly grow into the other.
+ *
+ * `build` is given that owner's portal modules and returns what to send them,
+ * or null to send nothing - because what an owner may be told, and where the
+ * notification can land, both depend on the sections they hold. See
+ * ownerNotifications.ts.
+ *
+ * Three things decide whether an owner hears about their own property, and
+ * all three are read now rather than trusted from anything stored earlier:
+ *
+ *   - the property is still on their account (User.propertyIds),
+ *   - their access has not been revoked (the AllowedEmail entry still
+ *     exists - removing it is how revocation works), and
+ *   - they still hold a section the notification could land in.
+ *
+ * The middle one is the one worth stating. resolveOwnerScope re-reads it on
+ * every request precisely because a stale token must not outlive someone's
+ * access; a push subscription outlives a token by a long way, so a revoked
+ * owner whose phone is still subscribed would keep hearing about a property
+ * they can no longer open. Checked here, they stop hearing immediately.
+ */
+export async function sendPushToPropertyOwners(
+    propertyId: unknown,
+    build: (modules: ClientModule[]) => PushPayload | null
+): Promise<void> {
+    if (!isConfigured || !propertyId) return;
+
+    const owners = await User.find({ role: "owner", propertyIds: propertyId }).select("_id email");
+    if (owners.length === 0) return;
+
+    await Promise.all(owners.map(async (owner) => {
+        const entry = await AllowedEmail.findOne({ email: owner.email }).select("modules");
+        if (!entry) return;                       // access revoked
+        const modules = (entry.modules as ClientModule[] | undefined) ?? [...DEFAULT_CLIENT_MODULES];
+
+        const payload = build(modules);
+        if (!payload) return;                     // nothing this owner may be told
+
+        const subs = await PushSubscription.find({ userId: owner._id, invalidatedAt: null });
+        await Promise.all(subs.map((sub) => sendToSubscription(sub, payload)));
+    }));
 }

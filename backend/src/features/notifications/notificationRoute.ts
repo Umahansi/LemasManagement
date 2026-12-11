@@ -60,7 +60,11 @@ router.get("/vapid-public-key", (_req: Request, res: Response) => {
     res.json({ publicKey: process.env.VAPID_PUBLIC_KEY });
 });
 
-router.use(authenticate, requireStaff);
+// Registering THIS browser for notifications is the one thing on this router
+// that is not staff-only: it writes nothing but the caller's own
+// subscription, keyed to the id in their own token, and reads nothing at
+// all. Property owners need it for the same reason staff do.
+router.use(authenticate);
 
 /**
  * @swagger
@@ -158,6 +162,15 @@ router.post("/unsubscribe", async (req: Request, res: Response) => {
     await PushSubscription.deleteOne({ endpoint, userId: req.user!.id });
     res.json({ message: "Unsubscribed" });
 });
+
+/**
+ * Everything below reads push history, which spans users. Kept behind the
+ * same whole-router gate the rest of the staff API uses, and kept BELOW the
+ * two routes above rather than listed per route: a reader added here later
+ * is staff-only without anyone having to remember, which is the property
+ * worth having.
+ */
+router.use(requireStaff);
 
 /**
  * @swagger

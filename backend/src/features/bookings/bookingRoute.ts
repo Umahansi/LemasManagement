@@ -5,7 +5,8 @@ import Property from "../properties/property"
 import Guest from "../guests/Guest"
 import { isUnitAvailable } from "../properties/availability"
 import { authenticate, requireStaff } from "../auth/auth"
-import { sendPushToAllUsers } from "../notifications/pushService"
+import { sendPushToAllUsers, sendPushToPropertyOwners } from "../notifications/pushService"
+import { ownerBookingArrived, ownerBookingCancelled } from "../notifications/ownerNotifications"
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
 import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 
@@ -180,6 +181,16 @@ router.post('/', async (req: Request, res: Response) => {
                 body: `${guestName} — ${new Date(checkIn).toDateString()} to ${new Date(checkOut).toDateString()}`,
                 url: `/bookings/${newBooking._id}/edit`,
             });
+            // The owners of this one property, told separately and in their
+            // own words - the staff line above links to an edit page a
+            // client cannot open.
+            sendPushToPropertyOwners(propertyId, (modules) => ownerBookingArrived({
+                propertyId: String(propertyId),
+                propertyTitle: property?.title ?? "Your property",
+                guestName,
+                checkIn: new Date(checkIn),
+                checkOut: new Date(checkOut),
+            }, modules));
         }).catch((err) => console.error("[push] send failed", err));
 
         res.status(201).json(newBooking);
@@ -330,6 +341,14 @@ router.post('/group', async (req: Request, res: Response) => {
                 body: `${guestName} — ${units.length} units, ${checkInDate.toDateString()} to ${checkOutDate.toDateString()}`,
                 url: `/bookings/${createdBookings[0]!._id}/edit`,
             });
+            sendPushToPropertyOwners(propertyId, (modules) => ownerBookingArrived({
+                propertyId: String(propertyId),
+                propertyTitle: property?.title ?? "Your property",
+                guestName,
+                checkIn: checkInDate,
+                checkOut: checkOutDate,
+                units: units.length,
+            }, modules));
         }).catch((err) => console.error("[push] send failed", err));
 
         // One Nestiz booking per room. Queued rather than pushed inline: the
@@ -803,6 +822,26 @@ router.delete('/:id', async (req: Request, res: Response) => {
             return;
         }
 
+        // Captured before either branch runs: the hard-delete path below
+        // leaves nothing to describe afterwards.
+        const cancelled = {
+            propertyId: booking.propertyId,
+            guestName: booking.guestName ?? 'A guest',
+            checkIn: booking.checkIn,
+            checkOut: booking.checkOut,
+        };
+        const tellTheOwners = () => {
+            Property.findById(cancelled.propertyId).then((property) => {
+                sendPushToPropertyOwners(cancelled.propertyId, (modules) => ownerBookingCancelled({
+                    propertyId: String(cancelled.propertyId),
+                    propertyTitle: property?.title ?? 'Your property',
+                    guestName: cancelled.guestName,
+                    checkIn: new Date(cancelled.checkIn),
+                    checkOut: new Date(cancelled.checkOut),
+                }, modules));
+            }).catch((err) => console.error('[push] send failed', err));
+        };
+
         // A booking Nestiz holds CANNOT be hard-deleted: nestizBookingId is
         // the only handle for releasing those nights, and losing it would
         // leave the room closed on every platform with nothing left to
@@ -813,6 +852,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
             booking.cancelledAt = new Date();
             await booking.save();
             const outcome = await onBookingCancelled(booking);
+            tellTheOwners();
             res.json({ message: 'Booking cancelled', cancelled: true, nestiz: outcome });
             return;
         }
@@ -820,6 +860,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
         // Never sent to Nestiz, so there is nothing to release and the old
         // behaviour is preserved.
         await Booking.findByIdAndDelete(req.params.id);
+        tellTheOwners();
         res.json({ message: 'Booking deleted successfully' });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting booking' });

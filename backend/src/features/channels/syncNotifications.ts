@@ -1,4 +1,5 @@
-import { sendPushToAllUsers } from '../notifications/pushService'
+import { sendPushToAllUsers, sendPushToPropertyOwners } from '../notifications/pushService'
+import { ownerSyncChanged } from '../notifications/ownerNotifications'
 
 type NewStay = { bookingId: unknown; checkIn: Date; checkOut: Date }
 
@@ -39,4 +40,13 @@ export function notifySyncChanges(opts: {
     sendPushToAllUsers({ title: propertyTitle, body: `${siteLabel}: ${parts.join(' · ')}`, url }).catch((err) =>
         console.error('[push] send failed', err)
     )
+
+    // The owners hear the same news without the plumbing: how their calendar
+    // moved, not which channel carried it.
+    sendPushToPropertyOwners(propertyId, (modules) => ownerSyncChanged({
+        propertyId: String(propertyId),
+        propertyTitle,
+        created: created.length,
+        cancelled,
+    }, modules)).catch((err) => console.error('[push] send failed', err))
 }

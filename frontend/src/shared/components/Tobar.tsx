@@ -22,7 +22,7 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
 
     const location = useLocation()
     const navigate = useNavigate()
-    const { user, logout, isClient } = useAuth()
+    const { user, logout } = useAuth()
     const { theme, toggleTheme } = useTheme()
     const [menuOpen, setMenuOpen] = useState(false)
 
@@ -57,8 +57,12 @@ function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }){
             </div>
             <div className='flex shrink-0 items-center gap-1'>
                 <PropertySwitcher />
-                {/* Booking alerts are for the team only. */}
-                {!isClient && <NotificationBell />}
+                {/* Staff hear about every property; an owner hears about
+                    theirs, in their own words and linking somewhere they can
+                    open. Which of the two a device gets is decided on the
+                    server by role - see sendPushToPropertyOwners - so the
+                    bell itself is the same control for everyone. */}
+                <NotificationBell />
                 <button
                     type="button"
                     onClick={toggleTheme}
