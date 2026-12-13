@@ -20,10 +20,13 @@ export type RateRangeLike = {
     to: string
     rateUSD: number
     minStay?: number | null
+    /** Shut for these nights. The price still rides along, so reopening
+     *  restores what they were closed at rather than the standard rate. */
+    closed?: boolean | null
     label?: string | null
 }
 
-export type Night = { rate: number; minStay?: number }
+export type Night = { rate: number; minStay?: number; closed?: boolean }
 
 export const iso = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -61,7 +64,11 @@ export function expand(ranges: RateRangeLike[]): Map<string, Night> {
     for (const r of ranges) {
         if (!r.from || !r.to) continue
         for (const day of daysBetween(r.from, r.to)) {
-            map.set(day, r.minStay ? { rate: r.rateUSD, minStay: r.minStay } : { rate: r.rateUSD })
+            map.set(day, {
+                rate: r.rateUSD,
+                ...(r.minStay ? { minStay: r.minStay } : {}),
+                ...(r.closed ? { closed: true } : {}),
+            })
         }
     }
     return map
@@ -88,7 +95,9 @@ export function collapse(
         if (!open) return
         out.push({
             from: open.from, to: open.to, rateUSD: open.night.rate,
-            minStay: open.night.minStay ?? null, label: null,
+            minStay: open.night.minStay ?? null,
+            closed: open.night.closed === true,
+            label: null,
         })
         open = null
     }
@@ -96,11 +105,16 @@ export function collapse(
     for (const day of keys) {
         const night = nights.get(day)
         if (!night) continue
-        if (base != null && night.rate === base && night.minStay === baseMinStay) { flush(); continue }
+        // A closed night is an exception whatever it costs, so it survives
+        // the drop that open nights at the standard rate do not.
+        if (base != null && night.rate === base && night.minStay === baseMinStay && night.closed !== true) {
+            flush(); continue
+        }
         if (open !== null
             && iso(addDays(fromIso(open.to), 1)) === day
             && open.night.rate === night.rate
-            && open.night.minStay === night.minStay) {
+            && open.night.minStay === night.minStay
+            && open.night.closed === night.closed) {
             open.to = day
         } else {
             flush()

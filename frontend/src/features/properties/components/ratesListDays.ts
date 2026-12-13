@@ -113,14 +113,23 @@ export function bookedPerNight(
     return counts
 }
 
+/**
+ * What a night is, for the status bar.
+ *
+ * `closed` is a decision someone made; `soldout` is what the bookings did. A
+ * night can be both, and when it is, the decision is the thing worth showing:
+ * reopening it is a button away, un-booking it is not.
+ */
+export type DayStatus = 'closed' | 'soldout' | 'open'
+
 /** Consecutive runs of the same status, for the bar that spans them. */
-export function statusRuns(soldOut: boolean[]): { from: number; to: number; soldOut: boolean }[] {
-    const runs: { from: number; to: number; soldOut: boolean }[] = []
-    for (let i = 0; i < soldOut.length; i += 1) {
-        const value = soldOut[i] ?? false
+export function statusRuns(status: DayStatus[]): { from: number; to: number; status: DayStatus }[] {
+    const runs: { from: number; to: number; status: DayStatus }[] = []
+    for (let i = 0; i < status.length; i += 1) {
+        const value = status[i] ?? 'open'
         const last = runs[runs.length - 1]
-        if (last && last.soldOut === value) last.to = i
-        else runs.push({ from: i, to: i, soldOut: value })
+        if (last && last.status === value) last.to = i
+        else runs.push({ from: i, to: i, status: value })
     }
     return runs
 }

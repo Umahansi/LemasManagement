@@ -90,6 +90,11 @@ const nestizRoomType = new mongoose.Schema({
             to: { type: Date, required: true },
             rateUSD: { type: Number, required: true },
             minStay: { type: Number },
+            // Shut for these nights. The rate is still stored and still sent:
+            // Nestiz carries price and availability on the same range, and
+            // reopening should give back the price the nights were closed at
+            // rather than quietly reverting to the standard one.
+            closed: { type: Boolean },
             label: { type: String },
         }, { _id: false })],
         default: undefined,

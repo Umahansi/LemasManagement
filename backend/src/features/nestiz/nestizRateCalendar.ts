@@ -26,6 +26,12 @@ export type RateOverride = {
     to: Date;
     rateUSD: number;
     minStay?: number | null;
+    /**
+     * Shut for the dates it covers. The rate still travels with it, so
+     * reopening the nights restores the price they were closed at rather
+     * than silently falling back to the standard one.
+     */
+    closed?: boolean | null;
     label?: string | null;
 };
 
@@ -52,17 +58,19 @@ export function rateForNight(
     night: Date,
     base: number,
     overrides: RateOverride[]
-): { rate: number; minStay?: number } {
+): { rate: number; closed: boolean; minStay?: number } {
     const t = atMidnightUtc(night).getTime();
     let rate = base;
+    let closed = false;
     let minStay: number | undefined;
     for (const o of overrides) {
         if (t >= atMidnightUtc(o.from).getTime() && t <= atMidnightUtc(o.to).getTime()) {
             rate = o.rateUSD;
+            closed = o.closed === true;
             minStay = typeof o.minStay === 'number' && o.minStay > 0 ? o.minStay : undefined;
         }
     }
-    return minStay === undefined ? { rate } : { rate, minStay };
+    return minStay === undefined ? { rate, closed } : { rate, closed, minStay };
 }
 
 /**
@@ -88,11 +96,11 @@ export function resolveRateCalendar(
     }
 
     const out: ResolvedRange[] = [];
-    let open: { from: Date; to: Date; rate: number; minStay?: number } | undefined;
+    let open: { from: Date; to: Date; rate: number; closed: boolean; minStay?: number } | undefined;
 
     for (let i = 0; i < nights; i++) {
         const night = new Date(start.getTime() + i * MS_PER_DAY);
-        const { rate, minStay } = rateForNight(night, base ?? 0, overrides);
+        const { rate, closed, minStay } = rateForNight(night, base ?? 0, overrides);
 
         if (!(rate > 0)) {
             // No price means not for sale. Close the run and leave the night
@@ -103,6 +111,7 @@ export function resolveRateCalendar(
 
         const sameAsOpen = open
             && open.rate === rate
+            && open.closed === closed
             && open.minStay === minStay
             && Math.round((night.getTime() - open.to.getTime()) / MS_PER_DAY) === 1;
 
@@ -110,7 +119,9 @@ export function resolveRateCalendar(
             open!.to = night;
         } else {
             if (open) out.push(finish(open));
-            open = minStay === undefined ? { from: night, to: night, rate } : { from: night, to: night, rate, minStay };
+            open = minStay === undefined
+                ? { from: night, to: night, rate, closed }
+                : { from: night, to: night, rate, closed, minStay };
         }
     }
     if (open) out.push(finish(open));
@@ -121,12 +132,12 @@ export function resolveRateCalendar(
     return out;
 }
 
-function finish(open: { from: Date; to: Date; rate: number; minStay?: number }): ResolvedRange {
+function finish(open: { from: Date; to: Date; rate: number; closed: boolean; minStay?: number }): ResolvedRange {
     return {
         from: isoDay(open.from),
         to: isoDay(open.to),
         rate: open.rate,
-        closed: false,
+        closed: open.closed,
         ...(open.minStay === undefined ? {} : { min_stay: open.minStay }),
     };
 }

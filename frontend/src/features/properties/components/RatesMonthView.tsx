@@ -73,16 +73,20 @@ function MonthBlock({ roomType, units, bookings, rates, month }: {
                         return <div key={`b${i}`} className="min-h-[5rem] border-b border-r border-border bg-muted/20" />
                     }
                     const open = openByDay.get(iso(day)) ?? 0
-                    const soldOut = open === 0
                     const past = day < today
-                    const { rate, minStay } = nightlyOf(rates, day)
+                    const { rate, minStay, closed } = nightlyOf(rates, day)
+                    // Shut first: a closed night has nothing to sell either,
+                    // and only one of the two is anyone's decision.
+                    const soldOut = !closed && open === 0
                     return (
                         <div
                             key={iso(day)}
                             className={`flex min-h-[5rem] flex-col justify-between border-b border-r border-border p-1.5 ${
-                                soldOut
-                                    ? 'bg-red-50 dark:bg-red-500/10'
-                                    : past ? 'bg-muted/20' : 'bg-card'
+                                closed
+                                    ? 'bg-neutral-200/70 dark:bg-neutral-700/50'
+                                    : soldOut
+                                        ? 'bg-red-50 dark:bg-red-500/10'
+                                        : past ? 'bg-muted/20' : 'bg-card'
                             }`}
                         >
                             <span className={`text-xs font-medium ${
@@ -91,7 +95,9 @@ function MonthBlock({ roomType, units, bookings, rates, month }: {
                                 {day.getDate()}
                             </span>
                             <span className="self-end text-right leading-tight">
-                                {soldOut ? (
+                                {closed ? (
+                                    <span className="text-[11px] font-medium text-muted-foreground">Closed</span>
+                                ) : soldOut ? (
                                     <span className="text-[11px] font-medium text-red-700 dark:text-red-300">Sold out</span>
                                 ) : rate == null ? (
                                     <span className="text-[11px] text-muted-foreground">--</span>
@@ -101,7 +107,7 @@ function MonthBlock({ roomType, units, bookings, rates, month }: {
                                         <span className="text-xs font-semibold tabular-nums text-foreground">{rate}</span>
                                     </>
                                 )}
-                                {!soldOut && minStay ? (
+                                {!soldOut && !closed && minStay ? (
                                     <span className="block text-[9px] text-muted-foreground">{minStay}n min</span>
                                 ) : null}
                             </span>

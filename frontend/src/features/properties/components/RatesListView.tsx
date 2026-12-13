@@ -4,7 +4,7 @@ import type { NestizRoomTypeStatus, RoomTypeRates } from '../services/nestizServ
 import type { Unit } from '../services/unitService'
 import {
     bookedPerNight, daysBetweenIso, iso, monthSpans, roomTypeSlug,
-    statusRuns, WEEKDAYS_SHORT, type StayLike,
+    statusRuns, WEEKDAYS_SHORT, type DayStatus, type StayLike,
 } from './ratesListDays'
 import type { Night } from './nestizRateDays'
 import RatesEditPopover, { POPOVER_WIDTH } from './RatesEditPopover'
@@ -39,9 +39,11 @@ type Props = {
     /** Everything the popover over the picked nights needs. */
     edit: {
         current: number | null
+        currentClosed: boolean | null
         busy: boolean
         dirty: boolean
         onApply: (rate: number, nights: string[]) => void
+        onAvailability: (closed: boolean, nights: string[]) => void
         onReset: (nights: string[]) => void
         onSave: () => void
     }
@@ -140,8 +142,12 @@ function RoomTypeRows({
     const total = roomType.liveUnitCount || unitIds.size || 1
     const booked = useMemo(() => bookedPerNight(bookings, unitIds, days), [bookings, unitIds, days])
     const toSell = booked.map((n) => Math.max(0, total - n))
-    const soldOut = toSell.map((n) => n === 0)
-    const runs = statusRuns(soldOut)
+    const shut = days.map((d) => nights.get(iso(d))?.closed === true)
+    // Shut first: a closed night has nothing to sell either, and which of the
+    // two it is decides whether anyone can do something about it.
+    const status: DayStatus[] = toSell.map((n, i) => (shut[i] ? 'closed' : n === 0 ? 'soldout' : 'open'))
+    const soldOut = status.map((s) => s !== 'open')
+    const runs = statusRuns(status)
 
     // Every night's price, the dated ones overriding the standard rate. The
     // map is the edited one, so a change shows before it is saved.
@@ -151,6 +157,7 @@ function RoomTypeRows({
             rate: over?.rate ?? rates?.otaRateUSD ?? null,
             minStay: over?.minStay ?? rates?.otaMinStay ?? null,
             dated: over !== undefined,
+            closed: over?.closed === true,
         }
     }), [nights, rates, days])
 
@@ -189,13 +196,15 @@ function RoomTypeRows({
                         <div
                             key={`${run.from}-${run.to}`}
                             className={`absolute inset-y-1 flex items-center rounded px-2 text-[11px] font-medium ${
-                                run.soldOut
-                                    ? 'border border-red-400 bg-red-200/70 text-red-800 dark:border-red-500/50 dark:bg-red-500/25 dark:text-red-200'
-                                    : 'bg-emerald-100/70 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                run.status === 'closed'
+                                    ? 'border border-neutral-400 bg-neutral-300/70 text-neutral-800 dark:border-neutral-500 dark:bg-neutral-600/50 dark:text-neutral-100'
+                                    : run.status === 'soldout'
+                                        ? 'border border-red-400 bg-red-200/70 text-red-800 dark:border-red-500/50 dark:bg-red-500/25 dark:text-red-200'
+                                        : 'bg-emerald-100/70 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
                             }`}
                             style={{ left: run.from * COL + 2, width: (run.to - run.from + 1) * COL - 4 }}
                         >
-                            {run.soldOut ? 'Sold out' : 'Bookable'}
+                            {run.status === 'closed' ? 'Closed' : run.status === 'soldout' ? 'Sold out' : 'Bookable'}
                         </div>
                     ))}
                 </div>
@@ -259,11 +268,13 @@ function RoomTypeRows({
                                     'flex flex-col items-center justify-center border-r border-border px-1 py-2 text-xs tabular-nums transition-colors',
                                     on
                                         ? 'bg-primary text-primary-foreground'
-                                        : soldOut[i]
-                                            ? 'bg-red-50 hover:bg-red-100 dark:bg-red-500/10'
-                                            : cell?.dated
-                                                ? 'bg-gold/10 hover:bg-gold/20'
-                                                : 'hover:bg-muted',
+                                        : cell?.closed
+                                            ? 'bg-neutral-200/80 text-muted-foreground line-through hover:bg-neutral-300/80 dark:bg-neutral-700/60'
+                                            : soldOut[i]
+                                                ? 'bg-red-50 hover:bg-red-100 dark:bg-red-500/10'
+                                                : cell?.dated
+                                                    ? 'bg-gold/10 hover:bg-gold/20'
+                                                    : 'hover:bg-muted',
                                 ].join(' ')}
                             >
                                 {cell?.rate == null ? <span className="text-muted-foreground">--</span> : (
@@ -284,6 +295,7 @@ function RoomTypeRows({
                     <RatesEditPopover
                         nights={[...picked]}
                         current={edit.current}
+                        currentClosed={edit.currentClosed}
                         busy={edit.busy}
                         dirty={edit.dirty}
                         left={Math.max(0, Math.min(
@@ -309,6 +321,7 @@ function RoomTypeRows({
                             })
                         }}
                         onApply={edit.onApply}
+                        onAvailability={edit.onAvailability}
                         onReset={edit.onReset}
                         onClose={() => onSelect(null)}
                         onSave={edit.onSave}

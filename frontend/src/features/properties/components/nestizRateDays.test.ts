@@ -67,7 +67,7 @@ check('consecutive nights at one price become one range',
         ['2027-05-02', { rate: 650 }],
         ['2027-05-03', { rate: 650 }],
     ]), 400, undefined),
-    [{ from: '2027-05-01', to: '2027-05-03', rateUSD: 650, minStay: null, label: null }])
+    [{ from: '2027-05-01', to: '2027-05-03', rateUSD: 650, minStay: null, closed: false, label: null }])
 
 check('a gap splits them, so the night between keeps the standard rate',
     collapse(nightsOf([
@@ -75,8 +75,8 @@ check('a gap splits them, so the night between keeps the standard rate',
         ['2027-05-03', { rate: 650 }],
     ]), 400, undefined),
     [
-        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, label: null },
-        { from: '2027-05-03', to: '2027-05-03', rateUSD: 650, minStay: null, label: null },
+        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, closed: false, label: null },
+        { from: '2027-05-03', to: '2027-05-03', rateUSD: 650, minStay: null, closed: false, label: null },
     ])
 
 check('a different price splits them',
@@ -85,8 +85,8 @@ check('a different price splits them',
         ['2027-05-02', { rate: 700 }],
     ]), 400, undefined),
     [
-        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, label: null },
-        { from: '2027-05-02', to: '2027-05-02', rateUSD: 700, minStay: null, label: null },
+        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, closed: false, label: null },
+        { from: '2027-05-02', to: '2027-05-02', rateUSD: 700, minStay: null, closed: false, label: null },
     ])
 
 // Same price, different minimum stay: one range would lose the rule on half
@@ -97,8 +97,8 @@ check('a different minimum stay splits them too',
         ['2027-05-02', { rate: 650 }],
     ]), 400, undefined),
     [
-        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: 2, label: null },
-        { from: '2027-05-02', to: '2027-05-02', rateUSD: 650, minStay: null, label: null },
+        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: 2, closed: false, label: null },
+        { from: '2027-05-02', to: '2027-05-02', rateUSD: 650, minStay: null, closed: false, label: null },
     ])
 
 check('nights that match the standard rate are not exceptions at all',
@@ -115,22 +115,22 @@ check('and a night back at the standard rate breaks the run around it',
         ['2027-05-03', { rate: 650 }],
     ]), 400, undefined),
     [
-        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, label: null },
-        { from: '2027-05-03', to: '2027-05-03', rateUSD: 650, minStay: null, label: null },
+        { from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, closed: false, label: null },
+        { from: '2027-05-03', to: '2027-05-03', rateUSD: 650, minStay: null, closed: false, label: null },
     ])
 
 // The standard rate carries a minimum stay of its own: matching the price but
 // not the rule is still an exception worth sending.
 check('matching the standard price but not its minimum stay stays an exception',
     collapse(nightsOf([['2027-05-01', { rate: 400, minStay: 5 }]]), 400, 2),
-    [{ from: '2027-05-01', to: '2027-05-01', rateUSD: 400, minStay: 5, label: null }])
+    [{ from: '2027-05-01', to: '2027-05-01', rateUSD: 400, minStay: 5, closed: false, label: null }])
 check('matching both is dropped',
     collapse(nightsOf([['2027-05-01', { rate: 400, minStay: 2 }]]), 400, 2), [])
 
 // With no standard rate set, nothing can be "the same as standard".
 check('with no standard rate every night is an exception',
     collapse(nightsOf([['2027-05-01', { rate: 650 }]]), null, undefined),
-    [{ from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, label: null }])
+    [{ from: '2027-05-01', to: '2027-05-01', rateUSD: 650, minStay: null, closed: false, label: null }])
 
 check('an empty calendar sends nothing', collapse(new Map(), 400, undefined), [])
 
@@ -142,24 +142,48 @@ check('nights added backwards still coalesce',
         ['2027-05-01', { rate: 650 }],
         ['2027-05-02', { rate: 650 }],
     ]), 400, undefined),
-    [{ from: '2027-05-01', to: '2027-05-03', rateUSD: 650, minStay: null, label: null }])
+    [{ from: '2027-05-01', to: '2027-05-03', rateUSD: 650, minStay: null, closed: false, label: null }])
 
 check('a run across a month boundary is one range',
     collapse(nightsOf([
         ['2027-01-31', { rate: 650 }],
         ['2027-02-01', { rate: 650 }],
     ]), 400, undefined),
-    [{ from: '2027-01-31', to: '2027-02-01', rateUSD: 650, minStay: null, label: null }])
+    [{ from: '2027-01-31', to: '2027-02-01', rateUSD: 650, minStay: null, closed: false, label: null }])
 
 // ---- the round trip -------------------------------------------------------
 // What the editor loads is what it would save back, untouched: otherwise
 // opening the screen and pressing save would rewrite the calendar.
 
 const stored: RateRangeLike[] = [
-    { from: '2027-12-20', to: '2027-12-31', rateUSD: 650, minStay: 3, label: null },
-    { from: '2028-04-10', to: '2028-04-14', rateUSD: 550, minStay: null, label: null },
+    { from: '2027-12-20', to: '2027-12-31', rateUSD: 650, minStay: 3, closed: false, label: null },
+    { from: '2028-04-10', to: '2028-04-14', rateUSD: 550, minStay: null, closed: false, label: null },
 ]
 check('load then save changes nothing', collapse(expand(stored), 400, undefined), stored)
+
+// ---- shut nights ----------------------------------------------------------
+// Closing a night is a dated exception like a price is, so it has to survive
+// the same round trip - and survive being at the standard rate, which is the
+// case that would otherwise be dropped as "nothing to say".
+
+const shut: RateRangeLike[] = [
+    { from: '2027-06-01', to: '2027-06-03', rateUSD: 400, minStay: null, closed: true, label: null },
+]
+check('a closed range at the standard rate is kept, not dropped',
+    collapse(expand(shut), 400, undefined), shut)
+check('expand carries the flag onto every night it covers',
+    daysBetween('2027-06-01', '2027-06-03').map((d) => expand(shut).get(d)?.closed), [true, true, true])
+check('an open night does not merge into a shut one',
+    collapse(expand([
+        { from: '2027-06-01', to: '2027-06-01', rateUSD: 650, minStay: null, closed: false, label: null },
+        { from: '2027-06-02', to: '2027-06-02', rateUSD: 650, minStay: null, closed: true, label: null },
+        { from: '2027-06-03', to: '2027-06-03', rateUSD: 650, minStay: null, closed: false, label: null },
+    ]), 400, undefined).map((r) => [r.from, r.closed]),
+    [['2027-06-01', false], ['2027-06-02', true], ['2027-06-03', false]])
+// Reopening is the absence of the flag, so the range goes back to being an
+// ordinary price - and at the standard price, back to being nothing at all.
+check('reopening a night at the standard rate leaves no range behind',
+    collapse(new Map([['2027-06-02', { rate: 400 }]]), 400, undefined), [])
 
 // A year at one price is one range, not 365. Nestiz takes 500 per call, so the
 // difference between those two numbers is the difference between working and

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Upload, X } from 'lucide-react'
+import { DoorClosed, DoorOpen, Loader2, Upload, X } from 'lucide-react'
 import { prettyDay } from './nestizRateDays'
 
 // What to do with the nights just picked, floating over the grid beside them.
@@ -23,6 +23,8 @@ type Props = {
     nights: string[]
     /** The price these nights already carry, or null when they disagree. */
     current: number | null
+    /** Whether they are shut, or null when they disagree. */
+    currentClosed: boolean | null
     busy: boolean
     dirty: boolean
     /** Pixels from the left edge of the day columns. */
@@ -32,13 +34,15 @@ type Props = {
     max: string
     onRange: (from: string, to: string) => void
     onApply: (rate: number, nights: string[]) => void
+    onAvailability: (closed: boolean, nights: string[]) => void
     onReset: (nights: string[]) => void
     onClose: () => void
     onSave: () => void
 }
 
 export default function RatesEditPopover({
-    nights, current, busy, dirty, left, min, max, onRange, onApply, onReset, onClose, onSave,
+    nights, current, currentClosed, busy, dirty, left, min, max,
+    onRange, onApply, onAvailability, onReset, onClose, onSave,
 }: Props) {
     const [rate, setRate] = useState('')
     const [weekdays, setWeekdays] = useState<boolean[]>(() => Array(7).fill(true))
@@ -141,7 +145,38 @@ export default function RatesEditPopover({
                 ))}
             </div>
 
-            {/* ---- what to change them to ---- */}
+            {/* ---- open or shut ----
+                Booking's panel puts this above the price, and acts on the
+                radio rather than waiting for a submit, so the grid answers
+                straight away. It is deliberately not folded into Apply: a
+                price change should not quietly reopen nights someone shut. */}
+            <div className="mt-3 flex items-center gap-4 border-t border-border pt-3">
+                <span className="text-xs text-muted-foreground">Availability</span>
+                {([
+                    [false, 'Open', DoorOpen],
+                    [true, 'Close', DoorClosed],
+                ] as const).map(([shut, label, Icon]) => (
+                    <label key={label} className="flex items-center gap-1.5 text-sm text-foreground">
+                        <input
+                            type="radio" name="availability"
+                            checked={currentClosed === shut}
+                            onChange={() => {
+                                if (chosen.length === 0) { setProblem('No nights are selected - tick a day of the week'); return }
+                                setProblem(null)
+                                onAvailability(shut, chosen)
+                            }}
+                            className="h-3.5 w-3.5"
+                        />
+                        <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+                        {label}
+                    </label>
+                ))}
+                {currentClosed === null && (
+                    <span className="text-xs text-muted-foreground">mixed</span>
+                )}
+            </div>
+
+            {/* ---- what they cost ---- */}
             <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-border pt-3">
                 <label className="text-xs text-muted-foreground">
                     Price these nights

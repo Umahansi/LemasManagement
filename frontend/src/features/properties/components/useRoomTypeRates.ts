@@ -43,14 +43,26 @@ export function useRoomTypeRates(roomTypeIds: string[]) {
 
 /** The price and minimum stay for one night, dated prices overriding the standard. */
 export function nightlyOf(rates: RoomTypeRates | undefined, day: Date): {
-    rate: number | null; minStay: number | null
+    rate: number | null; minStay: number | null; closed: boolean
 } {
-    if (!rates) return { rate: null, minStay: null }
+    if (!rates) return { rate: null, minStay: null, closed: false }
     const want = iso(day)
     for (const r of rates.rateRanges) {
-        if (want >= r.from && want <= r.to) return { rate: r.rateUSD, minStay: r.minStay ?? null }
+        if (want >= r.from && want <= r.to) {
+            return { rate: r.rateUSD, minStay: r.minStay ?? null, closed: r.closed === true }
+        }
     }
-    return { rate: rates.otaRateUSD ?? null, minStay: rates.otaMinStay ?? null }
+    return { rate: rates.otaRateUSD ?? null, minStay: rates.otaMinStay ?? null, closed: false }
+}
+
+/** The nights shut by a dated range, for the views that only need that. */
+export function closedNights(rates: RoomTypeRates | undefined): Set<string> {
+    const out = new Set<string>()
+    for (const r of rates?.rateRanges ?? []) {
+        if (r.closed !== true) continue
+        for (let d = startOfDay(new Date(r.from)); iso(d) <= r.to; d = addDays(d, 1)) out.add(iso(d))
+    }
+    return out
 }
 
 /** Every night a set of ranges covers, for callers that want a lookup. */

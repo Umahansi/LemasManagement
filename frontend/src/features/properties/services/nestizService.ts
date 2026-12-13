@@ -231,6 +231,9 @@ export type RateRange = {
     to: string
     rateUSD: number
     minStay?: number | null
+    /** Shut for these nights. The price still travels with it, so reopening
+     *  restores what they were closed at rather than the standard rate. */
+    closed?: boolean | null
     label?: string | null
 }
 

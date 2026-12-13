@@ -84,6 +84,14 @@ export default function RatesPage() {
         const values = new Set(picked.map((d) => map.get(d)?.rate ?? base))
         return values.size === 1 ? [...values][0] ?? null : null
     })()
+    // null when the picked nights disagree, so neither radio reads as chosen
+    // and clicking one is a decision rather than a confirmation.
+    const pickedClosed = (() => {
+        if (!selection || picked.length === 0) return null
+        const map = nightsOf(selection.roomTypeId)
+        const values = new Set(picked.map((d) => map.get(d)?.closed === true))
+        return values.size === 1 ? [...values][0] ?? false : null
+    })()
 
     const writeNights = (id: string, change: (next: Map<string, Night>) => void) => {
         setEdits((current) => {
@@ -257,6 +265,7 @@ export default function RatesPage() {
                         onEditLadder={() => setSaveNote('Pricing per guest is not editable here yet.')}
                         edit={{
                             current: pickedRate,
+                            currentClosed: pickedClosed,
                             busy: saving === selection?.roomTypeId,
                             dirty: selection ? edits[selection.roomTypeId] !== undefined : false,
                             onApply: (rate, nights) => {
@@ -264,10 +273,35 @@ export default function RatesPage() {
                                 writeNights(selection.roomTypeId, (next) => {
                                     for (const day of nights) {
                                         // The popover no longer asks for a minimum
-                                        // stay, so whatever this night already had
-                                        // has to survive the price change.
-                                        const kept = next.get(day)?.minStay
-                                        next.set(day, kept == null ? { rate } : { rate, minStay: kept })
+                                        // stay, and availability is a separate
+                                        // control, so both have to survive a price
+                                        // change rather than being reset by it.
+                                        const was = next.get(day)
+                                        next.set(day, {
+                                            rate,
+                                            ...(was?.minStay == null ? {} : { minStay: was.minStay }),
+                                            ...(was?.closed ? { closed: true } : {}),
+                                        })
+                                    }
+                                })
+                            },
+                            // Opening and shutting is its own action, not a
+                            // side effect of pricing. A night with no dated
+                            // entry needs one made at the standard rate, or
+                            // there is nowhere to record that it is shut.
+                            onAvailability: (closed, nights) => {
+                                if (!selection) return
+                                const base = rates[selection.roomTypeId]?.otaRateUSD
+                                writeNights(selection.roomTypeId, (next) => {
+                                    for (const day of nights) {
+                                        const was = next.get(day)
+                                        const rate = was?.rate ?? base
+                                        if (rate == null) continue
+                                        next.set(day, {
+                                            rate,
+                                            ...(was?.minStay == null ? {} : { minStay: was.minStay }),
+                                            ...(closed ? { closed: true } : {}),
+                                        })
                                     }
                                 })
                             },

@@ -14,22 +14,32 @@ const day = (s: string) => new Date(`${s}T00:00:00Z`);
 const USD = { min: 3, max: 2000 };
 
 console.log('--- one night at a time ---');
-check('no override means the base rate', rateForNight(day('2027-03-05'), 400, []), { rate: 400 });
+check('no override means the base rate', rateForNight(day('2027-03-05'), 400, []), { rate: 400, closed: false });
 const season = [{ from: day('2027-12-20'), to: day('2028-01-05'), rateUSD: 650 }];
-check('inside an override', rateForNight(day('2027-12-25'), 400, season), { rate: 650 });
-check('the first night of an override is included', rateForNight(day('2027-12-20'), 400, season), { rate: 650 });
-check('the last night of an override is included', rateForNight(day('2028-01-05'), 400, season), { rate: 650 });
-check('the night after is back to base', rateForNight(day('2028-01-06'), 400, season), { rate: 400 });
+check('inside an override', rateForNight(day('2027-12-25'), 400, season), { rate: 650, closed: false });
+check('the first night of an override is included', rateForNight(day('2027-12-20'), 400, season), { rate: 650, closed: false });
+check('the last night of an override is included', rateForNight(day('2028-01-05'), 400, season), { rate: 650, closed: false });
+check('the night after is back to base', rateForNight(day('2028-01-06'), 400, season), { rate: 400, closed: false });
 // A narrower rule entered later is what someone means by an exception.
 const stacked = [
     { from: day('2027-12-01'), to: day('2027-12-31'), rateUSD: 500 },
     { from: day('2027-12-24'), to: day('2027-12-26'), rateUSD: 900 },
 ];
-check('a later, narrower override wins', rateForNight(day('2027-12-25'), 400, stacked), { rate: 900 });
-check('and the wider one still applies either side', rateForNight(day('2027-12-10'), 400, stacked), { rate: 500 });
+check('a later, narrower override wins', rateForNight(day('2027-12-25'), 400, stacked), { rate: 900, closed: false });
+check('and the wider one still applies either side', rateForNight(day('2027-12-10'), 400, stacked), { rate: 500, closed: false });
 check('min stay rides along',
     rateForNight(day('2027-12-25'), 400, [{ from: day('2027-12-20'), to: day('2027-12-28'), rateUSD: 650, minStay: 3 }]),
-    { rate: 650, minStay: 3 });
+    { rate: 650, closed: false, minStay: 3 });
+
+// Shutting nights. The rate stays on the range: Nestiz carries price and
+// availability together, and reopening should give back the price the nights
+// were closed at rather than quietly reverting to the standard one.
+const shut = [{ from: day('2027-12-24'), to: day('2027-12-26'), rateUSD: 650, closed: true }];
+check('a closed override shuts the night', rateForNight(day('2027-12-25'), 400, shut), { rate: 650, closed: true });
+check('and leaves its neighbours open', rateForNight(day('2027-12-27'), 400, shut), { rate: 400, closed: false });
+check('reopening is a later override that says so',
+    rateForNight(day('2027-12-25'), 400, [...shut, { from: day('2027-12-25'), to: day('2027-12-25'), rateUSD: 650, closed: false }]),
+    { rate: 650, closed: false });
 
 console.log('\n--- resolving a span into ranges ---');
 check('a flat rate is one range',
@@ -118,6 +128,28 @@ check('a bad min stay',
     validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 650, minStay: 0 }, USD),
     'Minimum stay must be a whole number of nights between 1 and 90');
 check('no min stay is fine', validateOverride({ from: day('2027-01-01'), to: day('2027-01-05'), rateUSD: 650, minStay: null }, USD), null);
+
+console.log('\n--- closed nights in a resolved span ---');
+// A closed stretch is its own range, so the open nights either side are not
+// dragged shut with it, and so Nestiz is told which nights changed.
+check('a closed stretch splits the span',
+    resolveRateCalendar(400, [{ from: day('2027-02-03'), to: day('2027-02-04'), rateUSD: 400, closed: true }],
+        day('2027-02-01'), day('2027-02-06')),
+    [
+        { from: '2027-02-01', to: '2027-02-02', rate: 400, closed: false },
+        { from: '2027-02-03', to: '2027-02-04', rate: 400, closed: true },
+        { from: '2027-02-05', to: '2027-02-06', rate: 400, closed: false },
+    ]);
+// Same price either side of the shut nights, which is exactly the case a
+// coalescer that ignored `closed` would quietly merge back into one open range.
+check('closing does not merge away',
+    resolveRateCalendar(400, [{ from: day('2027-02-02'), to: day('2027-02-02'), rateUSD: 400, closed: true }],
+        day('2027-02-01'), day('2027-02-03')).map((r) => r.closed),
+    [false, true, false]);
+check('a closed night still carries its price',
+    resolveRateCalendar(400, [{ from: day('2027-02-02'), to: day('2027-02-02'), rateUSD: 900, closed: true }],
+        day('2027-02-02'), day('2027-02-02')),
+    [{ from: '2027-02-02', to: '2027-02-02', rate: 900, closed: true }]);
 
 console.log('\n--- what a per-guest platform will quote ---');
 // Nestiz carries one rate plus guests_included and extra_guest_fee, so the

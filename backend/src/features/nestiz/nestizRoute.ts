@@ -755,6 +755,7 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
                 to: r.to?.toISOString().slice(0, 10),
                 rateUSD: r.rateUSD,
                 minStay: r.minStay ?? null,
+                closed: r.closed === true,
                 label: r.label ?? null,
             })),
             // What a per-guest platform would quote, so the figures can be
@@ -784,7 +785,7 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         const bounds = await usdBounds(client);
 
         const incoming = Array.isArray(req.body?.rateRanges) ? req.body.rateRanges : [];
-        const ranges: { from: Date; to: Date; rateUSD: number; minStay?: number; label?: string }[] = [];
+        const ranges: { from: Date; to: Date; rateUSD: number; minStay?: number; closed?: boolean; label?: string }[] = [];
         for (const [i, raw] of incoming.entries()) {
             const problem = validateOverride(raw, bounds);
             if (problem) {
@@ -800,6 +801,10 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
                 to: new Date(`${String(raw.to).slice(0, 10)}T00:00:00Z`),
                 rateUSD: Number(raw.rateUSD),
                 ...(minStay === undefined ? {} : { minStay }),
+                // Only stored when it is true: an open range is the ordinary
+                // case and writing `closed: false` on every one of them would
+                // make a flag out of a default.
+                ...(raw.closed === true ? { closed: true } : {}),
                 ...(raw.label ? { label: String(raw.label).slice(0, 80) } : {}),
             });
         }
