@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios'
-import { ChevronLeft, ChevronRight, Loader2, Upload, X } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Loader2, Upload, X } from 'lucide-react'
 import { getRoomTypeRates, saveRoomTypeRates, type RoomTypeRates } from '../services/nestizService'
 import {
     collapse, daysBetween, expand, iso, MONTHS, prettyDay, startOfMonth, today,
@@ -374,202 +374,248 @@ export default function NestizRateCalendar({ roomTypeId, onSaved }: Props) {
                 </div>
             )}
 
-            {/* ---- the calendar ---- */}
-            <div>
-                <div className="mb-2 flex items-center justify-between gap-2">
-                    <button
-                        type="button" aria-label="Previous month"
-                        onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}
-                        className="rounded-md border border-input bg-card p-1.5 text-foreground hover:bg-muted"
-                    >
-                        <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <span className="text-center text-xs text-muted-foreground sm:text-sm">
-                        Click a night, then click another &mdash; or drag across them
-                    </span>
-                    <button
-                        type="button" aria-label="Next month"
-                        onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))}
-                        className="rounded-md border border-input bg-card p-1.5 text-foreground hover:bg-muted"
-                    >
-                        <ChevronRight className="h-4 w-4" />
-                    </button>
-                </div>
-
-                <div className="grid gap-4 lg:grid-cols-2">
-                    {[0, 1].map((offset) => {
-                        const shown = new Date(month.getFullYear(), month.getMonth() + offset, 1)
-                        const blanks = (shown.getDay() + 6) % 7      // Monday-first grid
-                        const length = new Date(shown.getFullYear(), shown.getMonth() + 1, 0).getDate()
-                        return (
-                            <div key={offset} className={offset === 1 ? 'hidden lg:block' : undefined}>
-                                <p className="mb-1.5 text-center text-sm font-semibold text-foreground">
-                                    {MONTHS[shown.getMonth()]} {shown.getFullYear()}
-                                </p>
-                                <div className="grid grid-cols-7 gap-1">
-                                    {WEEKDAYS.map((d) => (
-                                        <div key={d} className="pb-1 text-center text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                            {d}
-                                        </div>
-                                    ))}
-                                    {Array.from({ length: blanks }, (_, i) => <div key={`blank${i}`} />)}
-                                    {Array.from({ length }, (_, i) => {
-                                        const date = new Date(shown.getFullYear(), shown.getMonth(), i + 1)
-                                        const day = iso(date)
-                                        const past = date < firstNight
-                                        const price = priceOf(day)
-                                        const isSelected = selectedSet.has(day)
-                                        const overridden = nights.has(day)
-                                        const ms = minStayOf(day)
-                                        return (
-                                            <button
-                                                key={day} type="button" disabled={past}
-                                                onPointerDown={(e) => onCellDown(day, e)}
-                                                onPointerEnter={() => onCellEnter(day)}
-                                                onClick={() => onCellClick(day)}
-                                                className={[
-                                                    'flex h-14 flex-col items-center justify-center rounded-md border text-xs transition-colors',
-                                                    past
-                                                        ? 'cursor-default border-transparent text-muted-foreground/40'
-                                                        : isSelected
-                                                            ? 'border-primary bg-primary text-primary-foreground'
-                                                            : overridden
-                                                                ? 'border-gold/60 bg-gold/10 text-foreground hover:bg-gold/20'
-                                                                : 'border-border bg-card text-foreground hover:bg-muted',
-                                                ].join(' ')}
-                                            >
-                                                <span className={`text-[11px] ${isSelected ? '' : 'text-muted-foreground'}`}>
-                                                    {i + 1}
-                                                </span>
-                                                <span className="font-semibold tabular-nums">
-                                                    {past ? '' : price != null ? price : '--'}
-                                                </span>
-                                                {!past && ms ? (
-                                                    <span className={`text-[9px] ${isSelected ? 'opacity-80' : 'text-muted-foreground'}`}>
-                                                        {ms}n min
-                                                    </span>
-                                                ) : null}
-                                            </button>
-                                        )
-                                    })}
-                                </div>
-                            </div>
-                        )
-                    })}
-                </div>
-            </div>
-
-            {/* ---- what to do with the nights just picked ---- */}
-            {selected.length > 0 && (
-                <div className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-foreground">
-                            {selected.length} night{selected.length === 1 ? '' : 's'}
-                            <span className="font-normal text-muted-foreground">
-                                {' '}&middot; {prettyDay(selected[0] ?? '')}
-                                {selected.length > 1 && <> &ndash; {prettyDay(selected[selected.length - 1] ?? '')}</>}
-                            </span>
+            {/* Calendar on the left, what to do with the picked nights on the
+                right. The panel holds its place whether or not anything is
+                selected, so picking dates never shifts the grid under the
+                pointer mid-drag. */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+                <div className="min-w-0 flex-1">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                        <p className="text-xs text-muted-foreground">
+                            Drag across nights, or click the first and then the last
                         </p>
-                        <button
-                            type="button" onClick={() => setSel(null)} aria-label="Clear the selection"
-                            className="rounded p-1 text-muted-foreground hover:bg-muted"
-                        >
-                            <X className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button" aria-label="Previous month"
+                                onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}
+                                className="rounded-md border border-input bg-card p-1.5 text-foreground hover:bg-muted"
+                            >
+                                <ChevronLeft className="h-4 w-4" />
+                            </button>
+                            <button
+                                type="button" aria-label="Next month"
+                                onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))}
+                                className="rounded-md border border-input bg-card p-1.5 text-foreground hover:bg-muted"
+                            >
+                                <ChevronRight className="h-4 w-4" />
+                            </button>
+                        </div>
                     </div>
 
-                    <div className="flex flex-wrap items-end gap-3">
-                        <label className="text-xs text-muted-foreground">
-                            Price these nights
-                            <span className="mt-0.5 flex items-center gap-1.5">
-                                <span className="text-sm text-muted-foreground">USD</span>
-                                <input
-                                    value={draftRate} onChange={(e) => setDraftRate(e.target.value)}
-                                    inputMode="decimal"
-                                    placeholder={selectionMixed ? 'mixed' : String(selectionRate ?? '')}
-                                    className="h-9 w-24 rounded-md border border-input bg-card px-2 text-sm font-medium text-foreground"
-                                />
-                            </span>
-                        </label>
-                        <label className="text-xs text-muted-foreground">
-                            Min nights
-                            <input
-                                value={draftMinStay} onChange={(e) => setDraftMinStay(e.target.value)}
-                                inputMode="numeric" placeholder="any"
-                                className="mt-0.5 block h-9 w-20 rounded-md border border-input bg-card px-2 text-sm text-foreground"
-                            />
-                        </label>
-                        <button
-                            type="button" onClick={applyToSelection}
-                            className="h-9 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90"
-                        >
-                            Apply
-                        </button>
-                        <button
-                            type="button" onClick={resetSelection}
-                            className="h-9 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-muted"
-                        >
-                            Back to standard
-                        </button>
+                    <div className="space-y-5">
+                        {[0, 1].map((offset) => {
+                            const shown = new Date(month.getFullYear(), month.getMonth() + offset, 1)
+                            const blanks = (shown.getDay() + 6) % 7      // Monday-first grid
+                            const length = new Date(shown.getFullYear(), shown.getMonth() + 1, 0).getDate()
+                            return (
+                                <div key={offset}>
+                                    <p className="mb-2 text-base font-semibold text-foreground">
+                                        {MONTHS[shown.getMonth()]} {shown.getFullYear()}
+                                    </p>
+                                    {/* One bordered sheet rather than loose tiles: at
+                                        this size the gaps read as missing days. */}
+                                    <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-border [&>*:nth-child(7n)]:border-r-0">
+                                        {WEEKDAYS.map((d) => (
+                                            <div
+                                                key={d}
+                                                className="border-b border-r border-border bg-muted/40 py-1.5 text-center text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+                                            >
+                                                {d}
+                                            </div>
+                                        ))}
+                                        {Array.from({ length: blanks }, (_, i) => (
+                                            <div key={`blank${i}`} className="min-h-[4rem] border-b border-r border-border bg-muted/20" />
+                                        ))}
+                                        {Array.from({ length }, (_, i) => {
+                                            const date = new Date(shown.getFullYear(), shown.getMonth(), i + 1)
+                                            const day = iso(date)
+                                            const past = date < firstNight
+                                            const price = priceOf(day)
+                                            const isSelected = selectedSet.has(day)
+                                            const overridden = nights.has(day)
+                                            const ms = minStayOf(day)
+                                            return (
+                                                <button
+                                                    key={day} type="button" disabled={past}
+                                                    onPointerDown={(e) => onCellDown(day, e)}
+                                                    onPointerEnter={() => onCellEnter(day)}
+                                                    onClick={() => onCellClick(day)}
+                                                    className={[
+                                                        'flex min-h-[4rem] flex-col justify-between border-b border-r border-border p-1.5 text-left transition-colors',
+                                                        past
+                                                            ? 'cursor-default bg-muted/20 text-muted-foreground/40'
+                                                            : isSelected
+                                                                ? 'bg-primary text-primary-foreground'
+                                                                : overridden
+                                                                    ? 'bg-gold/10 text-foreground hover:bg-gold/20'
+                                                                    : 'bg-card text-foreground hover:bg-muted',
+                                                    ].join(' ')}
+                                                >
+                                                    <span className={`text-xs font-medium ${isSelected || past ? '' : 'text-foreground'}`}>
+                                                        {i + 1}
+                                                    </span>
+                                                    {!past && (
+                                                        <span className="self-end text-right leading-tight">
+                                                            <span className={`text-[10px] ${isSelected ? 'opacity-80' : 'text-muted-foreground'}`}>
+                                                                USD{' '}
+                                                            </span>
+                                                            <span className="text-xs font-semibold tabular-nums">
+                                                                {price != null ? price : '--'}
+                                                            </span>
+                                                            {ms ? (
+                                                                <span className={`block text-[9px] ${isSelected ? 'opacity-80' : 'text-muted-foreground'}`}>
+                                                                    {ms}n min
+                                                                </span>
+                                                            ) : null}
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+                            )
+                        })}
                     </div>
+                </div>
 
-                    {/* The per-guest ladder, against whatever these nights cost. */}
-                    <div>
-                        <p className="mb-1 text-xs font-medium text-foreground">Price by party size</p>
-                        <div className="flex flex-wrap gap-2">
-                            {ladder.map(({ guests, price }) => (
-                                <label key={guests} className="text-center text-[10px] text-muted-foreground">
-                                    {guests} guest{guests === 1 ? '' : 's'}
-                                    <input
-                                        value={ladderDraft?.guests === guests ? ladderDraft.text : price ?? ''}
-                                        readOnly={guests <= inc}
-                                        onChange={(e) => setLadderDraft({ guests, text: e.target.value })}
-                                        onBlur={commitLadder}
-                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitLadder() } }}
-                                        inputMode="decimal"
-                                        title={guests <= inc ? 'Covered by the nightly rate' : 'Sets the charge per extra guest'}
-                                        className={`mt-0.5 block h-8 w-20 rounded-md border px-2 text-sm tabular-nums ${
-                                            guests <= inc
-                                                ? 'border-transparent bg-muted text-muted-foreground'
-                                                : 'border-input bg-card font-medium text-foreground'
+                {/* ---- what to do with the nights just picked ---- */}
+                <aside className="w-full shrink-0 self-start rounded-xl border border-border bg-card p-4 lg:sticky lg:top-4 lg:w-80">
+                    {selected.length === 0 ? (
+                        <div className="py-8 text-center">
+                            <div className="mx-auto grid w-fit grid-cols-5 gap-1" aria-hidden="true">
+                                {Array.from({ length: 15 }, (_, i) => (
+                                    <span
+                                        key={i}
+                                        className={`h-3.5 w-3.5 rounded-[3px] ${
+                                            i === 6 ? 'bg-primary' : i === 7 || i === 8 ? 'bg-primary/40' : 'bg-muted'
                                         }`}
                                     />
-                                </label>
-                            ))}
-                        </div>
-                        {/* With every guest included there is no "extra guest"
-                            to charge for, so every box is read-only and the row
-                            looks broken unless it says why. */}
-                        <p className="mt-1.5 text-xs text-muted-foreground">
-                            {inc >= maxGuests
-                                ? <>The nightly rate covers all {maxGuests} guests. To charge more for a
-                                    bigger party, lower <strong>Guests in the rate</strong> above, then type the
-                                    price you want here. </>
-                                : fee > 0
-                                    ? <>USD {fee} for each guest above {inc}. Type any box to change it. </>
-                                    : <>Type a box to charge for guests above {inc}. </>}
-                            The step per extra guest is one figure for the whole room type, so setting it
-                            here sets it on every date.
-                        </p>
-                        {/* What the platforms do with it afterwards is theirs,
-                            not ours - Booking.com discounts smaller parties by
-                            its own rules, Expedia keeps a fixed table. Naming
-                            the number here is the only warning anyone gets
-                            before reading it off a live listing. */}
-                        {data.channels.filter((c) => c.maxOccupancy).length > 0 && (
-                            <p className="mt-1 text-xs text-muted-foreground">
-                                {data.channels.filter((c) => c.maxOccupancy).map((c) => (
-                                    <span key={c.channel} className="mr-3 inline-block">
-                                        <span className="capitalize">{c.channel}</span> prices parties of 1&ndash;{c.maxOccupancy}
-                                        {c.pricing === 'per_room' ? ' from its own table' : ''}.
-                                    </span>
                                 ))}
-                                Check each platform&rsquo;s own grid for what a smaller party is quoted.
+                            </div>
+                            <p className="mt-4 text-sm font-semibold text-foreground">
+                                Select a date to edit rates
                             </p>
-                        )}
-                    </div>
-                </div>
-            )}
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                Click a date in the calendar, or drag to select a range.
+                            </p>
+                        </div>
+                    ) : (
+                        <div className="space-y-4">
+                            <div className="flex items-center justify-between gap-2">
+                                <p className="text-sm font-semibold text-foreground">
+                                    {selected.length} night{selected.length === 1 ? '' : 's'} selected
+                                </p>
+                                <button
+                                    type="button" onClick={() => setSel(null)} aria-label="Clear the selection"
+                                    className="rounded p-1 text-muted-foreground hover:bg-muted"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+
+                            <p className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-2 text-xs text-foreground">
+                                <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                {prettyDay(selected[0] ?? '')}
+                                {selected.length > 1 && <> &ndash; {prettyDay(selected[selected.length - 1] ?? '')}</>}
+                            </p>
+
+                            <label className="block text-xs text-muted-foreground">
+                                Price these nights
+                                <span className="mt-1 flex items-center gap-1.5">
+                                    <span className="text-sm text-muted-foreground">USD</span>
+                                    <input
+                                        value={draftRate} onChange={(e) => setDraftRate(e.target.value)}
+                                        inputMode="decimal"
+                                        placeholder={selectionMixed ? 'mixed' : String(selectionRate ?? '')}
+                                        className="h-9 w-full rounded-md border border-input bg-card px-2 text-sm font-medium text-foreground"
+                                    />
+                                </span>
+                            </label>
+                            <label className="block text-xs text-muted-foreground">
+                                Min nights
+                                <input
+                                    value={draftMinStay} onChange={(e) => setDraftMinStay(e.target.value)}
+                                    inputMode="numeric" placeholder="any"
+                                    className="mt-1 block h-9 w-full rounded-md border border-input bg-card px-2 text-sm text-foreground"
+                                />
+                            </label>
+
+                            <div className="flex gap-2">
+                                <button
+                                    type="button" onClick={applyToSelection}
+                                    className="h-9 flex-1 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90"
+                                >
+                                    Apply
+                                </button>
+                                <button
+                                    type="button" onClick={resetSelection}
+                                    title="Drop the dated price so these nights fall back to the standard rate"
+                                    className="h-9 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-muted"
+                                >
+                                    Back to standard
+                                </button>
+                            </div>
+
+                            {/* The per-guest ladder, against whatever these nights cost. */}
+                            <div className="border-t border-border pt-3">
+                                <p className="mb-1.5 text-xs font-medium text-foreground">Price by party size</p>
+                                <div className="max-h-56 space-y-1 overflow-y-auto pr-1">
+                                    {ladder.map(({ guests, price }) => (
+                                        <label key={guests} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                            <span>{guests} guest{guests === 1 ? '' : 's'}</span>
+                                            <input
+                                                value={ladderDraft?.guests === guests ? ladderDraft.text : price ?? ''}
+                                                readOnly={guests <= inc}
+                                                onChange={(e) => setLadderDraft({ guests, text: e.target.value })}
+                                                onBlur={commitLadder}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitLadder() } }}
+                                                inputMode="decimal"
+                                                title={guests <= inc ? 'Covered by the nightly rate' : 'Sets the charge per extra guest'}
+                                                className={`h-8 w-24 rounded-md border px-2 text-right text-sm tabular-nums ${
+                                                    guests <= inc
+                                                        ? 'border-transparent bg-muted text-muted-foreground'
+                                                        : 'border-input bg-card font-medium text-foreground'
+                                                }`}
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                                {/* With every guest included there is no "extra guest"
+                                    to charge for, so every box is read-only and the row
+                                    looks broken unless it says why. */}
+                                <p className="mt-2 text-xs text-muted-foreground">
+                                    {inc >= maxGuests
+                                        ? <>The nightly rate covers all {maxGuests} guests. To charge more for a
+                                            bigger party, lower <strong>Guests in the rate</strong> above, then type the
+                                            price you want here. </>
+                                        : fee > 0
+                                            ? <>USD {fee} for each guest above {inc}. Type any box to change it. </>
+                                            : <>Type a box to charge for guests above {inc}. </>}
+                                    The step per extra guest is one figure for the whole room type, so setting it
+                                    here sets it on every date.
+                                </p>
+                                {/* What the platforms do with it afterwards is theirs,
+                                    not ours - Booking.com discounts smaller parties by
+                                    its own rules, Expedia keeps a fixed table. Naming
+                                    the number here is the only warning anyone gets
+                                    before reading it off a live listing. */}
+                                {data.channels.filter((c) => c.maxOccupancy).length > 0 && (
+                                    <p className="mt-1.5 text-xs text-muted-foreground">
+                                        {data.channels.filter((c) => c.maxOccupancy).map((c) => (
+                                            <span key={c.channel} className="mr-2 inline-block">
+                                                <span className="capitalize">{c.channel}</span> prices parties of 1&ndash;{c.maxOccupancy}
+                                                {c.pricing === 'per_room' ? ' from its own table' : ''}.
+                                            </span>
+                                        ))}
+                                        Check each platform&rsquo;s own grid for what a smaller party is quoted.
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </aside>
+            </div>
 
             {/* ---- save ---- */}
             <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
