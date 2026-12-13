@@ -8,7 +8,8 @@ import { authenticate, requireStaff } from "../auth/auth"
 import { sendPushToAllUsers, sendPushToPropertyOwners } from "../notifications/pushService"
 import { ownerBookingArrived, ownerBookingCancelled } from "../notifications/ownerNotifications"
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
-import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
+import { onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
+import { removeBooking } from "./removeBooking"
 
 const router = Router();
 router.use(authenticate, requireStaff);
@@ -842,25 +843,15 @@ router.delete('/:id', async (req: Request, res: Response) => {
             }).catch((err) => console.error('[push] send failed', err));
         };
 
-        // A booking Nestiz holds CANNOT be hard-deleted: nestizBookingId is
-        // the only handle for releasing those nights, and losing it would
-        // leave the room closed on every platform with nothing left to
-        // identify it by. So it becomes a soft cancel, and the nights are
-        // released through the outbox.
-        if (booking.nestizBookingId) {
-            booking.status = 'Cancelled';
-            booking.cancelledAt = new Date();
-            await booking.save();
-            const outcome = await onBookingCancelled(booking);
-            tellTheOwners();
-            res.json({ message: 'Booking cancelled', cancelled: true, nestiz: outcome });
+        // Whether this is a delete or a cancellation, and what goes with it,
+        // is decided in removeBooking - see the reasoning there.
+        const removal = await removeBooking(booking);
+        tellTheOwners();
+
+        if (removal.kind === 'cancelled') {
+            res.json({ message: 'Booking cancelled', cancelled: true, nestiz: removal.nestiz });
             return;
         }
-
-        // Never sent to Nestiz, so there is nothing to release and the old
-        // behaviour is preserved.
-        await Booking.findByIdAndDelete(req.params.id);
-        tellTheOwners();
         res.json({ message: 'Booking deleted successfully' });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting booking' });
