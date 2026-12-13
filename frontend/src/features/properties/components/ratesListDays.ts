@@ -1,0 +1,100 @@
+// The arithmetic behind the rates list view, kept apart from the screen.
+//
+// Dates are built from local parts throughout. Going via Date.parse on a bare
+// date string reads it as UTC and shifts the whole calendar by a day for
+// anyone east of Greenwich, Sri Lanka included.
+
+export type StayLike = {
+    _id: string
+    unitId?: string
+    checkIn: string | Date
+    checkOut: string | Date
+    status?: string
+}
+
+export const MS_PER_DAY = 86_400_000
+
+export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+
+export const iso = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+export const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+export const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** Matches the backend's roomTypeSlug, so a unit lands in the right room type. */
+export const roomTypeSlug = (raw: unknown): string =>
+    String(raw ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+/** `count` consecutive days from `start`. */
+export function windowDays(start: Date, count: number): Date[] {
+    return Array.from({ length: count }, (_, i) => addDays(start, i))
+}
+
+/** "Dec 13, 2026 - Jan 12, 2027" */
+export function rangeLabel(days: Date[]): string {
+    const a = days[0]
+    const z = days[days.length - 1]
+    if (!a || !z) return ''
+    const one = (d: Date) => `${MONTHS_SHORT[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`
+    return `${one(a)} – ${one(z)}`
+}
+
+/** The month headings above the day columns, each with how many days it spans. */
+export function monthSpans(days: Date[]): { key: string; label: string; span: number }[] {
+    const out: { key: string; label: string; span: number }[] = []
+    for (const d of days) {
+        const key = `${d.getFullYear()}-${d.getMonth()}`
+        const last = out[out.length - 1]
+        if (last && last.key === key) last.span += 1
+        else out.push({ key, label: `${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`, span: 1 })
+    }
+    return out
+}
+
+/**
+ * How many of `unitIds` are taken each night.
+ *
+ * A booking occupies every night from check-in up to but NOT including
+ * check-out: the departure morning is sellable again. Cancelled bookings hold
+ * nothing.
+ */
+export function bookedPerNight(
+    bookings: StayLike[],
+    unitIds: Set<string>,
+    days: Date[]
+): number[] {
+    const counts = new Array<number>(days.length).fill(0)
+    const first = days[0]
+    if (!first) return counts
+    const startMs = startOfDay(first).getTime()
+
+    for (const b of bookings) {
+        if ((b.status ?? '').toLowerCase() === 'cancelled') continue
+        // A booking with no unit still occupies the property's only room type.
+        if (b.unitId && unitIds.size > 0 && !unitIds.has(String(b.unitId))) continue
+        const from = startOfDay(new Date(b.checkIn)).getTime()
+        const to = startOfDay(new Date(b.checkOut)).getTime()
+        if (!Number.isFinite(from) || !Number.isFinite(to)) continue
+        const firstIdx = Math.round((from - startMs) / MS_PER_DAY)
+        const lastIdx = Math.round((to - startMs) / MS_PER_DAY) - 1
+        for (let i = Math.max(0, firstIdx); i <= Math.min(days.length - 1, lastIdx); i += 1) {
+            counts[i] = (counts[i] ?? 0) + 1
+        }
+    }
+    return counts
+}
+
+/** Consecutive runs of the same status, for the bar that spans them. */
+export function statusRuns(soldOut: boolean[]): { from: number; to: number; soldOut: boolean }[] {
+    const runs: { from: number; to: number; soldOut: boolean }[] = []
+    for (let i = 0; i < soldOut.length; i += 1) {
+        const value = soldOut[i] ?? false
+        const last = runs[runs.length - 1]
+        if (last && last.soldOut === value) last.to = i
+        else runs.push({ from: i, to: i, soldOut: value })
+    }
+    return runs
+}
