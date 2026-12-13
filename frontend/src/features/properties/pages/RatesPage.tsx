@@ -2,13 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { Info, Loader2 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
-import RatesListView from '../components/RatesListView'
+import RatesListView, { type Selection } from '../components/RatesListView'
+import RatesBulkEditBar from '../components/RatesBulkEditBar'
 import RatesMonthView from '../components/RatesMonthView'
 import RatesYearView, { type YearFilter } from '../components/RatesYearView'
 import { useRoomTypeRates } from '../components/useRoomTypeRates'
-import { rangeDays, startOfDay, startOfMonth, addDays, type StayLike } from '../components/ratesListDays'
+import {
+    rangeDays, startOfDay, startOfMonth, addDays, daysBetweenIso, type StayLike,
+} from '../components/ratesListDays'
+import { collapse, expand, type Night } from '../components/nestizRateDays'
+import { saveRoomTypeRates } from '../services/nestizService'
 import DateRangePicker from '../components/DateRangePicker'
-import { useNestizStatus } from '../components/useNestizStatus'
+import { useNestizStatus, nestizErrorText } from '../components/useNestizStatus'
 import { getUnits, type Unit } from '../services/unitService'
 import { getBookings } from '../../bookings/services/bookingService'
 import { useAuth } from '../../auth/AuthContext'
@@ -60,7 +65,59 @@ export default function RatesPage() {
         () => (status?.roomTypes ?? []).filter((rt) => rt.nestizListingId),
         [status]
     )
-    const { rates } = useRoomTypeRates(roomTypes.map((rt) => rt.id))
+    const { rates, reload: reloadRates } = useRoomTypeRates(roomTypes.map((rt) => rt.id))
+
+    // Edits live here, per room type, and only user actions write them - never
+    // an effect - so a reload can never quietly overwrite unsaved work.
+    const [edits, setEdits] = useState<Record<string, Map<string, Night>>>({})
+    const [selection, setSelection] = useState<Selection | null>(null)
+    const [saving, setSaving] = useState<string | null>(null)
+    const [saveNote, setSaveNote] = useState<string | null>(null)
+    const [saveError, setSaveError] = useState<string | null>(null)
+
+    const nightsOf = (id: string) => edits[id] ?? expand(rates[id]?.rateRanges ?? [])
+
+    const picked = selection ? daysBetweenIso(selection.anchor, selection.current) : []
+    const pickedRate = (() => {
+        if (!selection) return null
+        const map = nightsOf(selection.roomTypeId)
+        const base = rates[selection.roomTypeId]?.otaRateUSD ?? null
+        const values = new Set(picked.map((d) => map.get(d)?.rate ?? base))
+        return values.size === 1 ? [...values][0] ?? null : null
+    })()
+
+    const writeNights = (id: string, change: (next: Map<string, Night>) => void) => {
+        setEdits((current) => {
+            const next = new Map(current[id] ?? expand(rates[id]?.rateRanges ?? []))
+            change(next)
+            return { ...current, [id]: next }
+        })
+    }
+
+    const saveRoomType = async (id: string) => {
+        const r = rates[id]
+        if (!r) return
+        setSaving(id); setSaveError(null); setSaveNote(null)
+        try {
+            const ranges = collapse(nightsOf(id), r.otaRateUSD, r.otaMinStay ?? undefined)
+            const result = await saveRoomTypeRates(id, {
+                rateRanges: ranges,
+                otaRateUSD: r.otaRateUSD,
+                otaMinStay: r.otaMinStay ?? null,
+            })
+            setEdits((current) => { const next = { ...current }; delete next[id]; return next })
+            setSelection(null)
+            reloadRates()
+            setSaveNote(`Saved. ${result.pushed} room type(s) pushed`
+                + (result.outbox
+                    ? `, ${result.outbox.succeeded} sent${result.outbox.failed ? `, ${result.outbox.failed} failed` : ''}.`
+                    : '.'))
+        } catch (err) {
+            setSaveError(nestizErrorText(err, 'Could not save the rates'))
+        } finally {
+            setSaving(null)
+        }
+    }
 
     if (!property) return <div className="p-6 text-sm text-muted-foreground">Property not found.</div>
     if (!isAdmin()) {
@@ -161,9 +218,14 @@ export default function RatesPage() {
                 </div>
             ) : null}
 
-            {error && (
+            {(error || saveError) && (
                 <div className="mx-4 mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 sm:mx-6 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
-                    {error}
+                    {saveError ?? error}
+                </div>
+            )}
+            {saveNote && (
+                <div className="mx-4 mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 sm:mx-6 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                    {saveNote}
                 </div>
             )}
 
@@ -191,9 +253,33 @@ export default function RatesPage() {
                         roomTypes={roomTypes} units={units} bookings={bookings} days={days}
                         onShift={(by) => { setStart((d) => addDays(d, by)); setEnd((d) => addDays(d, by)) }}
                         perGuest={perGuest} restrictions={restrictions}
+                        rates={rates} nightsOf={nightsOf}
+                        selection={selection} onSelect={setSelection}
+                        onEditLadder={() => setSaveNote('Pricing per guest is not editable here yet.')}
                     />
                 )}
             </div>
+
+            {selection && (
+                <RatesBulkEditBar
+                    nights={picked}
+                    current={pickedRate}
+                    busy={saving === selection.roomTypeId}
+                    dirty={edits[selection.roomTypeId] !== undefined}
+                    onApply={(rate, minStay) => writeNights(selection.roomTypeId, (next) => {
+                        for (const day of picked) {
+                            next.set(day, minStay == null
+                                ? { rate: rate as number }
+                                : { rate: rate as number, minStay })
+                        }
+                    })}
+                    onReset={() => writeNights(selection.roomTypeId, (next) => {
+                        for (const day of picked) next.delete(day)
+                    })}
+                    onClear={() => setSelection(null)}
+                    onSave={() => { void saveRoomType(selection.roomTypeId) }}
+                />
+            )}
         </div>
     )
 }

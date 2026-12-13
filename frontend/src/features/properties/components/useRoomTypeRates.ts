@@ -13,6 +13,9 @@ const NONE: Record<string, RoomTypeRates> = {}
 export function useRoomTypeRates(roomTypeIds: string[]) {
     const key = roomTypeIds.join(',')
     const [loaded, setLoaded] = useState<{ key: string; rates: Record<string, RoomTypeRates> } | null>(null)
+    // Bumped to re-read after a save, so the grid shows what the server kept
+    // rather than what was typed at it.
+    const [nonce, setNonce] = useState(0)
 
     useEffect(() => {
         if (key === '') return
@@ -26,12 +29,16 @@ export function useRoomTypeRates(roomTypeIds: string[]) {
                 setLoaded({ key, rates: next })
             })
         return () => { cancelled = true }
-    }, [key])
+    }, [key, nonce])
 
     // Derived rather than stored, so a change of room types never serves the
     // previous set's figures while the new ones are in flight.
     const fresh = loaded?.key === key
-    return { rates: fresh ? loaded.rates : NONE, loading: key !== '' && !fresh }
+    return {
+        rates: fresh ? loaded.rates : NONE,
+        loading: key !== '' && !fresh,
+        reload: () => setNonce((n) => n + 1),
+    }
 }
 
 /** The price and minimum stay for one night, dated prices overriding the standard. */

@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
-import { getRoomTypeRates, type RoomTypeRates } from '../services/nestizService'
-import type { NestizRoomTypeStatus } from '../services/nestizService'
+import { useEffect, useMemo, useRef } from 'react'
+import { ChevronLeft, ChevronRight, Loader2, Users } from 'lucide-react'
+import type { NestizRoomTypeStatus, RoomTypeRates } from '../services/nestizService'
 import type { Unit } from '../services/unitService'
 import {
-    addDays, bookedPerNight, iso, monthSpans, roomTypeSlug, startOfDay,
+    bookedPerNight, daysBetweenIso, iso, monthSpans, roomTypeSlug,
     statusRuns, WEEKDAYS_SHORT, type StayLike,
 } from './ratesListDays'
+import type { Night } from './nestizRateDays'
 
 // Rates and availability as the extranets lay it out: dates across the top,
 // one row per thing you can change, the whole lot scrolling sideways under a
@@ -19,6 +19,8 @@ import {
 const COL = 68          // px per day column
 const LABELS = 220      // px for the pinned label column
 
+export type Selection = { roomTypeId: string; anchor: string; current: string }
+
 type Props = {
     roomTypes: NestizRoomTypeStatus[]
     units: Unit[]
@@ -27,6 +29,12 @@ type Props = {
     onShift: (by: number) => void
     perGuest: boolean
     restrictions: boolean
+    rates: Record<string, RoomTypeRates>
+    /** The edited night map per room type, dated prices included. */
+    nightsOf: (roomTypeId: string) => Map<string, Night>
+    selection: Selection | null
+    onSelect: (s: Selection | null) => void
+    onEditLadder: (roomTypeId: string) => void
 }
 
 /** One labelled row: pinned label on the left, day columns on the right. */
@@ -73,25 +81,43 @@ function Cells({ days, soldOut, render }: {
 }
 
 /** One room type's block of rows. */
-function RoomTypeRows({ roomType, units, bookings, days, perGuest, restrictions }: {
+function RoomTypeRows({
+    roomType, units, bookings, days, perGuest, restrictions,
+    rates, nights, selection, onSelect, onEditLadder,
+}: {
     roomType: NestizRoomTypeStatus
     units: Unit[]
     bookings: StayLike[]
     days: Date[]
     perGuest: boolean
     restrictions: boolean
+    rates: RoomTypeRates | undefined
+    nights: Map<string, Night>
+    selection: Selection | null
+    onSelect: (s: Selection | null) => void
+    onEditLadder: () => void
 }) {
-    const [rates, setRates] = useState<RoomTypeRates | null>(null)
-    const [loading, setLoading] = useState(true)
+    // A drag ends wherever the pointer is released, which is often outside the
+    // grid, so the end is caught on the window rather than on a cell.
+    const dragging = useRef(false)
+    const pointerHandled = useRef(false)
 
     useEffect(() => {
-        let cancelled = false
-        getRoomTypeRates(roomType.id)
-            .then((r) => { if (!cancelled) setRates(r) })
-            .catch(() => { if (!cancelled) setRates(null) })
-            .finally(() => { if (!cancelled) setLoading(false) })
-        return () => { cancelled = true }
-    }, [roomType.id])
+        const stop = () => { dragging.current = false }
+        window.addEventListener('pointerup', stop)
+        return () => window.removeEventListener('pointerup', stop)
+    }, [])
+
+    const mine = selection?.roomTypeId === roomType.id ? selection : null
+    const picked = useMemo(
+        () => new Set(mine ? daysBetweenIso(mine.anchor, mine.current) : []),
+        [mine]
+    )
+
+    const startAt = (day: string, extend: boolean) => {
+        if (extend && mine) onSelect({ roomTypeId: roomType.id, anchor: mine.anchor, current: day })
+        else onSelect({ roomTypeId: roomType.id, anchor: day, current: day })
+    }
 
     // Which units belong to this room type, so a booking can be counted
     // against the right one. A property with a single room type owns them all.
@@ -106,22 +132,20 @@ function RoomTypeRows({ roomType, units, bookings, days, perGuest, restrictions 
     const soldOut = toSell.map((n) => n === 0)
     const runs = statusRuns(soldOut)
 
-    // Every night's price, the dated ones overriding the standard rate.
-    const nightly = useMemo(() => {
-        const byDay = new Map<string, { rate: number; minStay?: number | null }>()
-        for (const r of rates?.rateRanges ?? []) {
-            for (let d = startOfDay(new Date(r.from)); iso(d) <= r.to; d = addDays(d, 1)) {
-                byDay.set(iso(d), { rate: r.rateUSD, minStay: r.minStay ?? null })
-            }
+    // Every night's price, the dated ones overriding the standard rate. The
+    // map is the edited one, so a change shows before it is saved.
+    const nightly = useMemo(() => days.map((d) => {
+        const over = nights.get(iso(d))
+        return {
+            rate: over?.rate ?? rates?.otaRateUSD ?? null,
+            minStay: over?.minStay ?? rates?.otaMinStay ?? null,
+            dated: over !== undefined,
         }
-        return days.map((d) => byDay.get(iso(d)) ?? {
-            rate: rates?.otaRateUSD ?? null, minStay: rates?.otaMinStay ?? null,
-        })
-    }, [rates, days])
+    }), [nights, rates, days])
 
     const width = days.length * COL
 
-    if (loading) {
+    if (!rates) {
         return (
             <div className="flex items-center gap-2 border-b border-border px-3 py-4 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading {roomType.label}...
@@ -180,18 +204,67 @@ function RoomTypeRows({ roomType, units, bookings, days, perGuest, restrictions 
 
             <Row
                 label={<span className="text-sky-700 dark:text-sky-400">Standard Rate</span>}
-                sub={<>&#9823; &times; {rates?.maxGuests ?? '-'}</>}
+                sub={
+                    <span className="flex items-center gap-1.5">
+                        <Users className="h-3 w-3" /> &times; {rates.maxGuests}
+                        <button
+                            type="button" onClick={onEditLadder}
+                            className="text-sky-700 underline hover:no-underline dark:text-sky-400"
+                        >
+                            Edit
+                        </button>
+                    </span>
+                }
                 width={width}
             >
-                <Cells days={days} soldOut={soldOut} render={(i) => {
-                    const rate = nightly[i]?.rate
-                    return rate == null ? <span className="text-muted-foreground">--</span> : (
-                        <span className="leading-tight">
-                            <span className="block text-[10px] text-muted-foreground">US$</span>
-                            <span className="font-medium text-foreground">{rate}</span>
-                        </span>
-                    )
-                }} />
+                {/* The one row you can type into. Click a night, drag across
+                    them, or click the first and shift-click the last. */}
+                <div
+                    className="grid h-full select-none"
+                    style={{ gridTemplateColumns: `repeat(${days.length}, ${COL}px)` }}
+                >
+                    {days.map((d, i) => {
+                        const day = iso(d)
+                        const cell = nightly[i]
+                        const on = picked.has(day)
+                        return (
+                            <button
+                                key={day} type="button"
+                                onPointerDown={(e) => {
+                                    pointerHandled.current = true
+                                    dragging.current = e.pointerType === 'mouse'
+                                    startAt(day, e.shiftKey)
+                                }}
+                                onPointerEnter={() => {
+                                    if (dragging.current && mine) {
+                                        onSelect({ roomTypeId: roomType.id, anchor: mine.anchor, current: day })
+                                    }
+                                }}
+                                onClick={() => {
+                                    if (pointerHandled.current) { pointerHandled.current = false; return }
+                                    startAt(day, false)
+                                }}
+                                className={[
+                                    'flex flex-col items-center justify-center border-r border-border px-1 py-2 text-xs tabular-nums transition-colors',
+                                    on
+                                        ? 'bg-primary text-primary-foreground'
+                                        : soldOut[i]
+                                            ? 'bg-red-50 hover:bg-red-100 dark:bg-red-500/10'
+                                            : cell?.dated
+                                                ? 'bg-gold/10 hover:bg-gold/20'
+                                                : 'hover:bg-muted',
+                                ].join(' ')}
+                            >
+                                {cell?.rate == null ? <span className="text-muted-foreground">--</span> : (
+                                    <span className="leading-tight">
+                                        <span className={`block text-[10px] ${on ? 'opacity-80' : 'text-muted-foreground'}`}>US$</span>
+                                        <span className="font-medium">{cell.rate}</span>
+                                    </span>
+                                )}
+                            </button>
+                        )
+                    })}
+                </div>
             </Row>
 
             {/* Off by default, exactly as the extranets have it: the ladder is
@@ -219,6 +292,7 @@ function RoomTypeRows({ roomType, units, bookings, days, perGuest, restrictions 
 
 export default function RatesListView({
     roomTypes, units, bookings, days, onShift, perGuest, restrictions,
+    rates, nightsOf, selection, onSelect, onEditLadder,
 }: Props) {
     const months = useMemo(() => monthSpans(days), [days])
     const width = days.length * COL
@@ -280,6 +354,9 @@ export default function RatesListView({
                     <RoomTypeRows
                         key={rt.id} roomType={rt} units={units} bookings={bookings}
                         days={days} perGuest={perGuest} restrictions={restrictions}
+                        rates={rates[rt.id]} nights={nightsOf(rt.id)}
+                        selection={selection} onSelect={onSelect}
+                        onEditLadder={() => onEditLadder(rt.id)}
                     />
                 ))}
             </div>

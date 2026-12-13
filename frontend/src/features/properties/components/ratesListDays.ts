@@ -143,3 +143,14 @@ export function monthsFrom(from: Date, count: number): { year: number; month: nu
         return { year: d.getFullYear(), month: d.getMonth() }
     })
 }
+
+/** Every ISO day from a to z inclusive, either way round. */
+export function daysBetweenIso(a: string, z: string): string[] {
+    const from = a <= z ? a : z
+    const to = a <= z ? z : a
+    const out: string[] = []
+    for (let d = startOfDay(new Date(`${from}T00:00:00`)); iso(d) <= to; d = addDays(d, 1)) {
+        out.push(iso(d))
+    }
+    return out
+}
