@@ -3,6 +3,7 @@ import {
     Building2,
     BriefcaseBusiness,
     CalendarDays,
+    DollarSign,
     LayoutDashboard,
     PanelLeftClose,
     PanelLeftOpen,
@@ -29,6 +30,7 @@ const propertyNav: { label: string; to: string; icon: LucideIcon; module?: Clien
     { label: 'Guest Details', to: 'guests', icon: Users },
     { label: 'Finance', to: 'finance', icon: Wallet, module: 'finance' },
     { label: 'Sync calendars', to: 'sync', icon: RefreshCw },
+    { label: 'Rates & availability', to: 'rates', icon: DollarSign },
     { label: 'Channel manager', to: 'channel-manager', icon: Plug },
     { label: 'Property settings', to: 'settings', icon: SlidersHorizontal },
 ]

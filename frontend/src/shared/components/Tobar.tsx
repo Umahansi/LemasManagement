@@ -13,6 +13,7 @@ const SECTION_TITLES: Record<string, string> = {
     income: 'Finance',
     finance: 'Finance',
     sync: 'Sync calendars',
+    rates: 'Bulk edit rates and availability',
     'channel-manager': 'Channel manager',
     settings: 'Property settings',
     whatsapp: 'WhatsApp',

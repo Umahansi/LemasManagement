@@ -1,34 +1,29 @@
-import { useCallback, useEffect, useState } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useOutletContext } from 'react-router-dom'
 import {
-    AlertTriangle, CheckCircle2, ChevronDown, Loader2, Plug, Power, RefreshCw, Send, Upload,
+    AlertTriangle, ChevronDown, DollarSign, Loader2, Plug, Power, RefreshCw, Send, Upload,
 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
-import NestizRateCalendar from '../components/NestizRateCalendar'
 import NestizConnect from '../components/NestizConnect'
 import NestizWebhook from '../components/NestizWebhook'
+import NestizModeStrip from '../components/NestizModeStrip'
+import { useNestizStatus, nestizErrorText } from '../components/useNestizStatus'
 import {
-    getNestizStatus, NESTIZ_PROPERTY_TYPES, pushCalendar, pushExistingBookings, reconcileUnits,
+    NESTIZ_PROPERTY_TYPES, pushCalendar, pushExistingBookings, reconcileUnits,
     setNestizEnabled, syncPropertyToNestiz,
-    type NestizStatus, type NestizRoomTypeStatus,
 } from '../services/nestizService'
 import { useAuth } from '../../auth/AuthContext'
-import axios from 'axios'
 
-// The channel manager, on its own page.
+// The channel manager: the plumbing only.
 //
-// Rebuilt around what someone actually comes here to do: look at prices on a
-// calendar and change them. Everything else - connecting a platform, the
-// webhook, the one-off repair buttons - is real work but rare work, so it sits
-// folded away under the calendar instead of competing with it. Nothing was
-// removed; the page just stopped shouting all of it at once.
+// Prices moved to their own page - Rates & availability - because changing a
+// price is the frequent job and connecting a platform is the rare one. What is
+// left here is connecting, repairing and switching off, which is real work but
+// not daily work.
 //
 // Only one thing is loud on purpose: whether the key in use is the test key or
 // the live one. The same buttons either poke a sandbox or change what real
 // guests can book.
-
-const errorText = (err: unknown, fallback: string) =>
-    axios.isAxiosError(err) && err.response?.data?.message ? String(err.response.data.message) : fallback
 
 function Section({ title, hint, children, defaultOpen = false }: {
     title: string
@@ -48,77 +43,21 @@ function Section({ title, hint, children, defaultOpen = false }: {
     )
 }
 
-/** Where each connected platform stands, in a glance's worth of space. */
-function ChannelChips({ roomType }: { roomType: NestizRoomTypeStatus }) {
-    if (roomType.channels.length === 0) {
-        return <span className="text-xs text-muted-foreground">No platform connected yet</span>
-    }
-    return (
-        <span className="flex flex-wrap gap-1.5">
-            {roomType.channels.map((c) => {
-                const live = c.status === 'connected'
-                return (
-                    <span
-                        key={c.channel}
-                        title={c.lastError ?? c.status ?? ''}
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            live
-                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                                : c.status === 'failed'
-                                    ? 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300'
-                                    : 'bg-muted text-muted-foreground'
-                        }`}
-                    >
-                        {c.channel}{live ? '' : ` · ${c.status ?? 'not active'}`}
-                    </span>
-                )
-            })}
-        </span>
-    )
-}
-
 export default function ChannelManagerPage() {
     const { property } = useOutletContext<PropertyDetailContext>()
     const { isAdmin } = useAuth()
-    const [status, setStatus] = useState<NestizStatus | null>(null)
-    const [loading, setLoading] = useState(true)
+    const { status, loading, error, setError, reload } = useNestizStatus(property?._id)
     const [busy, setBusy] = useState<string | null>(null)
-    const [error, setError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const [nestizType, setNestizType] = useState('guest_house')
-
-    const propertyId = property?._id
-
-    const load = useCallback(async () => {
-        if (!propertyId) return
-        try {
-            setStatus(await getNestizStatus(propertyId))
-            setError(null)
-        } catch (err) {
-            setError(errorText(err, 'Could not load the channel manager status'))
-        }
-    }, [propertyId])
-
-    // The cancelled flag matters: switching property while a request is in
-    // flight would otherwise paint the previous property's status over the new
-    // one.
-    useEffect(() => {
-        if (!propertyId) return
-        let cancelled = false
-        getNestizStatus(propertyId)
-            .then((s) => { if (!cancelled) { setStatus(s); setError(null) } })
-            .catch((err: unknown) => { if (!cancelled) setError(errorText(err, 'Could not load the channel manager status')) })
-            .finally(() => { if (!cancelled) setLoading(false) })
-        return () => { cancelled = true }
-    }, [propertyId])
 
     const run = async (key: string, work: () => Promise<string>) => {
         setBusy(key); setError(null); setNotice(null)
         try {
             setNotice(await work())
-            await load()
+            await reload()
         } catch (err) {
-            setError(errorText(err, 'That did not work'))
+            setError(nestizErrorText(err, 'That did not work'))
         } finally {
             setBusy(null)
         }
@@ -203,40 +142,12 @@ export default function ChannelManagerPage() {
     }
 
     // ---- on -----------------------------------------------------------------
-    const modeIsLive = status.currentMode === 'live'
-    const priceable = status.roomTypes.filter((rt) => rt.nestizListingId)
-    const connectable = priceable
+    const connectable = status.roomTypes.filter((rt) => rt.nestizListingId)
 
     return (
         <div className="h-full overflow-y-auto bg-card">
             <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
-                {/* One line for the whole state of the integration. */}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
-                        modeIsLive
-                            ? 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300'
-                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    }`}>
-                        {status.currentMode ?? 'unknown'} mode
-                    </span>
-                    {modeIsLive && (
-                        <span className="text-xs text-red-600 dark:text-red-400">Changes here reach real platforms.</span>
-                    )}
-                    <span className="text-xs text-muted-foreground">
-                        Queue: {status.outbox.pending} pending
-                        {status.outbox.failed > 0 && (
-                            <span className="text-red-600 dark:text-red-400"> &middot; {status.outbox.failed} failed</span>
-                        )}
-                    </span>
-                    {status.checklist && (
-                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                            {status.checklist.readyForLive
-                                ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                                : <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />}
-                            Nestiz checklist {status.checklist.done}/{status.checklist.total}
-                        </span>
-                    )}
-                </div>
+                <NestizModeStrip status={status} />
 
                 {banners}
 
@@ -257,49 +168,32 @@ export default function ChannelManagerPage() {
                     <p className="text-xs text-red-600 dark:text-red-400">Last queue error: {status.outbox.lastError}</p>
                 )}
 
-                {/* ---- the calendar, one per room type: a rate belongs to a
-                    listing, and a listing is one room type ---- */}
-                {priceable.length === 0 ? (
-                    <section className="rounded-xl border border-border bg-card p-5">
-                        <p className="text-sm text-muted-foreground">
-                            No room type exists in Nestiz yet. Use <strong>Send to Nestiz</strong> under
-                            Maintenance below, then come back to set the prices.
-                        </p>
-                    </section>
-                ) : priceable.map((rt) => (
-                    <section key={rt.id} className="rounded-xl border border-border bg-card p-4 sm:p-5">
-                        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <h2 className="text-sm font-bold uppercase tracking-wide text-foreground">{rt.label}</h2>
-                                <p className="mt-0.5 text-xs text-muted-foreground">
-                                    {/* Drift matters: a room Nestiz does not know about can
-                                        never be sold, and one it still counts can be oversold. */}
-                                    {rt.unitsDrifted ? (
-                                        <span className="text-amber-600 dark:text-amber-400">
-                                            {rt.units} rooms in Nestiz, {rt.liveUnitCount} in Lemas &mdash; re-check the room counts
-                                        </span>
-                                    ) : (
-                                        <>{rt.liveUnitCount} room{rt.liveUnitCount === 1 ? '' : 's'}</>
-                                    )}
-                                </p>
-                            </div>
-                            <ChannelChips roomType={rt} />
-                        </div>
-                        <NestizRateCalendar roomTypeId={rt.id} onSaved={() => { void load() }} />
-                    </section>
-                ))}
+                {/* Prices are the reason most people open this area, and they are
+                    no longer here. Say where they went rather than let someone
+                    hunt through the folded sections for them. */}
+                <Link
+                    to="../rates" relative="path"
+                    className="flex items-center gap-2 rounded-xl border border-border bg-card p-4 text-sm text-foreground hover:bg-muted"
+                >
+                    <DollarSign className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span>
+                        <strong>Rates &amp; availability</strong>
+                        <span className="text-muted-foreground"> &mdash; set prices and minimum stays on the calendar</span>
+                    </span>
+                </Link>
 
                 {/* ---- the rare work ---- */}
                 <Section
                     title="Platforms"
                     hint={connectable.length === 0 ? undefined : 'Connect, pause, resync or disconnect'}
+                    defaultOpen
                 >
                     {connectable.length === 0
                         ? <p className="text-sm text-muted-foreground">Nothing to connect until a room type exists in Nestiz.</p>
                         : connectable.map((rt) => (
                             <NestizConnect
                                 key={rt.id} roomTypeId={rt.id} roomTypeLabel={rt.label}
-                                onChanged={() => { void load() }}
+                                onChanged={() => { void reload() }}
                             />
                         ))}
                 </Section>
@@ -391,7 +285,7 @@ export default function ChannelManagerPage() {
                     {status.nestizPropertyId && (
                         <p className="text-xs text-muted-foreground">
                             Nestiz property <code className="rounded bg-muted px-1">{status.nestizPropertyId}</code>
-                            {priceable.map((rt) => (
+                            {connectable.map((rt) => (
                                 <span key={rt.id}> &middot; {rt.label} <code className="rounded bg-muted px-1">{rt.nestizListingId}</code></span>
                             ))}
                         </p>
