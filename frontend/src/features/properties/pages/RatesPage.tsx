@@ -259,18 +259,22 @@ export default function RatesPage() {
                             current: pickedRate,
                             busy: saving === selection?.roomTypeId,
                             dirty: selection ? edits[selection.roomTypeId] !== undefined : false,
-                            onApply: (rate, minStay) => {
+                            onApply: (rate, nights) => {
                                 if (!selection) return
                                 writeNights(selection.roomTypeId, (next) => {
-                                    for (const day of picked) {
-                                        next.set(day, minStay == null ? { rate } : { rate, minStay })
+                                    for (const day of nights) {
+                                        // The popover no longer asks for a minimum
+                                        // stay, so whatever this night already had
+                                        // has to survive the price change.
+                                        const kept = next.get(day)?.minStay
+                                        next.set(day, kept == null ? { rate } : { rate, minStay: kept })
                                     }
                                 })
                             },
-                            onReset: () => {
+                            onReset: (nights) => {
                                 if (!selection) return
                                 writeNights(selection.roomTypeId, (next) => {
-                                    for (const day of picked) next.delete(day)
+                                    for (const day of nights) next.delete(day)
                                 })
                             },
                             onSave: () => { if (selection) void saveRoomType(selection.roomTypeId) },

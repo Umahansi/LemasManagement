@@ -41,8 +41,8 @@ type Props = {
         current: number | null
         busy: boolean
         dirty: boolean
-        onApply: (rate: number, minStay: number | null) => void
-        onReset: () => void
+        onApply: (rate: number, nights: string[]) => void
+        onReset: (nights: string[]) => void
         onSave: () => void
     }
 }
@@ -290,6 +290,24 @@ function RoomTypeRows({
                             days.findIndex((d) => iso(d) === (mine.anchor <= mine.current ? mine.anchor : mine.current)) * COL,
                             days.length * COL - POPOVER_WIDTH,
                         ))}
+                        min={iso(days[0]!)}
+                        max={iso(days[days.length - 1]!)}
+                        // Typing in the box, or nudging it with the arrow keys,
+                        // can land years away. Held inside the window the grid
+                        // is showing, so a stray keystroke cannot quietly pick
+                        // a thousand nights that nobody can see.
+                        onRange={(from, to) => {
+                            const lo = iso(days[0]!)
+                            const hi = iso(days[days.length - 1]!)
+                            const hold = (d: string) => (d < lo ? lo : d > hi ? hi : d)
+                            const a = hold(from)
+                            const b = hold(to)
+                            onSelect({
+                                roomTypeId: roomType.id,
+                                anchor: a <= b ? a : b,
+                                current: a <= b ? b : a,
+                            })
+                        }}
                         onApply={edit.onApply}
                         onReset={edit.onReset}
                         onClose={() => onSelect(null)}
