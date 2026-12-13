@@ -3,7 +3,10 @@ import { useOutletContext } from 'react-router-dom'
 import { Info, Loader2 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import RatesListView from '../components/RatesListView'
-import { rangeDays, startOfDay, addDays, type StayLike } from '../components/ratesListDays'
+import RatesMonthView from '../components/RatesMonthView'
+import RatesYearView, { type YearFilter } from '../components/RatesYearView'
+import { useRoomTypeRates } from '../components/useRoomTypeRates'
+import { rangeDays, startOfDay, startOfMonth, addDays, type StayLike } from '../components/ratesListDays'
 import DateRangePicker from '../components/DateRangePicker'
 import { useNestizStatus } from '../components/useNestizStatus'
 import { getUnits, type Unit } from '../services/unitService'
@@ -31,6 +34,9 @@ export default function RatesPage() {
     const [view, setView] = useState<View>('list')
     const [start, setStart] = useState(() => startOfDay(new Date()))
     const [end, setEnd] = useState(() => addDays(startOfDay(new Date()), WINDOW - 1))
+    const [month, setMonth] = useState(() => startOfMonth(new Date()))
+    const [yearFrom, setYearFrom] = useState(() => startOfMonth(new Date()))
+    const [yearFilter, setYearFilter] = useState<YearFilter>('all')
     const [perGuest, setPerGuest] = useState(false)
     const [restrictions, setRestrictions] = useState(false)
     const [units, setUnits] = useState<Unit[]>([])
@@ -54,6 +60,7 @@ export default function RatesPage() {
         () => (status?.roomTypes ?? []).filter((rt) => rt.nestizListingId),
         [status]
     )
+    const { rates } = useRoomTypeRates(roomTypes.map((rt) => rt.id))
 
     if (!property) return <div className="p-6 text-sm text-muted-foreground">Property not found.</div>
     if (!isAdmin()) {
@@ -90,27 +97,69 @@ export default function RatesPage() {
                 </div>
             </div>
 
-            {/* ---- toolbar ---- */}
-            <div className="flex flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
-                <DateRangePicker
-                    from={start} to={end}
-                    onChange={(a, z) => { setStart(a); setEnd(z) }}
-                />
-                <label className="flex items-center gap-2 text-sm text-foreground">
-                    <input
-                        type="checkbox" checked={perGuest} onChange={(e) => setPerGuest(e.target.checked)}
-                        className="h-4 w-4 rounded border-input"
+            {/* ---- toolbar, different per view ---- */}
+            {view === 'yearly' ? (
+                <div className="flex flex-wrap items-end gap-4 px-4 py-3 sm:px-6">
+                    <label className="text-xs text-muted-foreground">
+                        Year
+                        <select
+                            value={yearFrom.getFullYear() === new Date().getFullYear()
+                                && yearFrom.getMonth() === new Date().getMonth() ? 'rolling' : String(yearFrom.getFullYear())}
+                            onChange={(e) => setYearFrom(e.target.value === 'rolling'
+                                ? startOfMonth(new Date())
+                                : new Date(Number(e.target.value), 0, 1))}
+                            className="mt-0.5 block h-9 rounded-md border border-input bg-card px-2 text-sm text-foreground"
+                        >
+                            <option value="rolling">Next 12 months</option>
+                            {[0, 1, 2].map((n) => {
+                                const y = new Date().getFullYear() + n
+                                return <option key={y} value={y}>{y}</option>
+                            })}
+                        </select>
+                    </label>
+                    {/* Highlight rather than hide: the shape of the month has
+                        to stay readable whichever filter is on. */}
+                    <div className="flex overflow-hidden rounded-full border border-input">
+                        {([
+                            { value: 'all', label: 'All dates' },
+                            { value: 'bookable', label: 'Bookable dates' },
+                            { value: 'soldout', label: 'Sold out dates' },
+                        ] as const).map((f) => (
+                            <button
+                                key={f.value} type="button" onClick={() => setYearFilter(f.value)}
+                                className={`h-9 px-4 text-sm ${
+                                    yearFilter === f.value
+                                        ? 'bg-primary font-medium text-primary-foreground'
+                                        : 'bg-card text-foreground hover:bg-muted'
+                                }`}
+                            >
+                                {f.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            ) : view === 'list' ? (
+                <div className="flex flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
+                    <DateRangePicker
+                        from={start} to={end}
+                        onChange={(a, z) => { setStart(a); setEnd(z) }}
                     />
-                    Pricing per guest
-                </label>
-                <label className="flex items-center gap-2 text-sm text-foreground">
-                    <input
-                        type="checkbox" checked={restrictions} onChange={(e) => setRestrictions(e.target.checked)}
-                        className="h-4 w-4 rounded border-input"
-                    />
-                    Restrictions
-                </label>
-            </div>
+                    <label className="flex items-center gap-2 text-sm text-foreground">
+                        <input
+                            type="checkbox" checked={perGuest} onChange={(e) => setPerGuest(e.target.checked)}
+                            className="h-4 w-4 rounded border-input"
+                        />
+                        Pricing per guest
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-foreground">
+                        <input
+                            type="checkbox" checked={restrictions} onChange={(e) => setRestrictions(e.target.checked)}
+                            className="h-4 w-4 rounded border-input"
+                        />
+                        Restrictions
+                    </label>
+                </div>
+            ) : null}
 
             {error && (
                 <div className="mx-4 mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 sm:mx-6 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
@@ -120,16 +169,23 @@ export default function RatesPage() {
 
             {/* ---- the grid ---- */}
             <div className="min-h-0 flex-1 overflow-y-auto border-t border-border">
-                {view !== 'list' ? (
-                    <p className="p-6 text-sm text-muted-foreground">
-                        {VIEWS.find((v) => v.value === view)?.label} is not built yet.
-                    </p>
-                ) : !status?.nestizEnabled ? (
+                {!status?.nestizEnabled ? (
                     <p className="p-6 text-sm text-muted-foreground">
                         {property.title} is not on the channel manager, so there are no platform rates to show.
                     </p>
                 ) : roomTypes.length === 0 ? (
                     <p className="p-6 text-sm text-muted-foreground">No room type exists in Nestiz yet.</p>
+                ) : view === 'yearly' ? (
+                    <RatesYearView
+                        roomTypes={roomTypes} units={units} bookings={bookings}
+                        from={yearFrom} filter={yearFilter}
+                    />
+                ) : view === 'monthly' ? (
+                    <RatesMonthView
+                        roomTypes={roomTypes} units={units} bookings={bookings} rates={rates}
+                        month={month}
+                        onShiftMonth={(by) => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + by, 1))}
+                    />
                 ) : (
                     <RatesListView
                         roomTypes={roomTypes} units={units} bookings={bookings} days={days}

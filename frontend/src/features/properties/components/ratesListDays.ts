@@ -124,3 +124,22 @@ export function statusRuns(soldOut: boolean[]): { from: number; to: number; sold
     }
     return runs
 }
+
+/** Monday-first cells for one month: leading blanks, then every day. */
+export function monthCells(year: number, month: number): (Date | null)[] {
+    const first = new Date(year, month, 1)
+    const blanks = (first.getDay() + 6) % 7
+    const length = daysInMonth(first)
+    return [
+        ...Array.from({ length: blanks }, () => null),
+        ...Array.from({ length }, (_, i) => new Date(year, month, i + 1)),
+    ]
+}
+
+/** `count` months starting at `from`, as {year, month} pairs. */
+export function monthsFrom(from: Date, count: number): { year: number; month: number }[] {
+    return Array.from({ length: count }, (_, i) => {
+        const d = new Date(from.getFullYear(), from.getMonth() + i, 1)
+        return { year: d.getFullYear(), month: d.getMonth() }
+    })
+}

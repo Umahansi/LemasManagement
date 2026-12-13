@@ -85,7 +85,9 @@
       "ClaudeInChromeDomain(localhost:5174)",
       "ClaudeInChromeDomain(localhost:5180)",
       "ClaudeInChromeDomain(localhost:5173)",
-      "ClaudeInChromeDomain(nestiz.fr)"
+      "ClaudeInChromeDomain(nestiz.fr)",
+      "ClaudeInChromeDomain(admin.booking.com)",
+      "ClaudeInChromeDomain(account.booking.com)"
     ],
     "additionalDirectories": [
       "\\tmp"
