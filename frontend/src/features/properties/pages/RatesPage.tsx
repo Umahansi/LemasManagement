@@ -12,6 +12,7 @@ import {
 import { collapse, expand, type Night } from '../components/nestizRateDays'
 import { saveRoomTypeRates } from '../services/nestizService'
 import DateRangePicker from '../components/DateRangePicker'
+import PerGuestPricingDialog from '../components/PerGuestPricingDialog'
 import { useNestizStatus, nestizErrorText } from '../components/useNestizStatus'
 import { getUnits, type Unit } from '../services/unitService'
 import { getBookings } from '../../bookings/services/bookingService'
@@ -72,6 +73,9 @@ export default function RatesPage() {
     const [selection, setSelection] = useState<Selection | null>(null)
     const [saving, setSaving] = useState<string | null>(null)
     const [saveNote, setSaveNote] = useState<string | null>(null)
+    /** The room type whose per-guest ladder is open, if any. */
+    const [ladderFor, setLadderFor] = useState<string | null>(null)
+    const [ladderError, setLadderError] = useState<string | null>(null)
     const [saveError, setSaveError] = useState<string | null>(null)
 
     const nightsOf = (id: string) => edits[id] ?? expand(rates[id]?.rateRanges ?? [])
@@ -99,6 +103,31 @@ export default function RatesPage() {
             change(next)
             return { ...current, [id]: next }
         })
+    }
+
+    // The ladder lives on the listing rather than the calendar, so saving it
+    // re-sends the listing and then the window - which is what makes the new
+    // figures apply to nights already pushed.
+    const saveLadder = async (id: string, guestsIncluded: number, fewerGuestDiscount: number) => {
+        const r = rates[id]
+        if (!r) return
+        setSaving(id); setLadderError(null); setSaveError(null); setSaveNote(null)
+        try {
+            await saveRoomTypeRates(id, {
+                rateRanges: collapse(nightsOf(id), r.otaRateUSD, r.otaMinStay ?? undefined),
+                otaRateUSD: r.otaRateUSD,
+                otaMinStay: r.otaMinStay ?? null,
+                guestsIncluded,
+                fewerGuestDiscount,
+            })
+            setLadderFor(null)
+            reloadRates()
+            setSaveNote('Saved. Smaller parties are priced from the new ladder.')
+        } catch (err) {
+            setLadderError(nestizErrorText(err, 'Could not save the per-guest prices'))
+        } finally {
+            setSaving(null)
+        }
     }
 
     const saveRoomType = async (id: string) => {
@@ -262,7 +291,7 @@ export default function RatesPage() {
                         perGuest={perGuest} restrictions={restrictions}
                         rates={rates} nightsOf={nightsOf}
                         selection={selection} onSelect={setSelection}
-                        onEditLadder={() => setSaveNote('Pricing per guest is not editable here yet.')}
+                        onEditLadder={(id) => { setLadderError(null); setLadderFor(id) }}
                         edit={{
                             current: pickedRate,
                             currentClosed: pickedClosed,
@@ -317,6 +346,19 @@ export default function RatesPage() {
                 )}
             </div>
 
+            {ladderFor && rates[ladderFor] && (
+                <PerGuestPricingDialog
+                    label={rates[ladderFor].label}
+                    maxGuests={rates[ladderFor].maxGuests}
+                    guestsIncluded={rates[ladderFor].guestsIncluded}
+                    base={rates[ladderFor].otaRateUSD}
+                    discount={rates[ladderFor].fewerGuestDiscount}
+                    busy={saving === ladderFor}
+                    error={ladderError}
+                    onClose={() => setLadderFor(null)}
+                    onSave={(included, off) => void saveLadder(ladderFor, included, off)}
+                />
+            )}
         </div>
     )
 }

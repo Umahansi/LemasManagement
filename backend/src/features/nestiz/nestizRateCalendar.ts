@@ -175,21 +175,26 @@ export function validateOverride(
  * What a platform that prices per guest will quote, so the figures can be
  * shown before they are sent.
  *
- * Nestiz carries one rate per night plus guests_included and extra_guest_fee,
- * so the ladder it can express is linear: every guest past the included count
- * adds the same amount. A platform's own grid may step unevenly, and that
- * shape cannot be sent through this route - the extranet keeps it.
+ * Nestiz carries one rate per night plus three figures on the listing:
+ * guests_included, extra_guest_fee for every guest above it, and
+ * fewer_guest_discount for every guest below. So the ladder it can express
+ * has one slope each way and no steps of its own. Booking's own table sets a
+ * separate percentage per occupancy; that shape cannot be sent through this
+ * route, and the extranet keeps it.
  */
 export function occupancyLadder(
     rate: number,
     maxGuests: number,
     guestsIncluded: number,
-    extraGuestFee: number
+    extraGuestFee: number,
+    fewerGuestDiscount: number = 0
 ): { guests: number; price: number }[] {
     const out: { guests: number; price: number }[] = [];
     for (let guests = 1; guests <= maxGuests; guests++) {
         const extra = Math.max(0, guests - guestsIncluded);
-        out.push({ guests, price: Math.round((rate + extra * extraGuestFee) * 100) / 100 });
+        const fewer = Math.max(0, guestsIncluded - guests);
+        const price = rate + extra * extraGuestFee - fewer * fewerGuestDiscount;
+        out.push({ guests, price: Math.round(price * 100) / 100 });
     }
     return out;
 }

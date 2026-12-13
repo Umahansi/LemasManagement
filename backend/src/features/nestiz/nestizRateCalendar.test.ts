@@ -162,5 +162,19 @@ check('one included, then $60 a head',
     occupancyLadder(180, 4, 1, 60).map((r) => r.price), [180, 240, 300, 360]);
 check('the ladder is as long as max guests', occupancyLadder(400, 10, 10, 0).length, 10);
 
+// Below the included count the other figure applies. Lemas sells whole units
+// with everyone included, so this is the only way a smaller party is quoted
+// anything but the full price.
+check('a discount a head below the included count',
+    occupancyLadder(400, 4, 4, 0, 50).map((r) => r.price), [250, 300, 350, 400]);
+check('no discount means one price for any party',
+    occupancyLadder(400, 4, 4, 0, 0).map((r) => r.price), [400, 400, 400, 400]);
+check('both slopes at once', occupancyLadder(400, 5, 3, 60, 40).map((r) => r.price),
+    [320, 360, 400, 460, 520]);
+// The step is the same every guest down, so a big one runs out of room. The
+// route refuses this before it is stored; the ladder itself just says so.
+check('a discount can run the price into the ground',
+    occupancyLadder(425, 10, 10, 0, 50)[0]?.price, -25);
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

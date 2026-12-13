@@ -111,6 +111,12 @@ const nestizRoomType = new mongoose.Schema({
     // a one-guest price and multiplied.
     guestsIncluded: { type: Number, min: 1, max: 30 },
     extraGuestFee: { type: Number, min: 0 },
+    // And the other direction: taken off for every guest BELOW the included
+    // count, which is how the platforms quote a smaller party in a whole
+    // unit. One figure, so the discount is the same step each guest down -
+    // Booking's own table sets a separate percentage per occupancy and that
+    // shape has nowhere to go here.
+    fewerGuestDiscount: { type: Number, min: 0 },
     // Overrides the max_guests sent to Nestiz, which otherwise comes from
     // Unit.capacity. Needed because the platform's own idea of occupancy can
     // differ from the room's: Booking.com sells the Bungalow per guest up to

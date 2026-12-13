@@ -246,6 +246,8 @@ export type RoomTypeRates = {
     /** Guests covered by the base rate; above this, extraGuestFee applies. */
     guestsIncluded: number
     extraGuestFee: number
+    /** Taken off per guest BELOW guestsIncluded. One figure, so the ladder steps evenly. */
+    fewerGuestDiscount: number
     rateRanges: RateRange[]
     /** What a per-guest platform would quote, so it can be read before sending. */
     ladder: { guests: number; price: number }[]
@@ -276,6 +278,7 @@ export const saveRoomTypeRates = (
         maxGuestsOverride?: number | null
         guestsIncluded?: number | null
         extraGuestFee?: number | null
+        fewerGuestDiscount?: number | null
         push?: boolean
     }
 ) => apiClient.put<{

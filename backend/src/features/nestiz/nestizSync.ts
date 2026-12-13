@@ -243,6 +243,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     max_guests: maxGuests,
                     guests_included: existing?.guestsIncluded ?? maxGuests,
                     extra_guest_fee: existing?.extraGuestFee ?? 0,
+                    fewer_guest_discount: existing?.fewerGuestDiscount ?? 0,
                     // city/country/currency/timezone are inherited from the
                     // property; sending them on a listing with a property_id
                     // is a 422.
@@ -266,6 +267,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                 // rate being read as a one-guest price and multiplied up.
                 guests_included: existing?.guestsIncluded ?? maxGuests,
                 extra_guest_fee: existing?.extraGuestFee ?? 0,
+                fewer_guest_discount: existing?.fewerGuestDiscount ?? 0,
             });
         }
 

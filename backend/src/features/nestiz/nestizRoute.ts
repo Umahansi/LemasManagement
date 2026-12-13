@@ -742,6 +742,7 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
         const maxGuests = roomType.maxGuestsOverride ?? 2;
         const guestsIncluded = roomType.guestsIncluded ?? maxGuests;
         const extraGuestFee = roomType.extraGuestFee ?? 0;
+        const fewerGuestDiscount = roomType.fewerGuestDiscount ?? 0;
         res.json({
             roomTypeId: String(roomType._id),
             label: roomType.unitTypeLabel,
@@ -750,6 +751,7 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
             maxGuests,
             guestsIncluded,
             extraGuestFee,
+            fewerGuestDiscount,
             rateRanges: (roomType.rateRanges ?? []).map((r: any) => ({
                 from: r.from?.toISOString().slice(0, 10),
                 to: r.to?.toISOString().slice(0, 10),
@@ -760,7 +762,7 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
             })),
             // What a per-guest platform would quote, so the figures can be
             // read before they are sent rather than discovered on the site.
-            ladder: occupancyLadder(roomType.otaRateUSD ?? 0, maxGuests, guestsIncluded, extraGuestFee),
+            ladder: occupancyLadder(roomType.otaRateUSD ?? 0, maxGuests, guestsIncluded, extraGuestFee, fewerGuestDiscount),
             // And how each connected platform prices parties, which is not a
             // thing Lemas gets to decide. A platform that sells to bigger
             // parties than this room type admits prices those parties from its
@@ -877,6 +879,17 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
             set.extraGuestFee = fee;
         }
 
+        if (req.body?.fewerGuestDiscount === null || req.body?.fewerGuestDiscount === '') {
+            unset.fewerGuestDiscount = '';
+        } else if (req.body?.fewerGuestDiscount !== undefined) {
+            const off = Number(req.body.fewerGuestDiscount);
+            if (!Number.isFinite(off) || off < 0) {
+                res.status(400).json({ message: 'The smaller-party discount cannot be negative' });
+                return;
+            }
+            set.fewerGuestDiscount = off;
+        }
+
         // A supplement is not a rate, so Nestiz bounds the one and not the
         // other - but what a platform quotes is the two multiplied together,
         // and a mistyped step turns $420 a night into $7,990 with nothing
@@ -890,12 +903,27 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         const effectiveFee = unset.extraGuestFee !== undefined
             ? 0
             : Number(set.extraGuestFee ?? roomType.extraGuestFee ?? 0);
-        const ladder = occupancyLadder(effectiveBase, maxGuests, effectiveIncluded, effectiveFee);
+        const effectiveOff = unset.fewerGuestDiscount !== undefined
+            ? 0
+            : Number(set.fewerGuestDiscount ?? roomType.fewerGuestDiscount ?? 0);
+        const ladder = occupancyLadder(effectiveBase, maxGuests, effectiveIncluded, effectiveFee, effectiveOff);
         const top = ladder[ladder.length - 1];
         if (effectiveFee > 0 && top && top.price > bounds.max) {
             res.status(400).json({
                 message: `At ${maxGuests} guests that works out as USD ${top.price} a night, above the `
                     + `${bounds.max} Nestiz allows. Lower the charge per extra guest.`,
+            });
+            return;
+        }
+        // And the other end. A discount repeated down to one guest runs out
+        // of room long before the typist notices: $425 less $50 a head is
+        // $-25 for a single guest, which Nestiz refuses as a rate and which
+        // no platform should ever be offered.
+        const bottom = ladder[0];
+        if (effectiveOff > 0 && bottom && bottom.price < bounds.min) {
+            res.status(400).json({
+                message: `At 1 guest that works out as USD ${bottom.price} a night, below the `
+                    + `${bounds.min} Nestiz allows. Lower the discount for smaller parties.`,
             });
             return;
         }
@@ -910,14 +938,22 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         // never be sent. Cleared here and a full push queued.
         await NestizRoomType.updateOne({ _id: roomType._id }, { $unset: { calendarPushedThrough: '' } });
 
-        // max_guests lives on the LISTING, not on the calendar, so a calendar
-        // push would store the new number in Lemas and leave Nestiz on the old
-        // one. That exact gap is what refused the Expedia activation with
-        // "guests_included cannot be more than max_guests": the override was
-        // set in Lemas months before anything pushed it. Syncing here means
-        // saving the figure is the same action as sending it.
+        // Occupancy lives on the LISTING, not on the calendar, so a calendar
+        // push would store the new figures in Lemas and leave Nestiz on the
+        // old ones. That exact gap is what refused the Expedia activation
+        // with "guests_included cannot be more than max_guests": the override
+        // was set in Lemas months before anything pushed it. Syncing here
+        // means saving a figure is the same action as sending it.
+        //
+        // All four of them, not only max_guests. guests_included,
+        // extra_guest_fee and fewer_guest_discount decide what a per-guest
+        // platform quotes, and until now they were stored and never sent -
+        // so the screen showed one ladder and the platforms sold another.
+        const occupancyChanged = maxGuestsChanged
+            || ['guestsIncluded', 'extraGuestFee', 'fewerGuestDiscount']
+                .some((f) => set[f] !== undefined || unset[f] !== undefined);
         let listingSynced = false;
-        if (maxGuestsChanged) {
+        if (occupancyChanged) {
             await syncPropertyToNestiz(client, String(roomType.propertyId));
             listingSynced = true;
         }
