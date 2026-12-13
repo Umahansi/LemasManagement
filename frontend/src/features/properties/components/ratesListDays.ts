@@ -33,6 +33,32 @@ export function windowDays(start: Date, count: number): Date[] {
     return Array.from({ length: count }, (_, i) => addDays(start, i))
 }
 
+/**
+ * Every day from `from` to `to` inclusive, either way round.
+ *
+ * Capped, because every day is a column and a careless year-long pick would
+ * lay out 365 of them across four rows per room type.
+ */
+export const RANGE_CAP = 120
+
+export function rangeDays(from: Date, to: Date, cap = RANGE_CAP): Date[] {
+    let a = startOfDay(from)
+    let z = startOfDay(to)
+    if (z < a) { const swap = a; a = z; z = swap }
+    const out: Date[] = []
+    for (let d = a; d <= z && out.length < cap; d = addDays(d, 1)) out.push(d)
+    return out.length > 0 ? out : [a]
+}
+
+/** The first of the month `d` falls in. */
+export const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1)
+
+/** Days in the month `d` falls in. */
+export const daysInMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+
+export const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December']
+
 /** "Dec 13, 2026 - Jan 12, 2027" */
 export function rangeLabel(days: Date[]): string {
     const a = days[0]

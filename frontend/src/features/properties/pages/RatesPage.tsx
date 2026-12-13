@@ -3,7 +3,8 @@ import { useOutletContext } from 'react-router-dom'
 import { Info, Loader2 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import RatesListView from '../components/RatesListView'
-import { rangeLabel, startOfDay, addDays, windowDays, type StayLike } from '../components/ratesListDays'
+import { rangeDays, startOfDay, addDays, type StayLike } from '../components/ratesListDays'
+import DateRangePicker from '../components/DateRangePicker'
 import { useNestizStatus } from '../components/useNestizStatus'
 import { getUnits, type Unit } from '../services/unitService'
 import { getBookings } from '../../bookings/services/bookingService'
@@ -19,7 +20,7 @@ const VIEWS = [
 
 type View = typeof VIEWS[number]['value']
 
-const WINDOW = 31   // days across, as the extranets show it
+const WINDOW = 31   // days across to begin with, as the extranets show it
 
 export default function RatesPage() {
     const { property } = useOutletContext<PropertyDetailContext>()
@@ -29,6 +30,7 @@ export default function RatesPage() {
     const { status, loading, error } = useNestizStatus(propertyId)
     const [view, setView] = useState<View>('list')
     const [start, setStart] = useState(() => startOfDay(new Date()))
+    const [end, setEnd] = useState(() => addDays(startOfDay(new Date()), WINDOW - 1))
     const [perGuest, setPerGuest] = useState(false)
     const [restrictions, setRestrictions] = useState(false)
     const [units, setUnits] = useState<Unit[]>([])
@@ -47,7 +49,7 @@ export default function RatesPage() {
         return () => { cancelled = true }
     }, [propertyId])
 
-    const days = useMemo(() => windowDays(start, WINDOW), [start])
+    const days = useMemo(() => rangeDays(start, end), [start, end])
     const roomTypes = useMemo(
         () => (status?.roomTypes ?? []).filter((rt) => rt.nestizListingId),
         [status]
@@ -90,9 +92,10 @@ export default function RatesPage() {
 
             {/* ---- toolbar ---- */}
             <div className="flex flex-wrap items-center gap-4 px-4 py-3 sm:px-6">
-                <div className="h-9 min-w-[13rem] rounded-md border border-input bg-card px-3 text-sm leading-9 text-foreground">
-                    {rangeLabel(days)}
-                </div>
+                <DateRangePicker
+                    from={start} to={end}
+                    onChange={(a, z) => { setStart(a); setEnd(z) }}
+                />
                 <label className="flex items-center gap-2 text-sm text-foreground">
                     <input
                         type="checkbox" checked={perGuest} onChange={(e) => setPerGuest(e.target.checked)}
@@ -130,7 +133,7 @@ export default function RatesPage() {
                 ) : (
                     <RatesListView
                         roomTypes={roomTypes} units={units} bookings={bookings} days={days}
-                        onShift={(by) => setStart((s) => addDays(s, by))}
+                        onShift={(by) => { setStart((d) => addDays(d, by)); setEnd((d) => addDays(d, by)) }}
                         perGuest={perGuest} restrictions={restrictions}
                     />
                 )}
