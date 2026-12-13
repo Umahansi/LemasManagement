@@ -3,7 +3,6 @@ import { useOutletContext } from 'react-router-dom'
 import { Info, Loader2 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import RatesListView, { type Selection } from '../components/RatesListView'
-import RatesBulkEditBar from '../components/RatesBulkEditBar'
 import RatesMonthView from '../components/RatesMonthView'
 import RatesYearView, { type YearFilter } from '../components/RatesYearView'
 import { useRoomTypeRates } from '../components/useRoomTypeRates'
@@ -256,30 +255,30 @@ export default function RatesPage() {
                         rates={rates} nightsOf={nightsOf}
                         selection={selection} onSelect={setSelection}
                         onEditLadder={() => setSaveNote('Pricing per guest is not editable here yet.')}
+                        edit={{
+                            current: pickedRate,
+                            busy: saving === selection?.roomTypeId,
+                            dirty: selection ? edits[selection.roomTypeId] !== undefined : false,
+                            onApply: (rate, minStay) => {
+                                if (!selection) return
+                                writeNights(selection.roomTypeId, (next) => {
+                                    for (const day of picked) {
+                                        next.set(day, minStay == null ? { rate } : { rate, minStay })
+                                    }
+                                })
+                            },
+                            onReset: () => {
+                                if (!selection) return
+                                writeNights(selection.roomTypeId, (next) => {
+                                    for (const day of picked) next.delete(day)
+                                })
+                            },
+                            onSave: () => { if (selection) void saveRoomType(selection.roomTypeId) },
+                        }}
                     />
                 )}
             </div>
 
-            {selection && (
-                <RatesBulkEditBar
-                    nights={picked}
-                    current={pickedRate}
-                    busy={saving === selection.roomTypeId}
-                    dirty={edits[selection.roomTypeId] !== undefined}
-                    onApply={(rate, minStay) => writeNights(selection.roomTypeId, (next) => {
-                        for (const day of picked) {
-                            next.set(day, minStay == null
-                                ? { rate: rate as number }
-                                : { rate: rate as number, minStay })
-                        }
-                    })}
-                    onReset={() => writeNights(selection.roomTypeId, (next) => {
-                        for (const day of picked) next.delete(day)
-                    })}
-                    onClear={() => setSelection(null)}
-                    onSave={() => { void saveRoomType(selection.roomTypeId) }}
-                />
-            )}
         </div>
     )
 }

@@ -7,6 +7,7 @@ import {
     statusRuns, WEEKDAYS_SHORT, type StayLike,
 } from './ratesListDays'
 import type { Night } from './nestizRateDays'
+import RatesEditPopover, { POPOVER_WIDTH } from './RatesEditPopover'
 
 // Rates and availability as the extranets lay it out: dates across the top,
 // one row per thing you can change, the whole lot scrolling sideways under a
@@ -35,6 +36,15 @@ type Props = {
     selection: Selection | null
     onSelect: (s: Selection | null) => void
     onEditLadder: (roomTypeId: string) => void
+    /** Everything the popover over the picked nights needs. */
+    edit: {
+        current: number | null
+        busy: boolean
+        dirty: boolean
+        onApply: (rate: number, minStay: number | null) => void
+        onReset: () => void
+        onSave: () => void
+    }
 }
 
 /** One labelled row: pinned label on the left, day columns on the right. */
@@ -83,7 +93,7 @@ function Cells({ days, soldOut, render }: {
 /** One room type's block of rows. */
 function RoomTypeRows({
     roomType, units, bookings, days, perGuest, restrictions,
-    rates, nights, selection, onSelect, onEditLadder,
+    rates, nights, selection, onSelect, onEditLadder, edit,
 }: {
     roomType: NestizRoomTypeStatus
     units: Unit[]
@@ -96,6 +106,7 @@ function RoomTypeRows({
     selection: Selection | null
     onSelect: (s: Selection | null) => void
     onEditLadder: () => void
+    edit: Props['edit']
 }) {
     // A drag ends wherever the pointer is released, which is often outside the
     // grid, so the end is caught on the window rather than on a cell.
@@ -265,6 +276,26 @@ function RoomTypeRows({
                         )
                     })}
                 </div>
+
+                {/* Anchored to the first picked night, and held inside the row
+                    so it scrolls with the dates. Clamped at both ends: against
+                    the right edge it would otherwise hang off the grid. */}
+                {mine && picked.size > 0 && (
+                    <RatesEditPopover
+                        nights={[...picked]}
+                        current={edit.current}
+                        busy={edit.busy}
+                        dirty={edit.dirty}
+                        left={Math.max(0, Math.min(
+                            days.findIndex((d) => iso(d) === (mine.anchor <= mine.current ? mine.anchor : mine.current)) * COL,
+                            days.length * COL - POPOVER_WIDTH,
+                        ))}
+                        onApply={edit.onApply}
+                        onReset={edit.onReset}
+                        onClose={() => onSelect(null)}
+                        onSave={edit.onSave}
+                    />
+                )}
             </Row>
 
             {/* Off by default, exactly as the extranets have it: the ladder is
@@ -292,14 +323,17 @@ function RoomTypeRows({
 
 export default function RatesListView({
     roomTypes, units, bookings, days, onShift, perGuest, restrictions,
-    rates, nightsOf, selection, onSelect, onEditLadder,
+    rates, nightsOf, selection, onSelect, onEditLadder, edit,
 }: Props) {
     const months = useMemo(() => monthSpans(days), [days])
     const width = days.length * COL
 
     return (
         <div className="overflow-x-auto">
-            <div style={{ minWidth: LABELS + width }}>
+            {/* The popover hangs below the last row, and overflow-x on this
+                container clips anything past the content box. Room is made for
+                it rather than letting it be cut in half. */}
+            <div style={{ minWidth: LABELS + width, paddingBottom: selection ? 300 : 0 }}>
                 {/* month headings */}
                 <div className="flex border-b border-border">
                     <div className="sticky left-0 z-20 shrink-0 bg-card" style={{ width: LABELS }} />
@@ -356,7 +390,7 @@ export default function RatesListView({
                         days={days} perGuest={perGuest} restrictions={restrictions}
                         rates={rates[rt.id]} nights={nightsOf(rt.id)}
                         selection={selection} onSelect={onSelect}
-                        onEditLadder={() => onEditLadder(rt.id)}
+                        onEditLadder={() => onEditLadder(rt.id)} edit={edit}
                     />
                 ))}
             </div>
