@@ -182,6 +182,50 @@ export type NestizChannelOption = {
     title?: string;
 };
 
+/**
+ * A rate plan on a listing. `standard` always exists and is the calendar
+ * itself; everything else is created by us.
+ *
+ * A `derived` plan is the parent's rate with `adjustment` applied, rounded to
+ * the cent, and inherits the parent's restrictions unless `inherit` says
+ * otherwise. That is what makes it the right shape for "Booking.com pays $15
+ * more a night": one object, no second calendar to keep in step.
+ *
+ * Verified against the sandbox on 2026-12-20: a derived plan at
+ * `{type:'amount', value:15}` over a standard calendar of 280/300 read back
+ * as 295/315, with `closed` carried through unchanged.
+ */
+export type NestizRatePlan = {
+    object: 'rate_plan';
+    id: string;
+    listing_id?: string;
+    name: string;
+    kind: 'derived' | 'independent';
+    parent_rate_plan_id?: string | null;
+    adjustment?: { type: 'percent' | 'amount'; value: number } | null;
+    inherit?: Record<string, boolean>;
+    meal_type?: string;
+};
+
+export type NestizRatePlanInput = {
+    name: string;
+    kind?: 'derived' | 'independent';
+    /** `standard` by default, and immutable once the plan exists. */
+    parent_rate_plan_id?: string;
+    adjustment?: { type: 'percent' | 'amount'; value: number };
+    inherit?: Record<string, boolean>;
+    meal_type?: string;
+};
+
+/** One of the platform's other rates, fed by one of our derived plans. */
+export type NestizRateMapping = {
+    object?: string;
+    option_id: string;
+    rate_plan_id: string;
+    rate_title?: string;
+    room_title?: string;
+};
+
 export type NestizPlatformInfo = {
     object?: string;
     channel: string;
@@ -453,6 +497,105 @@ export class NestizClient {
     /** Asks the platform for its future bookings again. Once a minute. */
     importChannelBookings(listingId: string, channel: string): Promise<unknown> {
         return this.request({ method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/import_bookings`, body: {} });
+    }
+
+    // ---- rate plans ------------------------------------------------------
+    //
+    // Nestiz carries a whole rate-plan tree per listing, which this
+    // integration did not use until per-platform pricing needed it. Checked
+    // against https://nestiz.fr/api/v1/openapi.json on 2026-12-20; the
+    // request bodies below are `additionalProperties: false` there, so an
+    // extra field is a 422 rather than something quietly ignored.
+
+    /** Every plan of the listing, `standard` first. */
+    listRatePlans(listingId: string): Promise<NestizList<NestizRatePlan>> {
+        return this.request({ method: 'GET', path: `/listings/${encodeURIComponent(listingId)}/rate_plans` });
+    }
+
+    createRatePlan(listingId: string, body: NestizRatePlanInput, idempotencyKey?: string): Promise<NestizRatePlan> {
+        return this.request({
+            method: 'POST', path: `/listings/${encodeURIComponent(listingId)}/rate_plans`, body,
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    /** `parent_rate_plan_id` cannot be changed here - only the rest. */
+    updateRatePlan(listingId: string, plan: string, body: Omit<NestizRatePlanInput, 'parent_rate_plan_id' | 'kind'>): Promise<NestizRatePlan> {
+        return this.request({
+            method: 'PATCH',
+            path: `/listings/${encodeURIComponent(listingId)}/rate_plans/${encodeURIComponent(plan)}`,
+            body,
+        });
+    }
+
+    /** Refused while a platform is fed by it, which is the documented behaviour. */
+    deleteRatePlan(listingId: string, plan: string): Promise<unknown> {
+        return this.request({
+            method: 'DELETE',
+            path: `/listings/${encodeURIComponent(listingId)}/rate_plans/${encodeURIComponent(plan)}`,
+        });
+    }
+
+    /**
+     * What the platforms mapped to this plan actually receive.
+     *
+     * The authority for any preview: rather than reimplement Nestiz's
+     * arithmetic and hope it agrees, read the figures back from the plan
+     * itself. Safe to call before activation - a plan with no platform
+     * mapped to it is just arithmetic sitting in Nestiz.
+     */
+    ratePlanCalendar(listingId: string, plan: string, from?: string, to?: string): Promise<NestizList<NestizCalendarNight>> {
+        return this.request({
+            method: 'GET',
+            path: `/listings/${encodeURIComponent(listingId)}/rate_plans/${encodeURIComponent(plan)}/calendar`,
+            query: { from, to },
+        });
+    }
+
+    /**
+     * Which plan feeds this platform's MAIN rate.
+     *
+     * Verified against the sandbox on 2026-12-20: returns 200 while the
+     * channel is merely `authorized` (`external_id: null`), so the price a
+     * platform will be given can be chosen before anything goes live. The
+     * docs add that switching it after activation "does not cut the listing
+     * off: only prices change".
+     */
+    setChannelRatePlan(listingId: string, channel: string, ratePlanId: string): Promise<NestizChannelConnection> {
+        return this.request({
+            method: 'PUT',
+            path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/rate_plan`,
+            body: { rate_plan_id: ratePlanId },
+        });
+    }
+
+    /** The platform's OTHER rates, each fed by one of our derived plans. */
+    listRateMappings(listingId: string, channel: string): Promise<NestizList<NestizRateMapping>> {
+        return this.request({
+            method: 'GET',
+            path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/rate_mappings`,
+        });
+    }
+
+    /** 409 when that plan is already mapped on this platform. */
+    mapRatePlan(listingId: string, channel: string, optionId: string, ratePlanId: string, idempotencyKey?: string): Promise<NestizRateMapping> {
+        return this.request({
+            method: 'POST',
+            path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/rate_mappings`,
+            body: { option_id: optionId, rate_plan_id: ratePlanId },
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+    }
+
+    /**
+     * Named in the prose docs but absent from the OpenAPI paths, so it is
+     * typed as unknown and callers must cope with a 404.
+     */
+    unmapRatePlan(listingId: string, channel: string, plan: string): Promise<unknown> {
+        return this.request({
+            method: 'DELETE',
+            path: `/listings/${encodeURIComponent(listingId)}/channels/${encodeURIComponent(channel)}/rate_mappings/${encodeURIComponent(plan)}`,
+        });
     }
 
     /** Removes the connection and its mapping. */

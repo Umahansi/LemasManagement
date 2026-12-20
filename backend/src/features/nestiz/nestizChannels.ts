@@ -345,27 +345,85 @@ export const optionIdOf = (option: NestizChannelOption): string | undefined =>
  * that channel rather than merging, so a stale error cannot survive a
  * successful reconnect.
  */
+export type ChannelStatePatch = {
+    status?: string;
+    hotelId?: string;
+    optionId?: string;
+    pricing?: string;
+    maxOccupancy?: number;
+    lastError?: string;
+    priceAdjustmentUSD?: number;
+    ratePlanId?: string;
+    ratePlanMode?: string;
+    extraRates?: { optionId: string; ratePlanId: string; label?: string; adjustmentUSD?: number }[];
+    /**
+     * An open safe price switch, or `null` to close one. Null rather than
+     * undefined on purpose: undefined means "nothing to say", and a finished
+     * switch has something to say - that it is over.
+     */
+    priceSwitch?: {
+        startedAt: Date;
+        wasStatus?: string | null;
+        quoted: { date: string; guests: number; price?: number; closed: boolean }[];
+    } | null;
+};
+
+/**
+ * Records what we now know about one platform on one room type.
+ *
+ * MERGES. It used to pull the channel entry and push a fresh one, which
+ * quietly dropped every field the caller did not happen to pass - that is why
+ * no connected channel in production still has its `hotelId`: activation
+ * passes status, optionId, pricing and maxOccupancy, and the hotel id went
+ * with the old entry. Harmless-looking until something needs to reconnect.
+ *
+ * Written field by field with the positional operator so two of these
+ * racing cannot lose one another's work, and so a field nobody mentioned
+ * keeps its value.
+ */
 export async function recordChannelState(
     roomTypeId: string | Types.ObjectId,
     channel: NestizChannel | string,
-    state: {
-        status?: string; hotelId?: string; optionId?: string; pricing?: string;
-        maxOccupancy?: number; lastError?: string;
-    }
+    state: ChannelStatePatch
 ): Promise<void> {
-    const entry: Record<string, unknown> = {
-        channel,
-        lastSyncAt: new Date(),
-        ...(state.status ? { status: state.status } : {}),
-        ...(state.hotelId ? { hotelId: state.hotelId } : {}),
-        ...(state.optionId ? { optionId: state.optionId } : {}),
-        ...(state.pricing ? { pricing: state.pricing } : {}),
-        ...(state.maxOccupancy ? { maxOccupancy: state.maxOccupancy } : {}),
-        ...(state.lastError ? { lastError: state.lastError } : {}),
-    };
-    // Drop any existing entry for this channel, then add the new one.
-    await NestizRoomType.updateOne({ _id: roomTypeId }, { $pull: { channels: { channel } } });
-    await NestizRoomType.updateOne({ _id: roomTypeId }, { $push: { channels: entry } });
+    const fields: Record<string, unknown> = { lastSyncAt: new Date() };
+    // Only keys the caller actually supplied. `undefined` means "nothing to
+    // say about this", never "clear it".
+    for (const [key, value] of Object.entries(state)) {
+        if (value !== undefined) fields[key] = value;
+    }
+
+    const positional: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(fields)) positional[`channels.$.${key}`] = value;
+
+    const updated = await NestizRoomType.updateOne(
+        { _id: roomTypeId, 'channels.channel': channel } as any,
+        { $set: positional }
+    );
+    if (updated.matchedCount === 0) {
+        // First time this platform has been touched for this room type.
+        await NestizRoomType.updateOne(
+            { _id: roomTypeId, channels: { $not: { $elemMatch: { channel } } } } as any,
+            { $push: { channels: { channel, ...fields } } } as any
+        );
+    }
+}
+
+/** Forgets one platform's pricing attachments without touching the rest. */
+export async function clearChannelRatePlan(
+    roomTypeId: string | Types.ObjectId,
+    channel: NestizChannel | string
+): Promise<void> {
+    await NestizRoomType.updateOne(
+        { _id: roomTypeId, 'channels.channel': channel } as any,
+        {
+            $unset: {
+                'channels.$.priceAdjustmentUSD': '',
+                'channels.$.ratePlanId': '',
+                'channels.$.ratePlanMode': '',
+            },
+        }
+    );
 }
 
 /**

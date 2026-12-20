@@ -41,20 +41,39 @@ export const CALENDAR_WINDOW_DAYS = 365;
 export const CALENDAR_MAX_NIGHTS = 730;
 
 /**
- * Whether `fewer_guest_discount` may be sent to Nestiz at all.
+ * Whether `fewer_guest_discount` may be sent to Nestiz.
  *
- * OFF until Nestiz confirm what the field means. Their docs give it only as
- * "a number"; Lemas reads it as an amount off PER GUEST below
- * guests_included, by symmetry with extra_guest_fee, and the sandbox accepts
- * and stores whatever is sent without ever revealing which reading it
- * applies. A flat total and a per-head amount differ by a factor of the party
- * size, so guessing wrong underprices a real booking on a real platform.
+ * ON. The question this waited on is answered, and by the documentation
+ * rather than by a guess: https://nestiz.fr/editeurs/docs, read 2026-12-20,
+ * lists the field as "per guest below guests_included, per night (double
+ * room sold to one person)".
  *
- * While this is false the field is left out of every listing payload, which
- * means Nestiz keeps whatever it already holds rather than being reset.
- * Turning it on is this one line, once Marie has answered.
+ * That is the reading Lemas already implemented - an amount off per head
+ * below the included count, by symmetry with extra_guest_fee, which the same
+ * table gives as "per additional guest, per night". The flag stays as a named
+ * constant rather than being deleted, because it is the switch to reach for
+ * if a platform ever turns out to apply it differently.
  */
-export const SEND_FEWER_GUEST_DISCOUNT = false;
+export const SEND_FEWER_GUEST_DISCOUNT = true;
+
+/**
+ * Whether this room type's smaller-party discount may be sent at all.
+ *
+ * Per room type, not globally, and deliberately so. Lemas has never sent
+ * `fewer_guest_discount` for any listing, so whatever Nestiz holds for one
+ * was not put there by us and we cannot see it without the live key. Sending
+ * `0` for a room type that never set a discount would therefore not be a
+ * no-op - it would be an assertion, and if Nestiz happened to hold something
+ * else it would silently change what small parties pay on every platform.
+ *
+ * So the field goes out only for a room type that has a value stored in
+ * Lemas. An UNSET discount means the key is omitted and Nestiz keeps its own
+ * value, which is exactly the behaviour Lemas Holiday Bungalow has today and
+ * must keep. A stored 0 is a deliberate clear and IS sent.
+ */
+export const sendsFewerGuestDiscount = (
+    roomType: { fewerGuestDiscount?: number | null | undefined } | null | undefined
+): boolean => SEND_FEWER_GUEST_DISCOUNT && typeof roomType?.fewerGuestDiscount === 'number';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -239,6 +258,12 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
         const rowExternalId = `${property._id}:${slug}`;
         const existing = await NestizRoomType.findOne({ propertyId: property._id, unitTypeSlug: slug });
         const maxGuests = existing?.maxGuestsOverride ?? group.capacity ?? 2;
+        // Resolved once, so both the create and the update branch below send
+        // the same thing - or, for a room type that never set a discount,
+        // both omit it. See sendsFewerGuestDiscount.
+        const fewerDiscount: number | undefined = sendsFewerGuestDiscount(existing)
+            ? Number(existing!.fewerGuestDiscount)
+            : undefined;
 
         let listingId = existing?.nestizListingId ?? undefined;
         let recovered = false;
@@ -259,9 +284,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     max_guests: maxGuests,
                     guests_included: existing?.guestsIncluded ?? maxGuests,
                     extra_guest_fee: existing?.extraGuestFee ?? 0,
-                    ...(SEND_FEWER_GUEST_DISCOUNT
-                        ? { fewer_guest_discount: existing?.fewerGuestDiscount ?? 0 }
-                        : {}),
+                    ...(fewerDiscount === undefined ? {} : { fewer_guest_discount: fewerDiscount }),
                     // city/country/currency/timezone are inherited from the
                     // property; sending them on a listing with a property_id
                     // is a 422.
@@ -285,11 +308,10 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                 // rate being read as a one-guest price and multiplied up.
                 guests_included: existing?.guestsIncluded ?? maxGuests,
                 extra_guest_fee: existing?.extraGuestFee ?? 0,
-                // Left out entirely while the flag is off, so Nestiz keeps
-                // whatever it holds instead of being told a guess.
-                ...(SEND_FEWER_GUEST_DISCOUNT
-                    ? { fewer_guest_discount: existing?.fewerGuestDiscount ?? 0 }
-                    : {}),
+                // Omitted for a room type that never set one, so Nestiz
+                // keeps its own value rather than being told a figure Lemas
+                // never actually chose. See sendsFewerGuestDiscount.
+                ...(fewerDiscount === undefined ? {} : { fewer_guest_discount: fewerDiscount }),
             });
         }
 

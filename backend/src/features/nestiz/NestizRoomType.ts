@@ -41,6 +41,59 @@ const channelState = new mongoose.Schema({
     // while Lemas had it at 10 - and the difference decides which parties
     // Lemas prices and which the platform prices from its own table.
     maxOccupancy: { type: Number },
+
+    // ---- per-platform pricing -------------------------------------------
+    //
+    // What this platform is paid relative to the Lemas calendar, as a flat
+    // USD figure per night. Positive sells dearer here than elsewhere, which
+    // is the usual direction: a platform taking 18% commission has to be
+    // quoted more to net the same. Absent or 0 means the platform is fed the
+    // standard calendar directly.
+    priceAdjustmentUSD: { type: Number },
+    // The Nestiz derived rate plan that carries that adjustment, created the
+    // first time a non-zero adjustment is saved and reused afterwards. Kept
+    // so a second save updates the plan rather than littering the listing
+    // with one plan per edit - and because a plan feeding a platform cannot
+    // be deleted, so they would accumulate for good.
+    ratePlanId: { type: String },
+    // The mode ratePlanId was created in, for the same reason nestizMode
+    // exists on the room type: a sandbox plan id means nothing to a live key.
+    ratePlanMode: { type: String, enum: ['test', 'live'] },
+    // The platform's OTHER rates we feed, beyond the main one. Booking.com
+    // calls them non-refundable, breakfast-included and so on; each is one of
+    // the platform's own options, fed by one of our derived plans.
+    extraRates: [new mongoose.Schema({
+        optionId: { type: String, required: true },
+        ratePlanId: { type: String, required: true },
+        label: { type: String },
+        adjustmentUSD: { type: Number },
+    }, { _id: false })],
+
+    // ---- the safe price switch -------------------------------------------
+    //
+    // Set while a platform is deliberately paused so its prices in Lemas can
+    // be changed under it. Agoda is the case this exists for: it is live and
+    // selling at prices that ARE the Lemas calendar, and the plan is to raise
+    // the Lemas calendar to Booking.com's figures and give Agoda a negative
+    // adjustment that lands it back exactly where it is now. Between those
+    // two edits the platform would be selling the Booking.com price, so it
+    // must not be selling at all - and it must not be let back in until the
+    // arithmetic has been checked against what it was quoting beforehand.
+    priceSwitch: new mongoose.Schema({
+        startedAt: { type: Date },
+        // The status the channel had before it was paused, so resuming puts
+        // it back where it was rather than somewhere assumed.
+        wasStatus: { type: String },
+        // Every figure the platform was quoting at the moment it was paused:
+        // the thing that has to still be true before it may sell again.
+        quoted: [new mongoose.Schema({
+            date: { type: String, required: true },
+            guests: { type: Number, required: true },
+            price: { type: Number },
+            closed: { type: Boolean },
+        }, { _id: false })],
+    }, { _id: false }),
+
     lastError: { type: String },
     lastSyncAt: { type: Date },
 }, { _id: false });

@@ -4,17 +4,26 @@ import NestizRoomType from './NestizRoomType';
 import Property from '../properties/property';
 import { NestizError, nestizClientFromEnv } from './nestizClient';
 import {
-    NestizSyncError, SEND_FEWER_GUEST_DISCOUNT, enqueueCalendarPush, extendCalendarWindows,
-    getNestizStatus, reconcileUnitCounts, syncPropertyToNestiz, validateRateUSD,
+    CALENDAR_WINDOW_DAYS, NestizSyncError, SEND_FEWER_GUEST_DISCOUNT, currentMode,
+    enqueueCalendarPush, extendCalendarWindows, getNestizStatus, isoDay, reconcileUnitCounts,
+    syncPropertyToNestiz, todayInColombo, validateRateUSD,
 } from './nestizSync';
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
-import { effectiveRateUSD, occupancyLadder, validateOverride } from './nestizRateCalendar';
+import {
+    effectiveRateUSD, occupancyLadder, resolveRateCalendar, validateOverride,
+} from './nestizRateCalendar';
+import {
+    flattenQuote, previewChannelPrices, quoteDiff, validateAdjustment, type PlanSpec,
+} from './nestizPlatformPricing';
+import {
+    applyChannelAdjustment, applyExtraRatePlan, inheritsClosures,
+} from './nestizRatePlanSync';
 import { planBaseRateWrite } from './nestizRules';
 import {
-    occupancyGap, optionIdOf, optionMismatch, planOccupancy, preflight, recordChannelState,
-    resolveWebhookBase,
+    clearChannelRatePlan, occupancyGap, optionIdOf, optionMismatch, planOccupancy, preflight,
+    recordChannelState, resolveWebhookBase,
 } from './nestizChannels';
 import { authenticate, requireAdmin } from '../auth/auth';
 
@@ -517,6 +526,471 @@ router.post('/room-types/:id/channels/:channel/activate', async (req: Request, r
 
 /**
  * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/preview:
+ *  get:
+ *    summary: Exactly what this platform would be sent - per night, per guest count and per rate plan. Reads only; sends nothing.
+ */
+/**
+ * Everything the preview route reports, computed once so the safe switch
+ * below can compare two of them rather than re-deriving the arithmetic in a
+ * second place and drifting from it.
+ */
+async function channelPreview(
+    roomType: any,
+    channel: string,
+    client: ReturnType<typeof nestizClientFromEnv>,
+    days: number
+) {
+    const state = (roomType.channels ?? []).find((c: any) => c.channel === channel);
+    const maxGuests = roomType.maxGuestsOverride ?? 2;
+    const guestsIncluded = roomType.guestsIncluded ?? maxGuests;
+    const extraGuestFee = roomType.extraGuestFee ?? 0;
+    const fewerGuestDiscount = roomType.fewerGuestDiscount ?? 0;
+
+    // The same resolved ranges the calendar push would send, so a night
+    // closed in the preview is closed on the wire.
+    const today = todayInColombo();
+    const end = new Date(today.getTime() + (days - 1) * 24 * 60 * 60 * 1000);
+    const ranges = resolveRateCalendar(
+        typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0 ? roomType.otaRateUSD : undefined,
+        (roomType.rateRanges ?? []) as any,
+        today, end
+    );
+
+    // per_room or per_person decides whether the platform is sent one
+    // figure or a figure per party size, and it is the platform's answer,
+    // not ours. Captured at mapping time; re-read live when it is missing
+    // so the preview is never silently wrong about the model.
+    let pricing = state?.pricing ?? '';
+    let pricingSource: 'stored' | 'live' | 'unknown' = pricing ? 'stored' : 'unknown';
+    if (!pricing && roomType.nestizListingId) {
+        try {
+            const options = await client.channelOptions(roomType.nestizListingId, channel);
+            const chosen = state?.optionId
+                ? options.data.find((o) => optionIdOf(o) === state.optionId)
+                : options.data[0];
+            if (chosen?.pricing) { pricing = chosen.pricing; pricingSource = 'live'; }
+        } catch { /* not connected yet; the preview still shows the main rate */ }
+    }
+
+    const plans: PlanSpec[] = [
+        {
+            key: 'main',
+            label: `${channel} main rate`,
+            adjustmentUSD: state?.priceAdjustmentUSD ?? 0,
+        },
+        ...((state?.extraRates ?? []) as any[]).map((r) => ({
+            key: String(r.optionId),
+            label: r.label ? String(r.label) : `extra rate ${r.optionId}`,
+            adjustmentUSD: Number(r.adjustmentUSD ?? 0),
+        })),
+    ];
+
+    const preview = previewChannelPrices({
+        ranges, pricing, maxGuests, guestsIncluded, extraGuestFee, fewerGuestDiscount,
+        plans,
+    });
+
+    return {
+        roomTypeId: String(roomType._id),
+        label: roomType.unitTypeLabel,
+        channel,
+        status: state?.status ?? null,
+        /** False means nothing here has been sent to the platform yet. */
+        live: state?.status === 'connected',
+        pricing: pricing || null,
+        pricingSource,
+        occupancy: { maxGuests, guestsIncluded, extraGuestFee, fewerGuestDiscount },
+        // Every party size Nestiz would quote on a per-person platform.
+        // Listed explicitly so a guest count nobody has confirmed against
+        // the platform's own extranet is visible rather than assumed.
+        guestCounts: Array.from({ length: maxGuests }, (_, i) => i + 1),
+        plans: preview,
+        window: { from: isoDay(today), to: isoDay(end), days },
+        /** Set while a safe switch is open, so the UI knows to finish it. */
+        switchOpen: Boolean(state?.priceSwitch?.startedAt),
+    };
+}
+
+const previewDays = (raw: unknown): number =>
+    Math.min(Math.max(Number(raw ?? 120), 1), CALENDAR_WINDOW_DAYS);
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/preview:
+ *  get:
+ *    summary: Exactly what this platform would be sent - per night, per guest count and per rate plan. Reads only; sends nothing.
+ */
+router.get('/room-types/:id/channels/:channel/preview', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        res.json(await channelPreview(
+            roomType, String(req.params.channel), nestizClientFromEnv(),
+            previewDays(req.query.days)
+        ));
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/adjustment:
+ *  put:
+ *    summary: Set the fixed USD per-night adjustment for one platform. Creates or updates the Nestiz derived plan and points the platform's main rate at it. Works before Activate.
+ */
+router.put('/room-types/:id/channels/:channel/adjustment', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const client = nestizClientFromEnv();
+
+        if (!roomType.nestizListingId) {
+            res.status(400).json({ message: `${roomType.unitTypeLabel} has no Nestiz listing yet - run the sync first.` });
+            return;
+        }
+
+        const raw = req.body?.adjustmentUSD;
+        if (raw === undefined) {
+            res.status(400).json({ message: 'adjustmentUSD is required; send 0 to put this platform back on the standard rate.' });
+            return;
+        }
+        const adjustmentUSD = Number(raw);
+
+        // Checked against the real nights rather than in the abstract: what
+        // makes an adjustment illegal is the cheapest night it has to apply
+        // to, not the figure on its own.
+        const bounds = await usdBounds(client);
+        const today = todayInColombo();
+        const end = new Date(today.getTime() + (CALENDAR_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000);
+        const ranges = resolveRateCalendar(
+            typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0 ? roomType.otaRateUSD : undefined,
+            (roomType.rateRanges ?? []) as any,
+            today, end
+        );
+        const problem = validateAdjustment(adjustmentUSD, bounds, ranges);
+        if (problem) { res.status(400).json({ message: problem }); return; }
+
+        const state = (roomType.channels ?? []).find((c: any) => c.channel === channel);
+        const applied = await applyChannelAdjustment(
+            client, roomType.nestizListingId, channel, adjustmentUSD,
+            { ratePlanId: state?.ratePlanId, ratePlanMode: state?.ratePlanMode },
+            await currentMode(client)
+        );
+
+        await recordChannelState(roomType._id, channel, {
+            priceAdjustmentUSD: adjustmentUSD,
+            ...(applied.ratePlanId === 'standard'
+                ? {}
+                : { ratePlanId: applied.ratePlanId, ratePlanMode: await currentMode(client) }),
+        });
+        if (applied.ratePlanId === 'standard') await clearChannelRatePlan(roomType._id, channel);
+
+        res.json({
+            channel,
+            adjustmentUSD,
+            ratePlanId: applied.ratePlanId,
+            planCreated: applied.created,
+            planName: applied.name,
+            // Said plainly, because "saved" and "guests are paying this" are
+            // not the same thing and the difference is the whole safety story.
+            live: state?.status === 'connected',
+            note: state?.status === 'connected'
+                ? 'This platform is live, so the new prices apply from the next push.'
+                : 'Stored and attached. Nothing reaches the platform until it is activated.',
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/rate-mappings:
+ *  get:
+ *    summary: The platform's other rates we feed, and the ones on offer.
+ *  post:
+ *    summary: Map a second platform rate to a derived plan of its own.
+ */
+router.get('/room-types/:id/channels/:channel/rate-mappings', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const client = nestizClientFromEnv();
+        const listingId = roomType.nestizListingId!;
+
+        const [plans, mappings, options] = await Promise.all([
+            client.listRatePlans(listingId).catch(() => ({ data: [] as any[] })),
+            client.listRateMappings(listingId, channel).catch(() => ({ data: [] as any[] })),
+            client.channelOptions(listingId, channel).catch(() => ({ data: [] as any[] })),
+        ]);
+
+        const state = (roomType.channels ?? []).find((c: any) => c.channel === channel);
+        const mainOptionId = state?.optionId ?? null;
+
+        res.json({
+            channel,
+            mainOptionId,
+            ratePlans: plans.data.map((p: any) => ({
+                id: p.id, name: p.name, kind: p.kind,
+                adjustment: p.adjustment ?? null,
+                // An independent plan that does NOT inherit closures would
+                // sell nights Lemas has closed. Surfaced, never assumed.
+                inheritsClosures: inheritsClosures(p),
+            })),
+            mapped: mappings.data,
+            // The platform's own rates, with the ones already in use marked.
+            // `linked_rate_ids` are the extranet's derived children: they take
+            // the parent's price with the platform's own offset and cannot be
+            // connected on their own.
+            options: options.data.map((o: any) => ({
+                optionId: optionIdOf(o),
+                roomTitle: o.room_title ?? o.title ?? null,
+                rateTitle: o.rate_title ?? null,
+                readonly: o.readonly === true,
+                pricing: o.pricing ?? null,
+                occupancies: o.occupancies ?? null,
+                linkedRateIds: o.linked_rate_ids ?? [],
+                isMain: optionIdOf(o) === mainOptionId,
+                mappedPlanId: mappings.data.find((m: any) => m.option_id === optionIdOf(o))?.rate_plan_id ?? null,
+            })),
+        });
+    } catch (error) { fail(error, res); }
+});
+
+router.post('/room-types/:id/channels/:channel/rate-mappings', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const client = nestizClientFromEnv();
+        const listingId = roomType.nestizListingId!;
+
+        const optionId = String(req.body?.optionId ?? '');
+        if (!optionId) { res.status(400).json({ message: 'optionId is required.' }); return; }
+        const label = req.body?.label ? String(req.body.label).slice(0, 80) : undefined;
+
+        const state = (roomType.channels ?? []).find((c: any) => c.channel === channel);
+        if (optionId === state?.optionId) {
+            res.status(400).json({
+                message: 'That is the platform\'s main rate, which is set by Activate. Use the adjustment field for it.',
+            });
+            return;
+        }
+
+        const raw = req.body?.adjustmentUSD;
+        if (raw === undefined) {
+            res.status(400).json({ message: 'adjustmentUSD is required for a second rate.' });
+            return;
+        }
+        const adjustmentUSD = Number(raw);
+
+        const bounds = await usdBounds(client);
+        const today = todayInColombo();
+        const end = new Date(today.getTime() + (CALENDAR_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000);
+        const ranges = resolveRateCalendar(
+            typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0 ? roomType.otaRateUSD : undefined,
+            (roomType.rateRanges ?? []) as any,
+            today, end
+        );
+        const problem = validateAdjustment(adjustmentUSD, bounds, ranges);
+        if (problem) { res.status(400).json({ message: problem }); return; }
+
+        // One derived plan per extra rate. Reused on a repeat save, for the
+        // same reason as the main one: a plan feeding a platform cannot be
+        // deleted, so making a fresh one each time would litter the listing.
+        const existing = ((state?.extraRates ?? []) as any[]).find((r) => r.optionId === optionId);
+        const applied = await applyExtraRatePlan(
+            client, listingId, channel, optionId, adjustmentUSD,
+            { ratePlanId: existing?.ratePlanId, ratePlanMode: state?.ratePlanMode },
+            await currentMode(client), label
+        );
+
+        const extraRates = ((state?.extraRates ?? []) as any[]).filter((r) => r.optionId !== optionId);
+        extraRates.push({
+            optionId, ratePlanId: applied.ratePlanId, adjustmentUSD,
+            ...(label ? { label } : {}),
+        });
+        await recordChannelState(roomType._id, channel, { extraRates });
+
+        res.json({
+            channel, optionId, adjustmentUSD,
+            ratePlanId: applied.ratePlanId,
+            planCreated: applied.created,
+            mapped: applied.mapped,
+            note: applied.mapped
+                ? 'Mapped. The platform sells this rate at the figure above.'
+                : 'The plan is ready but the platform rate could not be mapped yet - map it after Activate.',
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/switch/begin:
+ *  post:
+ *    summary: Start a safe price switch. Records exactly what the platform is quoting now, then pauses it so the Lemas prices underneath can be changed.
+ *  description: >
+ *    For the case where a live platform's prices ARE the Lemas calendar and
+ *    the calendar has to move without the platform's prices moving. Agoda is
+ *    selling Nature Luxe at 179/154 because that is what Lemas holds; the
+ *    Booking.com figures are 195/170; the plan is to raise Lemas to 195/170
+ *    and give Agoda -16 so it still sells 179/154. Between those two edits
+ *    Agoda would be quoting 195, so it is paused first and the figures it
+ *    was quoting are written down. Nothing may resume it until they match.
+ */
+router.post('/room-types/:id/channels/:channel/switch/begin', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const client = nestizClientFromEnv();
+        const state = (roomType.channels ?? []).find((c: any) => c.channel === channel);
+
+        if (state?.priceSwitch?.startedAt) {
+            res.status(409).json({
+                message: `A price switch for ${channel} is already open - finish or abandon it first.`,
+                startedAt: state.priceSwitch.startedAt,
+            });
+            return;
+        }
+
+        // The snapshot has to be taken BEFORE the pause, not after. Pausing
+        // is what stops guests buying; what they could buy a second earlier
+        // is the thing the switch promises not to change.
+        const days = previewDays(req.body?.days);
+        const before = await channelPreview(roomType, channel, client, days);
+        const main = before.plans.find((p) => p.key === 'main');
+        const quoted = main ? flattenQuote(main) : [];
+
+        if (quoted.length === 0) {
+            res.status(400).json({
+                message: `${roomType.unitTypeLabel} quotes nothing on ${channel}, so there is nothing to hold steady. `
+                    + 'Set its prices first.',
+            });
+            return;
+        }
+
+        // Paused only if it is actually selling. A channel that is merely
+        // authorized has no guests to protect and pausing it would be a
+        // state change for nothing.
+        let paused = false;
+        if (state?.status === 'connected') {
+            await client.pauseChannel(roomType.nestizListingId!, channel);
+            paused = true;
+        }
+
+        await recordChannelState(roomType._id, channel, {
+            ...(paused ? { status: 'disconnected' as const } : {}),
+            priceSwitch: {
+                startedAt: new Date(),
+                wasStatus: state?.status ?? null,
+                quoted,
+            },
+        });
+
+        res.json({
+            channel,
+            paused,
+            wasStatus: state?.status ?? null,
+            window: before.window,
+            pricing: before.pricing,
+            /** The figures that must still hold at the end. */
+            quotedRows: quoted.length,
+            next: paused
+                ? 'Paused. Change the Lemas prices, set this platform’s adjustment, then finish the switch.'
+                : 'Not selling yet, so nothing was paused. Change the prices and finish the switch when ready.',
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/channels/{channel}/switch/finish:
+ *  post:
+ *    summary: Check the platform would still quote exactly what it quoted before the switch, and resume it only if so.
+ */
+router.post('/room-types/:id/channels/:channel/switch/finish', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const channel = String(req.params.channel);
+        const client = nestizClientFromEnv();
+        const state = (roomType.channels ?? []).find((c: any) => c.channel === channel);
+        const open = state?.priceSwitch;
+
+        if (!open?.startedAt) {
+            res.status(400).json({ message: `No price switch is open for ${channel}.` });
+            return;
+        }
+
+        const quotedBefore = ((open.quoted ?? []) as any[]).map((r) => ({
+            date: String(r.date), guests: Number(r.guests),
+            ...(r.price === undefined || r.price === null ? {} : { price: Number(r.price) }),
+            closed: r.closed === true,
+        }));
+
+        // Same window as the snapshot, or the two are not comparable: a
+        // shorter window would look like every missing date was withdrawn
+        // from sale, and a longer one like dates appeared out of nowhere.
+        const days = previewDays(req.body?.days);
+        const after = await channelPreview(roomType, channel, client, days);
+        const main = after.plans.find((p) => p.key === 'main');
+        const changes = quoteDiff(quotedBefore, main ? flattenQuote(main) : []);
+
+        // `abandon` is the way out when the change WAS intended - a switch
+        // that is genuinely meant to move prices. It drops the snapshot and
+        // resumes, and it has to be asked for in as many words.
+        const abandon = req.body?.abandon === true;
+
+        if (changes.length > 0 && !abandon) {
+            res.json({
+                channel,
+                resumed: false,
+                safe: false,
+                changes: changes.slice(0, 200),
+                changeCount: changes.length,
+                message: `${channel} would sell ${changes.length} night/party combination`
+                    + `${changes.length === 1 ? '' : 's'} at a different price than before the switch. `
+                    + 'It stays paused. Fix the adjustment, or finish again with abandon: true if the change is intended.',
+            });
+            return;
+        }
+
+        // Only now - the figures agree, or the difference was accepted on
+        // purpose - is the platform let back in.
+        let resumed = false;
+        if (open.wasStatus === 'connected') {
+            await client.resumeChannel(roomType.nestizListingId!, channel);
+            resumed = true;
+        }
+
+        let status = open.wasStatus ?? null;
+        try {
+            const fresh = await client.getChannel(roomType.nestizListingId!, channel);
+            if (fresh.status) status = fresh.status;
+        } catch { /* resumed; a stale status is not worth failing the switch on */ }
+
+        await recordChannelState(roomType._id, channel, {
+            ...(status ? { status: status as any } : {}),
+            priceSwitch: null,
+        });
+
+        res.json({
+            channel,
+            resumed,
+            safe: changes.length === 0,
+            abandoned: abandon && changes.length > 0,
+            changeCount: changes.length,
+            status,
+            message: changes.length === 0
+                ? `Every figure ${channel} quotes is unchanged. It is selling again.`
+                : `Resumed with ${changes.length} price change${changes.length === 1 ? '' : 's'}, as asked.`,
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
  * /api/nestiz/room-types/{id}/channels/{channel}/{action}:
  *  post:
  *    summary: pause (the documented first move when a platform shows nothing for sale), resume (resends the whole calendar), resync (after a rejected update), or import-bookings.
@@ -935,14 +1409,12 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
                 res.status(400).json({ message: 'The smaller-party discount cannot be negative' });
                 return;
             }
-            // Refused rather than stored-but-unsent: a figure saved here would
-            // show in the editor as though parties of two were being charged
-            // less, while every platform went on quoting the full rate. See
-            // SEND_FEWER_GUEST_DISCOUNT.
+            // Kept as a guard rather than deleted: if the flag is ever turned
+            // off again, a figure must not sit in the editor looking applied
+            // while no platform applies it.
             if (off > 0 && !SEND_FEWER_GUEST_DISCOUNT) {
                 res.status(400).json({
-                    message: 'Smaller-party discounts are on hold until Nestiz confirm whether '
-                        + 'the figure is taken off once or once per guest. Leave it empty for now.',
+                    message: 'Smaller-party discounts are switched off in this build.',
                 });
                 return;
             }

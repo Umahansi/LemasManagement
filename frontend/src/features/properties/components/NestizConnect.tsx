@@ -4,10 +4,11 @@ import {
     AlertTriangle, CheckCircle2, Circle, Link2, Loader2, Pause, Play, Plug, RefreshCw, Unplug,
 } from 'lucide-react'
 import {
-    activateChannel, channelAction, connectChannel, disconnectChannel, getChannelOptions,
-    getLiveChannels, getPlatforms, getPreflight,
-    type ChannelOption, type ChannelOptionsResponse, type LiveChannel, type NestizPlatform,
-    type Preflight,
+    activateChannel, addRateMapping, beginPriceSwitch, channelAction, connectChannel, disconnectChannel,
+    finishPriceSwitch, getChannelOptions, getChannelPreview, getLiveChannels, getPlatforms, getPreflight,
+    getRateMappings, setChannelAdjustment,
+    type ChannelOption, type ChannelOptionsResponse, type ChannelPreview, type LiveChannel, type NestizPlatform,
+    type Preflight, type RateMapping,
 } from '../services/nestizService'
 
 // Connecting one room type's listing to a platform.
@@ -66,6 +67,14 @@ export default function NestizConnect({
     const [error, setError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
+
+    // ---- per-platform pricing: adjustment, preview, extra rates ----------
+    const [pricingOpenFor, setPricingOpenFor] = useState<string | null>(null)
+    const [preview, setPreview] = useState<ChannelPreview | null>(null)
+    const [adjustInput, setAdjustInput] = useState('')
+    const [mappings, setMappings] = useState<{ mapped: RateMapping[]; options: ChannelOption[] } | null>(null)
+    const [mapOptionId, setMapOptionId] = useState('')
+    const [mapAdjust, setMapAdjust] = useState('')
 
     const refresh = useCallback(async () => {
         try {
@@ -142,6 +151,54 @@ export default function NestizConnect({
                 : '.')
     })
 
+    const loadPricing = async (ch: string) => {
+        const [p, m] = await Promise.all([
+            getChannelPreview(roomTypeId, ch).catch(() => null),
+            getRateMappings(roomTypeId, ch).catch(() => null),
+        ])
+        setPreview(p); setMappings(m)
+        setAdjustInput(String(p?.plans.find((pl) => pl.key === 'main')?.adjustmentUSD ?? 0))
+    }
+
+    const onTogglePricing = (ch: string) => {
+        if (pricingOpenFor === ch) { setPricingOpenFor(null); return }
+        setPricingOpenFor(ch); setPreview(null); setMappings(null)
+        void loadPricing(ch)
+    }
+
+    const onSaveAdjustment = (ch: string) => run('adjust', async () => {
+        const value = Number(adjustInput)
+        if (!Number.isFinite(value)) throw new Error('Enter a number')
+        const result = await setChannelAdjustment(roomTypeId, ch, value)
+        await loadPricing(ch)
+        return `${ch}: ${result.note ?? 'adjustment saved'}`
+    })
+
+    const onImportBookings = (ch: string) => run('import-bookings', async () => {
+        await channelAction(roomTypeId, ch, 'import-bookings')
+        return `${ch}: import of existing bookings started.`
+    })
+
+    const onAddMapping = (ch: string) => run('map', async () => {
+        if (!mapOptionId) throw new Error('Choose a rate to map')
+        await addRateMapping(roomTypeId, ch, { optionId: mapOptionId, adjustmentUSD: Number(mapAdjust || 0) })
+        setMapOptionId(''); setMapAdjust('')
+        await loadPricing(ch)
+        return `${ch}: extra rate mapped.`
+    })
+
+    const onBeginSwitch = (ch: string) => run('switch-begin', async () => {
+        await beginPriceSwitch(roomTypeId, ch)
+        await loadPricing(ch)
+        return `${ch}: paused and snapshotted. Change the Lemas prices, then finish the switch.`
+    })
+
+    const onFinishSwitch = (ch: string, abandon: boolean) => run('switch-finish', async () => {
+        const result = await finishPriceSwitch(roomTypeId, ch, { abandon })
+        await loadPricing(ch)
+        return `${ch}: ${result.message ?? (result.safe ? 'resumed, unchanged' : 'still paused')}`
+    })
+
     if (loading) {
         return <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading platforms...
@@ -171,41 +228,158 @@ export default function NestizConnect({
             {live.length > 0 && (
                 <div className="space-y-1.5">
                     {live.map((c) => (
-                        <div key={c.channel} className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-medium text-foreground">{c.channel}</span>
-                            <span className={`rounded-full px-1.5 py-0.5 font-semibold uppercase ${STATUS_STYLE[String(c.status)] ?? 'bg-muted text-muted-foreground'}`}>
-                                {c.status}{c.paused ? ' · paused' : ''}
-                            </span>
-                            {c.external_title && <span className="text-muted-foreground">{c.external_title}</span>}
-                            {c.error && <span className="text-red-600 dark:text-red-400">{c.error}</span>}
-                            <span className="ml-auto flex gap-1">
-                                {/* Pause is the documented first move when a
-                                    platform suddenly shows nothing for sale. */}
-                                <button type="button" title="Pause pushing to this platform, keeping the mapping"
-                                    disabled={busy !== null}
-                                    onClick={() => run('pause', async () => { await channelAction(roomTypeId, c.channel, 'pause'); return `${c.channel} paused.` })}
-                                    className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
-                                    <Pause className="h-3 w-3" />
-                                </button>
-                                <button type="button" title="Resume, which resends the whole calendar"
-                                    disabled={busy !== null}
-                                    onClick={() => run('resume', async () => { await channelAction(roomTypeId, c.channel, 'resume'); return `${c.channel} resumed - the full calendar is being resent.` })}
-                                    className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
-                                    <Play className="h-3 w-3" />
-                                </button>
-                                <button type="button" title="Resend the full calendar after fixing a rejected update"
-                                    disabled={busy !== null}
-                                    onClick={() => run('resync', async () => { await channelAction(roomTypeId, c.channel, 'resync'); return `${c.channel} resync started.` })}
-                                    className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
-                                    <RefreshCw className="h-3 w-3" />
-                                </button>
-                                <button type="button" title="Disconnect and drop the mapping - prefer Pause"
-                                    disabled={busy !== null}
-                                    onClick={() => run('disconnect', async () => { await disconnectChannel(roomTypeId, c.channel); return `${c.channel} disconnected. Lemas's own iCal import for it is the authority again.` })}
-                                    className="rounded border border-input px-1.5 py-0.5 text-red-600 hover:bg-muted disabled:opacity-50 dark:text-red-400">
-                                    <Unplug className="h-3 w-3" />
-                                </button>
-                            </span>
+                        <div key={c.channel} className="space-y-1.5 rounded-md border border-border/60 p-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-foreground">{c.channel}</span>
+                                <span className={`rounded-full px-1.5 py-0.5 font-semibold uppercase ${STATUS_STYLE[String(c.status)] ?? 'bg-muted text-muted-foreground'}`}>
+                                    {c.status}{c.paused ? ' · paused' : ''}
+                                </span>
+                                {c.external_title && <span className="text-muted-foreground">{c.external_title}</span>}
+                                {c.error && <span className="text-red-600 dark:text-red-400">{c.error}</span>}
+                                <span className="ml-auto flex gap-1">
+                                    <button type="button" title="Per-platform price, extra rates and the safe price switch"
+                                        disabled={busy !== null}
+                                        onClick={() => onTogglePricing(c.channel)}
+                                        className={`rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50 ${pricingOpenFor === c.channel ? 'bg-accent/40' : ''}`}>
+                                        Pricing
+                                    </button>
+                                    {/* Pause is the documented first move when a
+                                        platform suddenly shows nothing for sale. */}
+                                    <button type="button" title="Pause pushing to this platform, keeping the mapping"
+                                        disabled={busy !== null}
+                                        onClick={() => run('pause', async () => { await channelAction(roomTypeId, c.channel, 'pause'); return `${c.channel} paused.` })}
+                                        className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                        <Pause className="h-3 w-3" />
+                                    </button>
+                                    <button type="button" title="Resume, which resends the whole calendar"
+                                        disabled={busy !== null}
+                                        onClick={() => run('resume', async () => { await channelAction(roomTypeId, c.channel, 'resume'); return `${c.channel} resumed - the full calendar is being resent.` })}
+                                        className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                        <Play className="h-3 w-3" />
+                                    </button>
+                                    <button type="button" title="Resend the full calendar after fixing a rejected update"
+                                        disabled={busy !== null}
+                                        onClick={() => run('resync', async () => { await channelAction(roomTypeId, c.channel, 'resync'); return `${c.channel} resync started.` })}
+                                        className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                        <RefreshCw className="h-3 w-3" />
+                                    </button>
+                                    <button type="button" title="Disconnect and drop the mapping - prefer Pause"
+                                        disabled={busy !== null}
+                                        onClick={() => run('disconnect', async () => { await disconnectChannel(roomTypeId, c.channel); return `${c.channel} disconnected. Lemas's own iCal import for it is the authority again.` })}
+                                        className="rounded border border-input px-1.5 py-0.5 text-red-600 hover:bg-muted disabled:opacity-50 dark:text-red-400">
+                                        <Unplug className="h-3 w-3" />
+                                    </button>
+                                </span>
+                            </div>
+
+                            {pricingOpenFor === c.channel && (
+                                <div className="space-y-2 rounded-md border border-border bg-card p-2 text-[11px]">
+                                    {!preview ? (
+                                        <p className="text-muted-foreground">Loading…</p>
+                                    ) : (
+                                        <>
+                                            <p className="text-muted-foreground">
+                                                {preview.pricing === 'per_person' ? 'Priced per guest' : preview.pricing === 'per_room' ? 'Priced per room' : 'Pricing model unknown'}
+                                                {' '}({preview.pricingSource}) &middot; window {preview.window.from} to {preview.window.to}
+                                                {preview.switchOpen && <span className="ml-1 font-semibold text-amber-600 dark:text-amber-400">· price switch open</span>}
+                                            </p>
+
+                                            {/* Item 1: fixed USD adjustment per night. */}
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="text-muted-foreground">Adjustment (USD/night, main rate)</span>
+                                                <input value={adjustInput} onChange={(e) => setAdjustInput(e.target.value)}
+                                                    className="h-6 w-16 rounded border border-input bg-card px-1 text-foreground" />
+                                                <button type="button" disabled={busy !== null} onClick={() => onSaveAdjustment(c.channel)}
+                                                    className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                                    {busy === 'adjust' ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Save'}
+                                                </button>
+                                                <button type="button" disabled={busy !== null} onClick={() => onImportBookings(c.channel)}
+                                                    className="ml-auto rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                                    {busy === 'import-bookings' ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Import existing bookings'}
+                                                </button>
+                                            </div>
+
+                                            {/* Item 4: preview, per night / per guest / per plan. Nothing here is sent. */}
+                                            {preview.plans.map((plan) => (
+                                                <div key={plan.key} className="space-y-0.5">
+                                                    <p className="font-medium text-foreground">{plan.label} (+{plan.adjustmentUSD})</p>
+                                                    <div className="max-h-40 overflow-auto rounded border border-border/60">
+                                                        <table className="w-full">
+                                                            <tbody>
+                                                                {plan.nights.slice(0, 14).map((n) => (
+                                                                    <tr key={n.from} className="border-t border-border/40 first:border-t-0">
+                                                                        <td className="px-1.5 py-0.5 text-muted-foreground">{n.from}{n.from !== n.to ? `–${n.to}` : ''}</td>
+                                                                        <td className="px-1.5 py-0.5">
+                                                                            {n.closed ? <span className="text-red-600 dark:text-red-400">closed</span>
+                                                                                : n.rate === undefined ? <span className="text-muted-foreground">no price</span>
+                                                                                : n.perGuest.length === 0 ? `US$ ${n.rate}`
+                                                                                : n.perGuest.map((g) => (
+                                                                                    <span key={g.guests} className={`mr-2 ${g.basis !== 'exact' ? 'text-amber-600 dark:text-amber-400' : ''}`}
+                                                                                        title={g.basis !== 'exact' ? 'Not confirmed against the platform' : undefined}>
+                                                                                        {g.guests}g: {g.price}
+                                                                                    </span>
+                                                                                ))}
+                                                                        </td>
+                                                                    </tr>
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            ))}
+
+                                            {/* Item 3: linked rates - what is mapped, and mapping one more. */}
+                                            {mappings && (
+                                                <div className="space-y-1">
+                                                    <p className="font-medium text-foreground">Linked rates</p>
+                                                    {mappings.mapped.length === 0
+                                                        ? <p className="text-muted-foreground">None mapped besides the main rate.</p>
+                                                        : mappings.mapped.map((m) => (
+                                                            <p key={m.optionId} className="text-muted-foreground">{m.label ?? m.optionId} &middot; +{m.adjustmentUSD ?? 0}</p>
+                                                        ))}
+                                                    <div className="flex items-center gap-1.5">
+                                                        <select value={mapOptionId} onChange={(e) => setMapOptionId(e.target.value)}
+                                                            className="h-6 rounded border border-input bg-card px-1 text-foreground">
+                                                            <option value="">Choose a rate to map…</option>
+                                                            {mappings.options.map((o) => (
+                                                                <option key={o.optionId} value={o.optionId}>{o.rate_title ?? o.title ?? o.optionId}</option>
+                                                            ))}
+                                                        </select>
+                                                        <input value={mapAdjust} onChange={(e) => setMapAdjust(e.target.value)} placeholder="+/- USD"
+                                                            className="h-6 w-16 rounded border border-input bg-card px-1 text-foreground" />
+                                                        <button type="button" disabled={busy !== null} onClick={() => onAddMapping(c.channel)}
+                                                            className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                                            Map
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            {/* Item 5: the safe switch - pause, re-price, preview, resume. */}
+                                            <div className="flex items-center gap-1.5 border-t border-border/40 pt-1.5">
+                                                <span className="text-muted-foreground">Safe price switch:</span>
+                                                {!preview.switchOpen ? (
+                                                    <button type="button" disabled={busy !== null} onClick={() => onBeginSwitch(c.channel)}
+                                                        className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                                        Begin (pauses &amp; snapshots today's prices)
+                                                    </button>
+                                                ) : (
+                                                    <>
+                                                        <button type="button" disabled={busy !== null} onClick={() => onFinishSwitch(c.channel, false)}
+                                                            className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                                            Finish (resumes only if unchanged)
+                                                        </button>
+                                                        <button type="button" disabled={busy !== null} onClick={() => onFinishSwitch(c.channel, true)}
+                                                            className="rounded border border-input px-1.5 py-0.5 text-amber-700 hover:bg-muted disabled:opacity-50 dark:text-amber-400">
+                                                            Finish anyway (prices intentionally changed)
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     ))}
                 </div>

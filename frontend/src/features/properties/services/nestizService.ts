@@ -195,6 +195,46 @@ export const pushExistingBookings = (propertyId: string) =>
         `/nestiz/properties/${propertyId}/backfill`
     ).then((r) => r.data)
 
+// ---- per-platform pricing (adjustment, extra rates, preview) -------------
+
+export type GuestPriceRow = { guests: number; price: number; basis: 'exact' | 'derived' | 'flat' }
+export type PreviewNight = {
+    from: string; to: string; closed: boolean
+    standardRate?: number; rate?: number; perGuest: GuestPriceRow[]
+}
+export type PlanPreview = { key: string; label: string; adjustmentUSD: number; pricing: string; nights: PreviewNight[] }
+export type ChannelPreview = {
+    roomTypeId: string; label: string; channel: string; status: string | null; live: boolean
+    pricing: string | null; pricingSource: 'stored' | 'live' | 'unknown'
+    occupancy: { maxGuests: number; guestsIncluded: number; extraGuestFee: number; fewerGuestDiscount: number }
+    guestCounts: number[]; plans: PlanPreview[]
+    window: { from: string; to: string; days: number }
+    switchOpen: boolean
+}
+
+export const getChannelPreview = (roomTypeId: string, channel: string, days = 120) =>
+    apiClient.get<ChannelPreview>(`/nestiz/room-types/${roomTypeId}/channels/${channel}/preview`, { params: { days } })
+        .then((r) => r.data)
+
+export const setChannelAdjustment = (roomTypeId: string, channel: string, adjustmentUSD: number) =>
+    apiClient.put(`/nestiz/room-types/${roomTypeId}/channels/${channel}/adjustment`, { adjustmentUSD }).then((r) => r.data)
+
+export type RateMapping = { optionId: string; ratePlanId: string; label?: string; adjustmentUSD?: number }
+
+export const getRateMappings = (roomTypeId: string, channel: string) =>
+    apiClient.get<{ mapped: RateMapping[]; options: ChannelOption[] }>(
+        `/nestiz/room-types/${roomTypeId}/channels/${channel}/rate-mappings`
+    ).then((r) => r.data)
+
+export const addRateMapping = (roomTypeId: string, channel: string, body: { optionId: string; adjustmentUSD: number; label?: string }) =>
+    apiClient.post(`/nestiz/room-types/${roomTypeId}/channels/${channel}/rate-mappings`, body).then((r) => r.data)
+
+export const beginPriceSwitch = (roomTypeId: string, channel: string, days = 120) =>
+    apiClient.post(`/nestiz/room-types/${roomTypeId}/channels/${channel}/switch/begin`, { days }).then((r) => r.data)
+
+export const finishPriceSwitch = (roomTypeId: string, channel: string, opts: { days?: number; abandon?: boolean } = {}) =>
+    apiClient.post(`/nestiz/room-types/${roomTypeId}/channels/${channel}/switch/finish`, opts).then((r) => r.data)
+
 /** Nestiz's own property types. Immutable once the property exists there. */
 export const NESTIZ_PROPERTY_TYPES = [
     { value: 'guest_house', label: 'Guest house' },
