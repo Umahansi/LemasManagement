@@ -175,8 +175,11 @@ export default function NestizConnect({
     })
 
     const onImportBookings = (ch: string) => run('import-bookings', async () => {
-        await channelAction(roomTypeId, ch, 'import-bookings')
-        return `${ch}: import of existing bookings started.`
+        const { result } = await channelAction(roomTypeId, ch, 'import-bookings') as { result?: Record<string, unknown> }
+        // Nestiz's own count, surfaced rather than discarded: 0 means the
+        // platform itself reports nothing to send, which is a different
+        // problem from "Nestiz has them but Lemas never received them".
+        return `${ch}: ${JSON.stringify(result ?? {})} - bookings arrive by webhook over the next few minutes, one by one.`
     })
 
     const onAddMapping = (ch: string) => run('map', async () => {
