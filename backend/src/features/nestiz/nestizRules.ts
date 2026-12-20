@@ -91,3 +91,58 @@ export const POLL_VISIBILITY_LAG_MS = 5_000;
 export function isExpectedPollAbsence(writtenAt: Date, now: Date = new Date()): boolean {
     return now.getTime() - writtenAt.getTime() < POLL_VISIBILITY_LAG_MS;
 }
+
+// ---------------------------------------------------------------------------
+// 3. A missing base price and a cleared base price are not the same request
+// ---------------------------------------------------------------------------
+
+/** What PUT /rates should do with the base price in a given request body. */
+export type BaseRateWrite =
+    | { action: 'keep' }
+    | { action: 'set'; rate: number }
+    | { action: 'clear' }
+    | { action: 'reject'; message: string };
+
+/**
+ * Whether a request body is asking to change the base price, and how.
+ *
+ * The trap this closes: every frontend shipped before the editable base-price
+ * field sends `otaRateUSD: <stored value>` on every grid save, which is
+ * literally `null` whenever the room type has no base price. Those callers
+ * mean "unchanged" - they are echoing back what they were given. If null were
+ * read as "clear it", one grid save from an open tab or a cached PWA would
+ * strip a live property's base price, and from then on every night without a
+ * dated price of its own would go to the platforms CLOSED.
+ *
+ * So null and '' are ignored exactly as they were before, and clearing takes a
+ * flag no old caller has ever heard of. A field cannot be cleared by accident
+ * if clearing has its own word.
+ *
+ * `clearBaseRate` together with a price is a contradiction rather than a
+ * precedence puzzle, so it is refused.
+ */
+export function planBaseRateWrite(body: {
+    otaRateUSD?: unknown;
+    clearBaseRate?: unknown;
+}): BaseRateWrite {
+    const given = body?.otaRateUSD;
+    const named = given !== undefined && given !== null && given !== '';
+
+    if (body?.clearBaseRate === true) {
+        if (named) {
+            return {
+                action: 'reject',
+                message: 'Send either a base price or clearBaseRate, not both.',
+            };
+        }
+        return { action: 'clear' };
+    }
+
+    if (!named) return { action: 'keep' };
+
+    const rate = Number(given);
+    if (!Number.isFinite(rate)) {
+        return { action: 'reject', message: 'The base price must be a number.' };
+    }
+    return { action: 'set', rate };
+}

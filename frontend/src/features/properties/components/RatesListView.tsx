@@ -23,7 +23,12 @@ const LABELS = 260      // px for the pinned label column
 export type Selection = { roomTypeId: string; anchor: string; current: string }
 
 /** The listing-level figures editable from the room heading. */
-export type RoomTypeMeta = { otaRateUSD?: number | null; maxGuestsOverride?: number | null }
+export type RoomTypeMeta = {
+    otaRateUSD?: number
+    /** The only way to remove a base price - see planBaseRateWrite on the server. */
+    clearBaseRate?: boolean
+    maxGuestsOverride?: number
+}
 
 type Props = {
     roomTypes: NestizRoomTypeStatus[]
@@ -56,49 +61,22 @@ type Props = {
     }
 }
 
-/**
- * A small number that belongs to the room type rather than to a date.
- *
- * Committed on blur or Enter rather than on every keystroke: each commit is a
- * round trip that re-sends the calendar, and one per character would be both
- * slow and a lot of pushes nobody asked for.
- *
- * Keyed by its saved value at the call site, so a value changed by the server
- * replaces the field instead of being fought over by an effect.
- */
-function MetaField({ label, prefix, value, placeholder, busy, onCommit }: {
+/** One of the two listing figures, as a plain controlled input. */
+function MetaInput({ label, prefix, draft, placeholder, busy, onChange }: {
     label: string
     prefix?: string
-    value: number | null
+    draft: string
     placeholder: string
     busy: boolean
-    onCommit: (next: number | null) => void
+    onChange: (next: string) => void
 }) {
-    const [draft, setDraft] = useState(value == null ? '' : String(value))
-
-    const commit = () => {
-        const trimmed = draft.trim()
-        if (trimmed === '') {
-            if (value != null) onCommit(null)
-            return
-        }
-        const n = Number(trimmed)
-        if (!Number.isFinite(n) || n === value) return
-        onCommit(n)
-    }
-
     return (
         <label className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
             <span className="w-[66px] shrink-0">{label}</span>
             {prefix && <span className="shrink-0">{prefix}</span>}
             <input
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={commit}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
-                    if (e.key === 'Escape') { setDraft(value == null ? '' : String(value)) }
-                }}
+                onChange={(e) => onChange(e.target.value)}
                 disabled={busy}
                 inputMode="decimal"
                 placeholder={placeholder}
@@ -106,6 +84,89 @@ function MetaField({ label, prefix, value, placeholder, busy, onCommit }: {
                 className="h-6 w-16 rounded border border-input bg-card px-1 text-[11px] text-foreground disabled:opacity-50"
             />
         </label>
+    )
+}
+
+/**
+ * The two figures that belong to the listing rather than to a date.
+ *
+ * Deliberately NOT saved on blur. Both of them change what every connected
+ * platform sells: a mistyped base price is live within a minute, and an
+ * emptied one closes every night that has no dated price of its own. Blur
+ * fires when you tab away, when you click the calendar, when the window loses
+ * focus - none of which is a decision to publish a price. So typing is free
+ * and Save is the only thing that sends, with the confirmation the page puts
+ * in front of it when a platform is actually selling this room.
+ *
+ * Keyed by its saved values at the call site, so a value changed by the server
+ * replaces the fields instead of being fought over by an effect.
+ */
+function MetaForm({ baseSaved, maxSaved, busy, onSave }: {
+    baseSaved: number | null
+    maxSaved: number
+    busy: boolean
+    onSave: (patch: RoomTypeMeta) => void
+}) {
+    const [base, setBase] = useState(baseSaved == null ? '' : String(baseSaved))
+    const [max, setMax] = useState(String(maxSaved))
+
+    const baseTrimmed = base.trim()
+    const maxTrimmed = max.trim()
+    const baseNum = baseTrimmed === '' ? null : Number(baseTrimmed)
+    const maxNum = maxTrimmed === '' ? null : Number(maxTrimmed)
+
+    const baseBad = baseTrimmed !== '' && !(Number.isFinite(baseNum) && (baseNum as number) > 0)
+    const maxBad = maxTrimmed !== ''
+        && !(Number.isInteger(maxNum) && (maxNum as number) >= 1 && (maxNum as number) <= 30)
+
+    const baseChanged = baseNum !== baseSaved
+    const maxChanged = maxNum !== null && maxNum !== maxSaved
+    const dirty = baseChanged || maxChanged
+
+    const submit = () => {
+        if (!dirty || baseBad || maxBad) return
+        onSave({
+            ...(baseChanged
+                ? (baseNum === null
+                    // Clearing takes its own word. `otaRateUSD: null` is what
+                    // every older build sends for "no base price", and the
+                    // server ignores it for exactly that reason.
+                    ? { clearBaseRate: true as const }
+                    : { otaRateUSD: baseNum })
+                : {}),
+            ...(maxChanged ? { maxGuestsOverride: maxNum } : {}),
+        })
+    }
+
+    return (
+        <form
+            onSubmit={(e) => { e.preventDefault(); submit() }}
+            onKeyDown={(e) => { if (e.key === 'Escape') { setBase(baseSaved == null ? '' : String(baseSaved)); setMax(String(maxSaved)) } }}
+        >
+            <MetaInput label="Base price" prefix="US$" draft={base} placeholder="none"
+                busy={busy} onChange={setBase} />
+            <MetaInput label="Max guests" draft={max} placeholder="2"
+                busy={busy} onChange={setMax} />
+
+            {baseBad && (
+                <p className="mt-1 text-[11px] leading-tight text-destructive">
+                    The base price must be a number above 0, or empty.
+                </p>
+            )}
+            {maxBad && (
+                <p className="mt-1 text-[11px] leading-tight text-destructive">
+                    Max guests must be a whole number from 1 to 30.
+                </p>
+            )}
+
+            {dirty && (
+                <button type="submit" disabled={busy || baseBad || maxBad}
+                    className="mt-1.5 inline-flex h-6 items-center gap-1 rounded bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+                    {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                    Save
+                </button>
+            )}
+        </form>
     )
 }
 
@@ -251,17 +312,10 @@ function RoomTypeRows({
                         a date. Without them here there was nowhere at all to
                         set a base price or a maximum, which is what stopped a
                         new property going live. */}
-                    <MetaField
-                        key={`base-${rates.otaRateUSD ?? 'none'}`}
-                        label="Base price" prefix="US$"
-                        value={rates.otaRateUSD} placeholder="none"
-                        busy={metaBusy} onCommit={(n) => onMeta({ otaRateUSD: n })}
-                    />
-                    <MetaField
-                        key={`max-${rates.maxGuests}`}
-                        label="Max guests"
-                        value={rates.maxGuests} placeholder="2"
-                        busy={metaBusy} onCommit={(n) => onMeta({ maxGuestsOverride: n })}
+                    <MetaForm
+                        key={`meta-${rates.otaRateUSD ?? 'none'}-${rates.maxGuests}`}
+                        baseSaved={rates.otaRateUSD} maxSaved={rates.maxGuests}
+                        busy={metaBusy} onSave={onMeta}
                     />
                     {rates.otaRateUSD == null && (
                         <p className="mt-1 text-[11px] leading-tight text-amber-700 dark:text-amber-400">

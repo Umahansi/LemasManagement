@@ -264,12 +264,16 @@ export type RoomTypeRates = {
     extraGuestFee: number
     /** Taken off per guest BELOW guestsIncluded. One figure, so the ladder steps evenly. */
     fewerGuestDiscount: number
+    /** False while the meaning of fewer_guest_discount is unconfirmed with Nestiz. */
+    fewerGuestDiscountEnabled: boolean
     rateRanges: RateRange[]
     /** What a per-guest platform would quote, so it can be read before sending. */
     ladder: { guests: number; price: number }[]
     /** How each connected platform prices parties - which is not Lemas's decision to make. */
     channels: {
         channel: string
+        /** Nestiz's own lifecycle. Only 'connected' means guests can book it. */
+        status: string | null
         /** per_room or per_person, as the platform's own option reports it. */
         pricing: string | null
         /** The biggest party the platform itself prices. Often not the same as maxGuests. */
@@ -289,6 +293,8 @@ export const saveRoomTypeRates = (
         rateRanges: RateRange[]
         /** The standard rate. Saved in the same call as the dated ones so the two halves cannot disagree. */
         otaRateUSD?: number | null
+        /** The only way to remove a base price: null and '' are ignored by the server. */
+        clearBaseRate?: boolean
         otaMinStay?: number | null
         /** A listing attribute, not a calendar one: changing it re-syncs the listing. */
         maxGuestsOverride?: number | null

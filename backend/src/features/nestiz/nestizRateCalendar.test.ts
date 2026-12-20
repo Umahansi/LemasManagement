@@ -208,6 +208,46 @@ check('an unpriced run does not swallow its priced neighbours',
         { from: day('2027-03-01'), to: day('2027-03-02'), rateUSD: 280 },
     ], day('2027-03-01'), day('2027-03-04')).length, 2);
 
+console.log('\n--- the dated-price fallback is for reading, never for selling ---');
+// effectiveRateUSD answers "what does this room charge?" for the preflight
+// check, the channel options list and the connect banner. It is a DISPLAY
+// figure. The danger is that someone later reaches for it when building the
+// calendar, because it is right there and it is never null when the room
+// sells at all - and then every undated night quietly goes on sale at the
+// cheapest price the room has ever charged.
+//
+// $280 on two nights in March, nothing anywhere else.
+const marchOnly = [
+    { from: day('2027-03-10'), to: day('2027-03-11'), rateUSD: 280 },
+    { from: day('2027-03-20'), to: day('2027-03-21'), rateUSD: 450 },
+];
+check('what the screens are told this room charges',
+    effectiveRateUSD({ rateRanges: [{ rateUSD: 280 }, { rateUSD: 450 }] }),
+    { rate: 280, source: 'dated' });
+
+const spanned = resolveRateCalendar(undefined, marchOnly, day('2027-03-08'), day('2027-03-23'));
+// The nights that have a price of their own keep it, exactly.
+check('the dated nights go out at their own prices',
+    spanned.filter((r) => r.rate !== undefined).map((r) => [r.from, r.to, r.rate]),
+    [['2027-03-10', '2027-03-11', 280], ['2027-03-20', '2027-03-21', 450]]);
+// And the rest carry no price at all - not 280, not the lowest of anything.
+check('not one undated night is sent at the lowest dated price',
+    spanned.every((r) => r.closed === false || r.rate === undefined), true);
+check('no range anywhere in the span quotes 280 except the two it belongs to',
+    spanned.filter((r) => r.rate === 280).map((r) => r.from), ['2027-03-10']);
+check('the undated nights are closed and priceless',
+    spanned.filter((r) => r.closed).map((r) => ({ ...r, has: Object.prototype.hasOwnProperty.call(r, 'rate') })),
+    [
+        { from: '2027-03-08', to: '2027-03-09', closed: true, has: false },
+        { from: '2027-03-12', to: '2027-03-19', closed: true, has: false },
+        { from: '2027-03-22', to: '2027-03-23', closed: true, has: false },
+    ]);
+// The whole point, stated as one assertion: the figure the screens show is
+// never the figure the wire carries for a night that has no price.
+check('the display figure never leaks onto an unpriced night',
+    spanned.some((r) => r.closed && r.rate === effectiveRateUSD({ rateRanges: [{ rateUSD: 280 }] }).rate),
+    false);
+
 console.log('\n--- what a per-guest platform will quote ---');
 // Nestiz carries one rate plus guests_included and extra_guest_fee, so the
 // ladder it can express rises by the same step each time.

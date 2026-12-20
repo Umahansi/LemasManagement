@@ -1,6 +1,6 @@
 // Tests for the two Nestiz sync rules. Run via `npm run test:nestiz`.
 import {
-    advanceCursor, isExpectedPollAbsence, isUsableInMode, needsCreating,
+    advanceCursor, isExpectedPollAbsence, isUsableInMode, needsCreating, planBaseRateWrite,
 } from './nestizRules';
 import { resolveWebhookBase } from './nestizChannels';
 
@@ -81,6 +81,47 @@ check('and is trimmed of trailing slashes',
 check('a blank url is treated as absent',
     resolveWebhookBase({ provided: '   ', protocol: 'https', host: 'example.com' }),
     'https://example.com');
+
+console.log('\n--- what a request body says about the base price ---');
+
+// THE REGRESSION THIS FILE EXISTS FOR. Every frontend shipped before the
+// editable base-price field echoes the stored value back on every grid save,
+// and that value is `null` whenever the room type has no base price. An open
+// tab or a cached PWA goes on sending it after the new build deploys. Read as
+// "clear it", one such save would strip the live Bungalow's base price and
+// close every night that has no dated price of its own.
+check('the OLD frontend payload leaves the base price alone',
+    planBaseRateWrite({ rateRanges: [], otaRateUSD: null, otaMinStay: null } as never),
+    { action: 'keep' });
+check('and so does an empty string from a blanked input',
+    planBaseRateWrite({ otaRateUSD: '' }), { action: 'keep' });
+check('and so does omitting the key entirely',
+    planBaseRateWrite({ otaMinStay: 3 } as never), { action: 'keep' });
+// The old payload for a room type that DOES have a base price still sets it,
+// unchanged - these callers are not broken, just not able to clear.
+check('an echoed real price is still a set',
+    planBaseRateWrite({ otaRateUSD: 425 }), { action: 'set', rate: 425 });
+check('a numeric string from a form field too',
+    planBaseRateWrite({ otaRateUSD: '280' }), { action: 'set', rate: 280 });
+
+// Clearing takes a word no old caller has ever sent.
+check('clearBaseRate is the only way to clear',
+    planBaseRateWrite({ clearBaseRate: true }), { action: 'clear' });
+check('clearBaseRate with a null price is still a clear',
+    planBaseRateWrite({ clearBaseRate: true, otaRateUSD: null }), { action: 'clear' });
+check('a falsy flag clears nothing',
+    planBaseRateWrite({ clearBaseRate: false, otaRateUSD: null }), { action: 'keep' });
+// Truthiness is not consent: only the literal true.
+check('the string "true" is not the flag',
+    planBaseRateWrite({ clearBaseRate: 'true', otaRateUSD: null }), { action: 'keep' });
+check('asking for both at once is refused rather than guessed',
+    planBaseRateWrite({ clearBaseRate: true, otaRateUSD: 300 }).action, 'reject');
+check('and nonsense is refused rather than stored as NaN',
+    planBaseRateWrite({ otaRateUSD: 'abc' }).action, 'reject');
+// Zero is a real number and the bounds check downstream rejects it; it must
+// not be mistaken here for an absence.
+check('zero is a value, not an absence',
+    planBaseRateWrite({ otaRateUSD: 0 }), { action: 'set', rate: 0 });
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

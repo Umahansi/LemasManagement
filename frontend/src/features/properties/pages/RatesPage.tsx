@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom'
 import { Info, Loader2 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import RatesListView, { type RoomTypeMeta, type Selection } from '../components/RatesListView'
+import RoomTypeMetaConfirm, { type MetaChange } from '../components/RoomTypeMetaConfirm'
 import RatesMonthView from '../components/RatesMonthView'
 import RatesYearView, { type YearFilter } from '../components/RatesYearView'
 import { useRoomTypeRates } from '../components/useRoomTypeRates'
@@ -78,6 +79,11 @@ export default function RatesPage() {
     const [ladderError, setLadderError] = useState<string | null>(null)
     /** The room type whose listing figures are being saved. */
     const [metaBusy, setMetaBusy] = useState<string | null>(null)
+    /** A listing change waiting to be confirmed, with what it would replace. */
+    const [metaAsk, setMetaAsk] = useState<
+        { id: string; patch: RoomTypeMeta; changes: MetaChange[] } | null
+    >(null)
+    const [metaError, setMetaError] = useState<string | null>(null)
     const [saveError, setSaveError] = useState<string | null>(null)
 
     const nightsOf = (id: string) => edits[id] ?? expand(rates[id]?.rateRanges ?? [])
@@ -112,30 +118,62 @@ export default function RatesPage() {
     // The dated ranges are sent back exactly as the server last gave them,
     // not re-collapsed from the edited grid: changing a base price should
     // not quietly commit whatever someone had half-typed into the calendar.
-    const saveMeta = async (id: string, patch: RoomTypeMeta) => {
+    //
+    // Nothing is sent from here directly. Both figures reach every connected
+    // platform within a minute, so the Save button opens the confirmation
+    // below and the request goes out only once that is accepted.
+    const askMeta = (id: string, patch: RoomTypeMeta) => {
         const r = rates[id]
         if (!r) return
-        if (patch.maxGuestsOverride != null
-            && (!Number.isInteger(patch.maxGuestsOverride)
-                || patch.maxGuestsOverride < 1 || patch.maxGuestsOverride > 30)) {
-            setSaveError('Max guests must be a whole number between 1 and 30')
-            return
+        const changes: MetaChange[] = []
+        if (patch.clearBaseRate) {
+            changes.push({
+                field: 'Base price',
+                from: r.otaRateUSD == null ? 'none' : `US$ ${r.otaRateUSD}`,
+                to: 'none',
+            })
+        } else if (patch.otaRateUSD !== undefined) {
+            changes.push({
+                field: 'Base price',
+                from: r.otaRateUSD == null ? 'none' : `US$ ${r.otaRateUSD}`,
+                to: `US$ ${patch.otaRateUSD}`,
+            })
         }
-        setMetaBusy(id); setSaveError(null); setSaveNote(null)
+        if (patch.maxGuestsOverride !== undefined) {
+            changes.push({
+                field: 'Max guests',
+                from: String(r.maxGuests),
+                to: String(patch.maxGuestsOverride),
+            })
+        }
+        if (changes.length === 0) return
+        setSaveError(null); setSaveNote(null); setMetaError(null)
+        setMetaAsk({ id, patch, changes })
+    }
+
+    const commitMeta = async () => {
+        if (!metaAsk) return
+        const { id, patch } = metaAsk
+        const r = rates[id]
+        if (!r) return
+        setMetaBusy(id); setMetaError(null)
         try {
             const result = await saveRoomTypeRates(id, {
                 rateRanges: r.rateRanges,
                 otaMinStay: r.otaMinStay ?? null,
                 ...patch,
             })
+            setMetaAsk(null)
             reloadRates()
             setSaveNote(
-                (patch.otaRateUSD !== undefined ? 'Base price saved. ' : 'Max guests saved. ')
+                (patch.maxGuestsOverride !== undefined ? 'Max guests saved. ' : '')
+                + (patch.clearBaseRate ? 'Base price removed. ' : '')
+                + (patch.otaRateUSD !== undefined ? 'Base price saved. ' : '')
                 + (result.listingSynced ? 'The listing was re-sent to Nestiz. ' : '')
                 + `${result.pushed} room type(s) pushed.`
             )
         } catch (err) {
-            setSaveError(nestizErrorText(err, 'Could not save that'))
+            setMetaError(nestizErrorText(err, 'Could not save that'))
         } finally {
             setMetaBusy(null)
         }
@@ -332,7 +370,7 @@ export default function RatesPage() {
                         rates={rates} nightsOf={nightsOf}
                         selection={selection} onSelect={setSelection}
                         onEditLadder={(id) => { setLadderError(null); setLadderFor(id) }}
-                        onMeta={(id, patch) => void saveMeta(id, patch)}
+                        onMeta={askMeta}
                         metaBusy={metaBusy}
                         edit={{
                             current: pickedRate,
@@ -395,10 +433,30 @@ export default function RatesPage() {
                     guestsIncluded={rates[ladderFor].guestsIncluded}
                     base={rates[ladderFor].otaRateUSD}
                     discount={rates[ladderFor].fewerGuestDiscount}
+                    discountEnabled={rates[ladderFor].fewerGuestDiscountEnabled}
                     busy={saving === ladderFor}
                     error={ladderError}
                     onClose={() => setLadderFor(null)}
                     onSave={(included, off) => void saveLadder(ladderFor, included, off)}
+                />
+            )}
+
+            {metaAsk && rates[metaAsk.id] && (
+                <RoomTypeMetaConfirm
+                    roomTypeLabel={rates[metaAsk.id].label}
+                    changes={metaAsk.changes}
+                    // Only 'connected' means a guest can book it. A channel
+                    // still authorizing is paperwork, and warning about it
+                    // would teach people to click through the warning that
+                    // matters.
+                    connected={rates[metaAsk.id].channels
+                        .filter((c) => c.status === 'connected')
+                        .map((c) => c.channel)}
+                    clearing={metaAsk.patch.clearBaseRate === true}
+                    busy={metaBusy === metaAsk.id}
+                    error={metaError}
+                    onCancel={() => { setMetaAsk(null); setMetaError(null) }}
+                    onConfirm={() => void commitMeta()}
                 />
             )}
         </div>

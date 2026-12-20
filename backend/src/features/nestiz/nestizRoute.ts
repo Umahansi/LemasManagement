@@ -4,13 +4,14 @@ import NestizRoomType from './NestizRoomType';
 import Property from '../properties/property';
 import { NestizError, nestizClientFromEnv } from './nestizClient';
 import {
-    NestizSyncError, enqueueCalendarPush, extendCalendarWindows, getNestizStatus,
-    reconcileUnitCounts, syncPropertyToNestiz, validateRateUSD,
+    NestizSyncError, SEND_FEWER_GUEST_DISCOUNT, enqueueCalendarPush, extendCalendarWindows,
+    getNestizStatus, reconcileUnitCounts, syncPropertyToNestiz, validateRateUSD,
 } from './nestizSync';
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
 import { effectiveRateUSD, occupancyLadder, validateOverride } from './nestizRateCalendar';
+import { planBaseRateWrite } from './nestizRules';
 import {
     occupancyGap, optionIdOf, optionMismatch, planOccupancy, preflight, recordChannelState,
     resolveWebhookBase,
@@ -780,6 +781,8 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
             guestsIncluded,
             extraGuestFee,
             fewerGuestDiscount,
+            /** False while the meaning of the field is unconfirmed with Nestiz. */
+            fewerGuestDiscountEnabled: SEND_FEWER_GUEST_DISCOUNT,
             rateRanges: (roomType.rateRanges ?? []).map((r: any) => ({
                 from: r.from?.toISOString().slice(0, 10),
                 to: r.to?.toISOString().slice(0, 10),
@@ -798,6 +801,10 @@ router.get('/room-types/:id/rates', async (req: Request, res: Response) => {
             // platform's extranet nobody in Lemas chose.
             channels: (roomType.channels ?? []).map((c: any) => ({
                 channel: c.channel,
+                // 'connected' is the only status that means guests can book.
+                // The editor needs it to decide whether changing a price is
+                // paperwork or a change to what is on sale right now.
+                status: c.status ?? null,
                 pricing: c.pricing ?? null,
                 maxOccupancy: c.maxOccupancy ?? null,
                 gap: occupancyGap(c.maxOccupancy ?? undefined, maxGuests),
@@ -867,16 +874,23 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         // is saved in the same call. Without this the editor would have to
         // make two requests and could leave the two halves disagreeing if the
         // second one failed.
-        if (req.body?.otaRateUSD === null || req.body?.otaRateUSD === '') {
-            // Explicitly cleared. The room type then has only its dated
-            // prices, and every other night goes out closed rather than
-            // unpriced-and-still-on-sale. Callers that merely have nothing
-            // to say about the base price must omit the key, not send null.
-            unset.otaRateUSD = '';
-        } else if (req.body?.otaRateUSD !== undefined) {
-            const rate = Number(req.body.otaRateUSD);
-            await validateRateUSD(client, rate);
-            set.otaRateUSD = rate;
+        //
+        // Clearing it takes an explicit `clearBaseRate: true`, and null or ''
+        // is IGNORED. Every frontend shipped so far sends `otaRateUSD: null`
+        // whenever a room type has no base price, and an open tab or a cached
+        // PWA goes on sending it after this deploys: treating null as "clear
+        // it" would let a stale grid save wipe a live property's price and
+        // close every night that has no dated price of its own. A flag that
+        // only the new editor knows how to send cannot be sent by accident.
+        const baseRate = planBaseRateWrite(req.body ?? {});
+        if (baseRate.action === 'reject') {
+            res.status(400).json({ message: baseRate.message });
+            return;
+        }
+        if (baseRate.action === 'clear') unset.otaRateUSD = '';
+        if (baseRate.action === 'set') {
+            await validateRateUSD(client, baseRate.rate);
+            set.otaRateUSD = baseRate.rate;
         }
         if (req.body?.otaMinStay === null || req.body?.otaMinStay === '') {
             unset.otaMinStay = '';
@@ -919,6 +933,17 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
             const off = Number(req.body.fewerGuestDiscount);
             if (!Number.isFinite(off) || off < 0) {
                 res.status(400).json({ message: 'The smaller-party discount cannot be negative' });
+                return;
+            }
+            // Refused rather than stored-but-unsent: a figure saved here would
+            // show in the editor as though parties of two were being charged
+            // less, while every platform went on quoting the full rate. See
+            // SEND_FEWER_GUEST_DISCOUNT.
+            if (off > 0 && !SEND_FEWER_GUEST_DISCOUNT) {
+                res.status(400).json({
+                    message: 'Smaller-party discounts are on hold until Nestiz confirm whether '
+                        + 'the figure is taken off once or once per guest. Leave it empty for now.',
+                });
                 return;
             }
             set.fewerGuestDiscount = off;

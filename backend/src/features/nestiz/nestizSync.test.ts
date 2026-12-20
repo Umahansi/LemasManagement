@@ -105,6 +105,12 @@ check('no listing -> nothing to send', planCalendarPush({ ...base, nestizListing
     check('every other night is closed rather than free',
         ranges.filter((r) => r.rate === undefined).every((r) => r.closed === true), true);
     check('and nothing is sent at zero', ranges.every((r) => r.rate !== 0), true);
+    // Item 5, at the level that reaches the wire: effectiveRateUSD would
+    // report $280 for this room type, and not one night outside 1-5 April
+    // may carry it.
+    check('the dated price appears on its own nights and nowhere else',
+        ranges.filter((r) => r.rate === 280).map((r) => [r.from, r.to]),
+        [['2027-04-01', '2027-04-05']]);
 }
 try {
     planCalendarPush(base, today, 800);

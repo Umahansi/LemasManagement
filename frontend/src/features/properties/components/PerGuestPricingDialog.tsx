@@ -21,6 +21,15 @@ type Props = {
     maxGuests: number
     /** Guests the standard rate already covers. Smaller parties pay less. */
     guestsIncluded: number
+    /**
+     * Whether a smaller-party discount may be set at all.
+     *
+     * False while Nestiz have not confirmed whether fewer_guest_discount is
+     * taken off once or once per guest. The option is shown and disabled
+     * rather than hidden: the reason it cannot be used is worth more than a
+     * tidy card, and hiding it would have this question asked again.
+     */
+    discountEnabled: boolean
     base: number | null
     discount: number
     busy: boolean
@@ -32,7 +41,7 @@ type Props = {
 const money = (n: number) => Math.round(n * 100) / 100
 
 export default function PerGuestPricingDialog({
-    label, maxGuests, guestsIncluded, base, discount, busy, error, onClose, onSave,
+    label, maxGuests, guestsIncluded, base, discount, discountEnabled, busy, error, onClose, onSave,
 }: Props) {
     const [included, setIncluded] = useState(guestsIncluded)
     const [editingIncluded, setEditingIncluded] = useState(false)
@@ -109,15 +118,26 @@ export default function PerGuestPricingDialog({
                         [false, 'Same price for any group size', 'How a whole bungalow is usually let: one price, however many people come.'],
                         [true, 'Less for smaller groups', 'Takes a fixed amount off for each guest below the base occupancy.'],
                     ] as const).map(([on, title, hint]) => (
-                        <label key={title} className="flex cursor-pointer gap-2.5">
+                        <label key={title}
+                            className={`flex gap-2.5 ${
+                                on && !discountEnabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                            }`}>
                             <input
                                 type="radio" name="per-guest-mode" checked={stepped === on}
+                                disabled={on && !discountEnabled}
                                 onChange={() => { setStepped(on); setProblem(null) }}
                                 className="mt-1 h-3.5 w-3.5"
                             />
                             <span>
                                 <span className="block text-sm font-medium text-foreground">{title}</span>
                                 <span className="block text-xs text-muted-foreground">{hint}</span>
+                                {on && !discountEnabled && (
+                                    <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">
+                                        On hold. Nestiz carry one number for this and have not confirmed
+                                        whether it comes off once or once per guest &mdash; the two differ by
+                                        the size of the party, so Lemas will not guess with real prices.
+                                    </span>
+                                )}
                             </span>
                         </label>
                     ))}

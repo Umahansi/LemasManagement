@@ -40,6 +40,22 @@ export const CALENDAR_WINDOW_DAYS = 365;
 /** Nestiz accepts at most 730 nights and 500 ranges in one call. */
 export const CALENDAR_MAX_NIGHTS = 730;
 
+/**
+ * Whether `fewer_guest_discount` may be sent to Nestiz at all.
+ *
+ * OFF until Nestiz confirm what the field means. Their docs give it only as
+ * "a number"; Lemas reads it as an amount off PER GUEST below
+ * guests_included, by symmetry with extra_guest_fee, and the sandbox accepts
+ * and stores whatever is sent without ever revealing which reading it
+ * applies. A flat total and a per-head amount differ by a factor of the party
+ * size, so guessing wrong underprices a real booking on a real platform.
+ *
+ * While this is false the field is left out of every listing payload, which
+ * means Nestiz keeps whatever it already holds rather than being reset.
+ * Turning it on is this one line, once Marie has answered.
+ */
+export const SEND_FEWER_GUEST_DISCOUNT = false;
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class NestizSyncError extends Error {}
@@ -243,7 +259,9 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     max_guests: maxGuests,
                     guests_included: existing?.guestsIncluded ?? maxGuests,
                     extra_guest_fee: existing?.extraGuestFee ?? 0,
-                    fewer_guest_discount: existing?.fewerGuestDiscount ?? 0,
+                    ...(SEND_FEWER_GUEST_DISCOUNT
+                        ? { fewer_guest_discount: existing?.fewerGuestDiscount ?? 0 }
+                        : {}),
                     // city/country/currency/timezone are inherited from the
                     // property; sending them on a listing with a property_id
                     // is a 422.
@@ -267,7 +285,11 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                 // rate being read as a one-guest price and multiplied up.
                 guests_included: existing?.guestsIncluded ?? maxGuests,
                 extra_guest_fee: existing?.extraGuestFee ?? 0,
-                fewer_guest_discount: existing?.fewerGuestDiscount ?? 0,
+                // Left out entirely while the flag is off, so Nestiz keeps
+                // whatever it holds instead of being told a guess.
+                ...(SEND_FEWER_GUEST_DISCOUNT
+                    ? { fewer_guest_discount: existing?.fewerGuestDiscount ?? 0 }
+                    : {}),
             });
         }
 
