@@ -235,6 +235,16 @@ export const beginPriceSwitch = (roomTypeId: string, channel: string, days = 120
 export const finishPriceSwitch = (roomTypeId: string, channel: string, opts: { days?: number; abandon?: boolean } = {}) =>
     apiClient.post(`/nestiz/room-types/${roomTypeId}/channels/${channel}/switch/finish`, opts).then((r) => r.data)
 
+// ---- closed nights, for the booking calendar --------------------------
+
+export type ClosedNightRange = { from: string; to: string }
+export type ClosedNightsByType = { unitTypeSlug: string; label: string; closed: ClosedNightRange[] }
+
+export const getClosedNights = (propertyId: string, days = 120) =>
+    apiClient.get<{ window: { from: string; to: string; days: number }; roomTypes: ClosedNightsByType[] }>(
+        `/nestiz/properties/${propertyId}/closed-nights`, { params: { days } }
+    ).then((r) => r.data)
+
 /** Nestiz's own property types. Immutable once the property exists there. */
 export const NESTIZ_PROPERTY_TYPES = [
     { value: 'guest_house', label: 'Guest house' },

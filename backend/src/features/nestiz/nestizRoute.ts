@@ -1232,6 +1232,43 @@ async function usdBounds(client: ReturnType<typeof nestizClientFromEnv>) {
 
 /**
  * @swagger
+ * /api/nestiz/properties/{id}/closed-nights:
+ *  get:
+ *    summary: Every night closed from Rates & availability, by room type, so the booking calendar can show it. Reads only.
+ */
+router.get('/properties/:id/closed-nights', async (req: Request, res: Response) => {
+    try {
+        const propertyId = String(req.params.id);
+        const today = todayInColombo();
+        const days = Math.min(Math.max(Number(req.query.days ?? 120), 1), CALENDAR_WINDOW_DAYS);
+        const end = new Date(today.getTime() + (days - 1) * 24 * 60 * 60 * 1000);
+
+        const roomTypes = await NestizRoomType.find({ propertyId })
+            .select('unitTypeSlug unitTypeLabel otaRateUSD rateRanges')
+            .lean<{ unitTypeSlug: string; unitTypeLabel: string; otaRateUSD?: number; rateRanges?: unknown[] }[]>();
+
+        res.json({
+            window: { from: isoDay(today), to: isoDay(end), days },
+            roomTypes: roomTypes.map((rt) => {
+                const resolved = resolveRateCalendar(
+                    typeof rt.otaRateUSD === 'number' && rt.otaRateUSD > 0 ? rt.otaRateUSD : undefined,
+                    (rt.rateRanges ?? []) as any,
+                    today, end
+                );
+                return {
+                    unitTypeSlug: rt.unitTypeSlug,
+                    label: rt.unitTypeLabel,
+                    // Only the closed nights - an open night with no price is
+                    // not something the calendar needs to mark.
+                    closed: resolved.filter((r) => r.closed).map((r) => ({ from: r.from, to: r.to })),
+                };
+            }),
+        });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
  * /api/nestiz/room-types/{id}/rates:
  *  get:
  *    summary: The base rate, the dated overrides, and the occupancy terms for this room type, with the price ladder a per-guest platform would quote.

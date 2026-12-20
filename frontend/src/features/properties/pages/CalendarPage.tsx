@@ -5,6 +5,7 @@ import { getBookings } from '../../bookings/services/bookingService'
 import { useAuth } from '../../auth/AuthContext'
 import { getUnits, type Unit } from '../services/unitService'
 import StayOverviewGrid from '../components/StayOverviewGrid'
+import { getClosedNights } from '../services/nestizService'
 import BookingFormPage from '../../bookings/pages/BookingFormPage'
 
 // What the booking pop-up opens on: dates/room picked on the grid, or an existing booking.
@@ -42,6 +43,7 @@ function CalendarPage() {
     const { id } = useParams()
     const [units, setUnits] = useState<Unit[]>([])
     const [bookings, setBookings] = useState<StayBooking[]>([])
+    const [closedByType, setClosedByType] = useState<Map<string, { from: Date; to: Date }[]>>(new Map())
     const [loading, setLoading] = useState(true)
     // Start one day before today, so yesterday's check-outs are still in view.
     const [startDate, setStartDate] = useState(() => addDays(startOfDay(new Date()), -1))
@@ -83,6 +85,25 @@ function CalendarPage() {
         return () => {
             cancelled = true
         }
+    }, [id, reloadKey])
+
+    useEffect(() => {
+        if (!id) return
+        let cancelled = false
+        getClosedNights(id, 365)
+            .then((result) => {
+                if (cancelled) return
+                const map = new Map<string, { from: Date; to: Date }[]>()
+                result.roomTypes.forEach((rt) => {
+                    if (rt.closed.length === 0) return
+                    map.set(rt.unitTypeSlug, rt.closed.map((r) => ({
+                        from: fromInputDate(r.from), to: fromInputDate(r.to),
+                    })))
+                })
+                setClosedByType(map)
+            })
+            .catch(() => { /* the grid still works without this overlay */ })
+        return () => { cancelled = true }
     }, [id, reloadKey])
 
     useEffect(() => {
@@ -363,6 +384,7 @@ function CalendarPage() {
                             roomColumnWidth={roomColumnWidth}
                             onBookingClick={showPopover}
                             onEmptyClick={openNewBooking}
+                            closedByType={closedByType}
                         />
                     )
                 )}

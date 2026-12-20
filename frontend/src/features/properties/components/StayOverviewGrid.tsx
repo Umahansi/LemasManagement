@@ -3,6 +3,7 @@ import { Ban, ChevronDown, ChevronRight } from 'lucide-react'
 import type { Unit } from '../services/unitService'
 import { addDays, dayIndex, startOfDay, type StayBooking } from './stayOverview'
 import BookingBar from './BookingBar'
+import { roomTypeSlug } from './ratesListDays'
 
 const ROW_HEIGHT = 56
 const GROUP_ROW_HEIGHT = 40
@@ -26,12 +27,14 @@ type Props = {
     onBookingClick: (booking: StayBooking, rect: DOMRect) => void
     // Click (one night) or drag across days (several nights) on empty cells.
     onEmptyClick: (unitId: string | undefined, checkIn: Date, checkOut: Date) => void
+    /** Nights closed from Rates & availability, by the room type's slug. */
+    closedByType?: Map<string, { from: Date; to: Date }[]>
 }
 
 // Natural sort so "Room 2" comes before "Room 10".
 const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 
-type Row = { key: string; label: string; unitId?: string; inactive?: boolean; bookings: StayBooking[] }
+type Row = { key: string; label: string; unitId?: string; inactive?: boolean; bookings: StayBooking[]; closed: { from: Date; to: Date }[] }
 type Group = { key: string; label: string; rows: Row[]; capacity: number; occupiedPerDay: number[] }
 
 // Greedy lane packing for bookings with no unit: each lane holds bookings
@@ -53,7 +56,7 @@ function packLanes(bookings: StayBooking[]): StayBooking[][] {
     return lanes.map((l) => l.items)
 }
 
-function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, roomColumnWidth, onBookingClick, onEmptyClick }: Props) {
+function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, roomColumnWidth, onBookingClick, onEmptyClick, closedByType }: Props) {
     const startMs = startOfDay(startDate).getTime()
     const start = useMemo(() => new Date(startMs), [startMs])
     const today = startOfDay(new Date())
@@ -102,6 +105,7 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
         const result: Group[] = [...typeMap.entries()]
             .sort(([a], [b]) => naturalCompare(a, b))
             .map(([type, list]) => {
+                const closed = closedByType?.get(roomTypeSlug(type)) ?? []
                 const rows: Row[] = [...list]
                     .sort((a, b) => naturalCompare(a.name, b.name))
                     .map((u) => ({
@@ -110,6 +114,9 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                         unitId: u._id,
                         inactive: u.status !== 'Active',
                         bookings: byUnit.get(u._id) ?? [],
+                        // Closing is set per room type, on every date it covers,
+                        // so every unit of that type carries the same bands.
+                        closed,
                     }))
                 return {
                     key: `type:${type}`,
@@ -124,11 +131,19 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
         // property as one bookable item; with units, these are bookings that
         // still need a room assigned.
         if (unassigned.length > 0 || units.length === 0) {
+            // No units to key a room type by (a single villa/bungalow). With
+            // exactly one room type on the property, its closed nights are
+            // unambiguous; with several there is no way to tell from here
+            // which one a property-level booking belongs to, so none are shown
+            // rather than guessing.
+            const onlyClosed = units.length === 0 && closedByType?.size === 1
+                ? [...closedByType.values()][0]! : []
             const lanes = packLanes(unassigned)
             const rows: Row[] = (lanes.length ? lanes : [[]]).map((items, i) => ({
                 key: `lane:${i}`,
                 label: units.length === 0 ? (i === 0 ? 'Whole property' : '') : i === 0 ? 'Not assigned' : '',
                 bookings: items,
+                closed: i === 0 ? onlyClosed : [],
             }))
             result.push({
                 key: 'unassigned',
@@ -139,7 +154,7 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
             })
         }
         return result
-    }, [units, bookings, start, dayCount])
+    }, [units, bookings, start, dayCount, closedByType])
 
     const toggleGroup = (key: string) =>
         setCollapsed((prev) => {
@@ -372,6 +387,27 @@ function UnitRow({ row, start, dayCount, dayWidth, roomColumnWidth, onBookingCli
                         +
                     </div>
                 )}
+                {/* Closed from Rates & availability. Shown, not yet blocked from
+                    here - a booking can still be dragged onto it from this
+                    screen, same as before this band existed. */}
+                {row.closed.map((range, i) => {
+                    const from = dayIndex(start, range.from)
+                    const to = dayIndex(start, range.to) + 1
+                    const left = Math.max(0, from) * dayWidth
+                    const right = Math.min(dayCount, to) * dayWidth
+                    if (right <= left) return null
+                    return (
+                        <div
+                            key={i}
+                            className="pointer-events-none absolute inset-y-0 z-[1] flex items-center justify-center overflow-hidden bg-[repeating-linear-gradient(135deg,transparent_0_6px,var(--color-border)_6px_7px)] text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+                            style={{ left, width: right - left }}
+                            title="Closed"
+                            aria-label="Closed"
+                        >
+                            {right - left > 50 && 'Closed'}
+                        </div>
+                    )
+                })}
                 {row.bookings.map((b) => {
                     // A bar covers only the nights stayed: check-in 23, check-out 25
                     // colours the 23rd and 24th. The small gap at each end keeps
