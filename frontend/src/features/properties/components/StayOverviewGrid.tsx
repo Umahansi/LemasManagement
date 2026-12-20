@@ -150,7 +150,7 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                 label: units.length === 0 ? 'Property' : 'Room not assigned',
                 rows,
                 capacity: units.length === 0 ? 1 : 0,
-                occupiedPerDay: units.length === 0 ? occupancy([{ key: 'all', label: '', bookings: unassigned }]).map((n) => Math.min(1, n)) : occupancy(rows),
+                occupiedPerDay: units.length === 0 ? occupancy([{ key: 'all', label: '', bookings: unassigned, closed: [] }]).map((n) => Math.min(1, n)) : occupancy(rows),
             })
         }
         return result
