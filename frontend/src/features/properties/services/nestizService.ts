@@ -127,10 +127,26 @@ export type ChannelOption = {
     linked_to?: string | null
     currency?: string
     plan: OccupancyPlan
+    /** Set when the platform's room name or occupancy disagrees with the Lemas room type. */
+    mismatch?: string | null
 }
 
 export type ChannelOptionsResponse = {
-    roomType: { id: string; label: string; maxGuests: number; otaRateUSD: number }
+    roomType: {
+        id: string
+        label: string
+        maxGuests: number
+        /** The base price, which may be null when the room type is priced only by date. */
+        otaRateUSD: number | null
+        /** What it really charges: the base price, or the lowest dated one. */
+        effectiveRateUSD: number | null
+        rateSource: 'base' | 'dated' | null
+        /** False blocks Activate - a listing with no price sells nothing. */
+        priced: boolean
+        liveMaxGuests?: number | null
+        liveUnits?: number | null
+        maxGuestsMatches?: boolean | null
+    }
     options: ChannelOption[]
 }
 

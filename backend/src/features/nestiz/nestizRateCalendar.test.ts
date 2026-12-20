@@ -1,7 +1,8 @@
 // Tests for resolving a base rate plus dated overrides into Nestiz ranges.
 // Run via `npm run test:nestiz`.
 import {
-    MAX_NIGHTS_PER_CALL, occupancyLadder, rateForNight, resolveRateCalendar, validateOverride,
+    MAX_NIGHTS_PER_CALL, effectiveRateUSD, hasAnyPrice, occupancyLadder, rateForNight,
+    resolveRateCalendar, validateOverride,
 } from './nestizRateCalendar';
 
 let failures = 0;
@@ -77,14 +78,23 @@ check('min stay comes through on its own range',
         day('2027-01-01'), day('2027-01-04')).map((r) => r.min_stay ?? null),
     [null, 2, null]);
 
-console.log('\n--- nights with no price are left out, not sent as zero ---');
-// A night without a price is simply not for sale; sending 0 would be a rate.
-check('no base rate and no override yields nothing',
-    resolveRateCalendar(undefined, [], day('2027-01-01'), day('2027-01-10')), []);
+console.log('\n--- nights with no price are sent CLOSED, not omitted and not zero ---');
+// They used to be left out. That was silently wrong: Nestiz only changes the
+// nights it is told about, so an omitted night keeps whatever the platforms
+// last had and carries on selling at it. Sending 0 would be worse - zero is
+// a price, and a platform will take a booking at it.
+check('no base rate and no override shuts the whole span',
+    resolveRateCalendar(undefined, [], day('2027-01-01'), day('2027-01-10')),
+    [{ from: '2027-01-01', to: '2027-01-10', closed: true }]);
 {
     const r = resolveRateCalendar(0, [{ from: day('2027-01-04'), to: day('2027-01-06'), rateUSD: 650 }],
         day('2027-01-01'), day('2027-01-10'));
-    check('only the priced nights are sent', r, [{ from: '2027-01-04', to: '2027-01-06', rate: 650, closed: false }]);
+    check('the priced nights sell and the rest are shut', r, [
+        { from: '2027-01-01', to: '2027-01-03', closed: true },
+        { from: '2027-01-04', to: '2027-01-06', rate: 650, closed: false },
+        { from: '2027-01-07', to: '2027-01-10', closed: true },
+    ]);
+    check('and not one of them carries a rate of zero', r.every((x) => x.rate !== 0), true);
 }
 
 console.log('\n--- the limits Nestiz imposes ---');
@@ -150,6 +160,53 @@ check('a closed night still carries its price',
     resolveRateCalendar(400, [{ from: day('2027-02-02'), to: day('2027-02-02'), rateUSD: 900, closed: true }],
         day('2027-02-02'), day('2027-02-02')),
     [{ from: '2027-02-02', to: '2027-02-02', rate: 900, closed: true }]);
+
+console.log('\n--- a room type with no base price ---');
+// Nature Luxe's Deluxe Family room: $280 on its dates, nothing in the base
+// rate. It was treated as unpriced everywhere, which kept it off the
+// platforms entirely and printed "$0 per night" in the room list.
+const datedOnly = { otaRateUSD: null, rateRanges: [{ rateUSD: 280 }, { rateUSD: 340 }] };
+check('dated prices count as a price', hasAnyPrice(datedOnly), true);
+check('and the lowest of them stands for the room type',
+    effectiveRateUSD(datedOnly), { rate: 280, source: 'dated' });
+check('a base price wins over the dated ones',
+    effectiveRateUSD({ otaRateUSD: 400, rateRanges: [{ rateUSD: 280 }] }), { rate: 400, source: 'base' });
+check('nothing anywhere is nothing',
+    effectiveRateUSD({ otaRateUSD: null, rateRanges: [] }), { rate: null, source: null });
+check('and that is the only case hasAnyPrice refuses',
+    hasAnyPrice({ otaRateUSD: null, rateRanges: [] }), false);
+// Zero is not a price. A room type sitting at 0 must read as unpriced, or it
+// goes to the platforms at nothing and sells at nothing.
+check('zero is not a price', effectiveRateUSD({ otaRateUSD: 0, rateRanges: [] }), { rate: null, source: null });
+check('and a zero dated range is ignored too',
+    effectiveRateUSD({ otaRateUSD: null, rateRanges: [{ rateUSD: 0 }, { rateUSD: 150 }] }), { rate: 150, source: 'dated' });
+
+console.log('\n--- nights nothing prices are sent CLOSED, never at zero ---');
+// The old behaviour left them out of the payload. Nestiz only changes the
+// nights it is told about, so an omitted night keeps whatever the platforms
+// last had and goes on selling at it.
+check('no base and no override: every night closed, no rate',
+    resolveRateCalendar(undefined, [], day('2027-03-01'), day('2027-03-03')),
+    [{ from: '2027-03-01', to: '2027-03-03', closed: true }]);
+check('the dated nights are priced, the rest are shut',
+    resolveRateCalendar(undefined, [{ from: day('2027-03-02'), to: day('2027-03-02'), rateUSD: 280 }],
+        day('2027-03-01'), day('2027-03-03')),
+    [
+        { from: '2027-03-01', to: '2027-03-01', closed: true },
+        { from: '2027-03-02', to: '2027-03-02', rate: 280, closed: false },
+        { from: '2027-03-03', to: '2027-03-03', closed: true },
+    ]);
+check('no night is ever sent at zero',
+    resolveRateCalendar(0, [], day('2027-03-01'), day('2027-03-02')).every((r) => r.rate !== 0), true);
+check('and a closed unpriced night carries no rate key at all',
+    Object.prototype.hasOwnProperty.call(
+        resolveRateCalendar(undefined, [], day('2027-03-01'), day('2027-03-01'))[0]!, 'rate'), false);
+// Shut-for-no-price and shut-on-purpose look the same on the wire, which is
+// right: both are "not for sale". They still must not merge with open nights.
+check('an unpriced run does not swallow its priced neighbours',
+    resolveRateCalendar(undefined, [
+        { from: day('2027-03-01'), to: day('2027-03-02'), rateUSD: 280 },
+    ], day('2027-03-01'), day('2027-03-04')).length, 2);
 
 console.log('\n--- what a per-guest platform will quote ---');
 // Nestiz carries one rate plus guests_included and extra_guest_fee, so the

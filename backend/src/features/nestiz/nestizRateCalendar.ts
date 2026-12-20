@@ -38,10 +38,43 @@ export type RateOverride = {
 export type ResolvedRange = {
     from: string;
     to: string;
-    rate: number;
+    /** Left out for a night that has no price at all - see resolveRateCalendar. */
+    rate?: number;
     closed: boolean;
     min_stay?: number;
 };
+
+/**
+ * The one price that stands for a room type, and where it came from.
+ *
+ * A room type can be priced by its base rate, by dated ranges only, or not at
+ * all. Screens that need to name a single figure - the channel options list,
+ * the occupancy explanation - have to ask rather than reach for otaRateUSD,
+ * which is how they ended up printing "$0 per night" for a room type that
+ * sells perfectly well on its dates.
+ *
+ * Dated-only takes the lowest, so what is shown is a price the room really
+ * charges on some night rather than an average of none of them.
+ */
+export function effectiveRateUSD(roomType: {
+    otaRateUSD?: number | null | undefined;
+    rateRanges?: { rateUSD: number }[] | null | undefined;
+}): { rate: number | null; source: 'base' | 'dated' | null } {
+    if (typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0) {
+        return { rate: roomType.otaRateUSD, source: 'base' };
+    }
+    const dated = (roomType.rateRanges ?? [])
+        .map((r) => Number(r.rateUSD))
+        .filter((r) => Number.isFinite(r) && r > 0);
+    if (dated.length === 0) return { rate: null, source: null };
+    return { rate: Math.min(...dated), source: 'dated' };
+}
+
+/** Whether anything at all would price a night of this room type. */
+export const hasAnyPrice = (roomType: {
+    otaRateUSD?: number | null | undefined;
+    rateRanges?: { rateUSD: number }[] | null | undefined;
+}): boolean => effectiveRateUSD(roomType).rate !== null;
 
 const isoDay = (d: Date): string => d.toISOString().slice(0, 10);
 const atMidnightUtc = (d: Date): Date =>
@@ -76,9 +109,10 @@ export function rateForNight(
 /**
  * The ranges to send for every night in [from, to] inclusive.
  *
- * Nights that would carry no price are skipped rather than sent at zero: a
- * night without a price is simply not for sale, and sending 0 would be a
- * rate, not an absence.
+ * Nights that carry no price are sent closed and without a rate: not for
+ * sale, and saying so, rather than omitted (which leaves the platforms
+ * selling yesterday's price) or sent at 0 (which is a price, not an
+ * absence).
  */
 export function resolveRateCalendar(
     base: number | undefined,
@@ -96,32 +130,41 @@ export function resolveRateCalendar(
     }
 
     const out: ResolvedRange[] = [];
-    let open: { from: Date; to: Date; rate: number; closed: boolean; minStay?: number } | undefined;
+    let open: { from: Date; to: Date; rate?: number; closed: boolean; minStay?: number } | undefined;
 
     for (let i = 0; i < nights; i++) {
         const night = new Date(start.getTime() + i * MS_PER_DAY);
         const { rate, closed, minStay } = rateForNight(night, base ?? 0, overrides);
 
-        if (!(rate > 0)) {
-            // No price means not for sale. Close the run and leave the night
-            // out entirely rather than sending a zero.
-            if (open) { out.push(finish(open)); open = undefined; }
-            continue;
-        }
+        // A night nothing prices is not for sale, and it is SENT so, closed
+        // and with no rate at all.
+        //
+        // Leaving it out was the old behaviour and it was silently wrong:
+        // Nestiz only changes the nights it is told about, so an omitted
+        // night keeps whatever the platforms last had and goes on selling.
+        // Sending 0 would be worse still - zero is a price, not an absence,
+        // and a platform will happily take a booking at it. Omitting `rate`
+        // leaves whatever was there untouched while `closed` shuts the door.
+        const priced = rate > 0;
+        const shut = closed || !priced;
+        const payRate = priced ? rate : undefined;
+        const stay = priced ? minStay : undefined;
 
         const sameAsOpen = open
-            && open.rate === rate
-            && open.closed === closed
-            && open.minStay === minStay
+            && open.rate === payRate
+            && open.closed === shut
+            && open.minStay === stay
             && Math.round((night.getTime() - open.to.getTime()) / MS_PER_DAY) === 1;
 
         if (sameAsOpen) {
             open!.to = night;
         } else {
             if (open) out.push(finish(open));
-            open = minStay === undefined
-                ? { from: night, to: night, rate, closed }
-                : { from: night, to: night, rate, closed, minStay };
+            open = {
+                from: night, to: night, closed: shut,
+                ...(payRate === undefined ? {} : { rate: payRate }),
+                ...(stay === undefined ? {} : { minStay: stay }),
+            };
         }
     }
     if (open) out.push(finish(open));
@@ -132,11 +175,11 @@ export function resolveRateCalendar(
     return out;
 }
 
-function finish(open: { from: Date; to: Date; rate: number; closed: boolean; minStay?: number }): ResolvedRange {
+function finish(open: { from: Date; to: Date; rate?: number; closed: boolean; minStay?: number }): ResolvedRange {
     return {
         from: isoDay(open.from),
         to: isoDay(open.to),
-        rate: open.rate,
+        ...(open.rate === undefined ? {} : { rate: open.rate }),
         closed: open.closed,
         ...(open.minStay === undefined ? {} : { min_stay: open.minStay }),
     };

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { Info, Loader2 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
-import RatesListView, { type Selection } from '../components/RatesListView'
+import RatesListView, { type RoomTypeMeta, type Selection } from '../components/RatesListView'
 import RatesMonthView from '../components/RatesMonthView'
 import RatesYearView, { type YearFilter } from '../components/RatesYearView'
 import { useRoomTypeRates } from '../components/useRoomTypeRates'
@@ -76,6 +76,8 @@ export default function RatesPage() {
     /** The room type whose per-guest ladder is open, if any. */
     const [ladderFor, setLadderFor] = useState<string | null>(null)
     const [ladderError, setLadderError] = useState<string | null>(null)
+    /** The room type whose listing figures are being saved. */
+    const [metaBusy, setMetaBusy] = useState<string | null>(null)
     const [saveError, setSaveError] = useState<string | null>(null)
 
     const nightsOf = (id: string) => edits[id] ?? expand(rates[id]?.rateRanges ?? [])
@@ -105,6 +107,40 @@ export default function RatesPage() {
         })
     }
 
+    // Base price and max guests live on the listing too.
+    //
+    // The dated ranges are sent back exactly as the server last gave them,
+    // not re-collapsed from the edited grid: changing a base price should
+    // not quietly commit whatever someone had half-typed into the calendar.
+    const saveMeta = async (id: string, patch: RoomTypeMeta) => {
+        const r = rates[id]
+        if (!r) return
+        if (patch.maxGuestsOverride != null
+            && (!Number.isInteger(patch.maxGuestsOverride)
+                || patch.maxGuestsOverride < 1 || patch.maxGuestsOverride > 30)) {
+            setSaveError('Max guests must be a whole number between 1 and 30')
+            return
+        }
+        setMetaBusy(id); setSaveError(null); setSaveNote(null)
+        try {
+            const result = await saveRoomTypeRates(id, {
+                rateRanges: r.rateRanges,
+                otaMinStay: r.otaMinStay ?? null,
+                ...patch,
+            })
+            reloadRates()
+            setSaveNote(
+                (patch.otaRateUSD !== undefined ? 'Base price saved. ' : 'Max guests saved. ')
+                + (result.listingSynced ? 'The listing was re-sent to Nestiz. ' : '')
+                + `${result.pushed} room type(s) pushed.`
+            )
+        } catch (err) {
+            setSaveError(nestizErrorText(err, 'Could not save that'))
+        } finally {
+            setMetaBusy(null)
+        }
+    }
+
     // The ladder lives on the listing rather than the calendar, so saving it
     // re-sends the listing and then the window - which is what makes the new
     // figures apply to nights already pushed.
@@ -115,7 +151,8 @@ export default function RatesPage() {
         try {
             await saveRoomTypeRates(id, {
                 rateRanges: collapse(nightsOf(id), r.otaRateUSD, r.otaMinStay ?? undefined),
-                otaRateUSD: r.otaRateUSD,
+                // Same reason as in saveRoomType: null clears the base price.
+                ...(r.otaRateUSD == null ? {} : { otaRateUSD: r.otaRateUSD }),
                 otaMinStay: r.otaMinStay ?? null,
                 guestsIncluded,
                 fewerGuestDiscount,
@@ -138,7 +175,10 @@ export default function RatesPage() {
             const ranges = collapse(nightsOf(id), r.otaRateUSD, r.otaMinStay ?? undefined)
             const result = await saveRoomTypeRates(id, {
                 rateRanges: ranges,
-                otaRateUSD: r.otaRateUSD,
+                // Omitted rather than sent as null when there is no base
+                // price: null means "clear it", and saving the grid must not
+                // wipe a base price it was never editing.
+                ...(r.otaRateUSD == null ? {} : { otaRateUSD: r.otaRateUSD }),
                 otaMinStay: r.otaMinStay ?? null,
             })
             setEdits((current) => { const next = { ...current }; delete next[id]; return next })
@@ -292,6 +332,8 @@ export default function RatesPage() {
                         rates={rates} nightsOf={nightsOf}
                         selection={selection} onSelect={setSelection}
                         onEditLadder={(id) => { setLadderError(null); setLadderFor(id) }}
+                        onMeta={(id, patch) => void saveMeta(id, patch)}
+                        metaBusy={metaBusy}
                         edit={{
                             current: pickedRate,
                             currentClosed: pickedClosed,

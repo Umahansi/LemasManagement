@@ -6,7 +6,8 @@ import {
 import {
     activateChannel, channelAction, connectChannel, disconnectChannel, getChannelOptions,
     getLiveChannels, getPlatforms, getPreflight,
-    type ChannelOption, type LiveChannel, type NestizPlatform, type Preflight,
+    type ChannelOption, type ChannelOptionsResponse, type LiveChannel, type NestizPlatform,
+    type Preflight,
 } from '../services/nestizService'
 
 // Connecting one room type's listing to a platform.
@@ -58,6 +59,8 @@ export default function NestizConnect({
     const [hotelId, setHotelId] = useState('')
     const [creds, setCreds] = useState<Record<string, string>>({})
     const [options, setOptions] = useState<ChannelOption[] | null>(null)
+    /** What the server said about this room type when the options were read. */
+    const [optionsFor, setOptionsFor] = useState<ChannelOptionsResponse['roomType'] | null>(null)
     const [chosen, setChosen] = useState<string>('')
     const [busy, setBusy] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -120,8 +123,13 @@ export default function NestizConnect({
     const onLoadOptions = () => run('options', async () => {
         const result = await getChannelOptions(roomTypeId, channel)
         setOptions(result.options)
-        setChosen(result.options.find((o) => !o.readonly)?.optionId ?? '')
-        return `${result.options.length} room/rate combination(s) offered.`
+        setOptionsFor(result.roomType)
+        // Deliberately nothing preselected. Picking the first row for them
+        // is how "Deluxe Twin" got chosen for "Deluxe Family room": the
+        // mapping decides which beds are sold, and a default is an answer
+        // nobody gave.
+        setChosen('')
+        return `${result.options.length} room/rate combination(s) offered. Choose the one that matches ${roomTypeLabel}.`
     })
 
     const onActivate = () => run('activate', async () => {
@@ -284,6 +292,40 @@ export default function NestizConnect({
                     {options.length === 0 && (
                         <p className="text-xs text-muted-foreground">The platform offered no rooms. Check the property id and that the provider was accepted.</p>
                     )}
+
+                    {/* What Lemas would actually send. Read off the room
+                        type's real price, which may live on its dates. */}
+                    {optionsFor && (
+                        <p className={`rounded-md border px-2 py-1.5 text-xs ${
+                            optionsFor.priced
+                                ? 'border-border text-muted-foreground'
+                                : 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300'
+                        }`}>
+                            {optionsFor.priced ? (
+                                <>
+                                    <span className="font-medium text-foreground">{optionsFor.label}</span>
+                                    {' '}&middot;{' '}
+                                    {optionsFor.rateSource === 'dated'
+                                        ? <>from US$ {optionsFor.effectiveRateUSD} per night (dated prices only, no base price)</>
+                                        : <>US$ {optionsFor.effectiveRateUSD} per night</>}
+                                    {' '}&middot; sleeps {optionsFor.maxGuests}
+                                </>
+                            ) : (
+                                <>
+                                    <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
+                                    {optionsFor.label} has no price yet, so there is nothing to sell. Set a base
+                                    price, or a price on some dates, on Rates &amp; availability first.
+                                </>
+                            )}
+                        </p>
+                    )}
+
+                    {chosen === '' && options.length > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                            Choose the room that matches <span className="font-medium text-foreground">{roomTypeLabel}</span>.
+                            Nothing is picked for you &mdash; this decides which beds get sold.
+                        </p>
+                    )}
                     {options.map((o) => (
                         <label key={o.optionId}
                             className={`flex cursor-pointer gap-2 rounded-md border p-2 text-xs ${
@@ -303,6 +345,12 @@ export default function NestizConnect({
                                     {o.readonly ? ' · read-only on the platform' : ''}
                                     {o.linked_rate_ids?.length ? ` · ${o.linked_rate_ids.length} linked rate(s)` : ''}
                                 </span>
+                                {o.mismatch && (
+                                    <span className="mt-1 flex items-start gap-1 rounded bg-amber-50 px-1.5 py-1 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                                        <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                                        {o.mismatch}
+                                    </span>
+                                )}
                                 <span className="mt-0.5 block text-muted-foreground">{o.plan.explanation}</span>
                                 {Object.keys(o.plan.willSend).length > 0 && (
                                     <code className="mt-0.5 block rounded bg-muted px-1 py-0.5 text-[11px]">
@@ -315,7 +363,8 @@ export default function NestizConnect({
 
                     <div className="flex items-center gap-2">
                         <button type="button" onClick={onActivate}
-                            disabled={busy !== null || !chosen || !(preflight?.ready ?? false)}
+                            disabled={busy !== null || !chosen || !(preflight?.ready ?? false)
+                                || !(optionsFor?.priced ?? true)}
                             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
                             {busy === 'activate' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                             Activate

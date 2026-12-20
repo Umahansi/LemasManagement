@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Loader2, Users } from 'lucide-react'
 import type { NestizRoomTypeStatus, RoomTypeRates } from '../services/nestizService'
 import type { Unit } from '../services/unitService'
@@ -18,9 +18,12 @@ import RatesEditPopover, { POPOVER_WIDTH } from './RatesEditPopover'
 // not hold its background in every browser.
 
 const COL = 68          // px per day column
-const LABELS = 220      // px for the pinned label column
+const LABELS = 260      // px for the pinned label column
 
 export type Selection = { roomTypeId: string; anchor: string; current: string }
+
+/** The listing-level figures editable from the room heading. */
+export type RoomTypeMeta = { otaRateUSD?: number | null; maxGuestsOverride?: number | null }
 
 type Props = {
     roomTypes: NestizRoomTypeStatus[]
@@ -36,6 +39,10 @@ type Props = {
     selection: Selection | null
     onSelect: (s: Selection | null) => void
     onEditLadder: (roomTypeId: string) => void
+    /** Figures that belong to the listing, saved one at a time as they are committed. */
+    onMeta: (roomTypeId: string, patch: RoomTypeMeta) => void
+    /** The room type currently being saved, so its fields hold still. */
+    metaBusy: string | null
     /** Everything the popover over the picked nights needs. */
     edit: {
         current: number | null
@@ -47,6 +54,59 @@ type Props = {
         onReset: (nights: string[]) => void
         onSave: () => void
     }
+}
+
+/**
+ * A small number that belongs to the room type rather than to a date.
+ *
+ * Committed on blur or Enter rather than on every keystroke: each commit is a
+ * round trip that re-sends the calendar, and one per character would be both
+ * slow and a lot of pushes nobody asked for.
+ *
+ * Keyed by its saved value at the call site, so a value changed by the server
+ * replaces the field instead of being fought over by an effect.
+ */
+function MetaField({ label, prefix, value, placeholder, busy, onCommit }: {
+    label: string
+    prefix?: string
+    value: number | null
+    placeholder: string
+    busy: boolean
+    onCommit: (next: number | null) => void
+}) {
+    const [draft, setDraft] = useState(value == null ? '' : String(value))
+
+    const commit = () => {
+        const trimmed = draft.trim()
+        if (trimmed === '') {
+            if (value != null) onCommit(null)
+            return
+        }
+        const n = Number(trimmed)
+        if (!Number.isFinite(n) || n === value) return
+        onCommit(n)
+    }
+
+    return (
+        <label className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+            <span className="w-[66px] shrink-0">{label}</span>
+            {prefix && <span className="shrink-0">{prefix}</span>}
+            <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commit}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
+                    if (e.key === 'Escape') { setDraft(value == null ? '' : String(value)) }
+                }}
+                disabled={busy}
+                inputMode="decimal"
+                placeholder={placeholder}
+                aria-label={label}
+                className="h-6 w-16 rounded border border-input bg-card px-1 text-[11px] text-foreground disabled:opacity-50"
+            />
+        </label>
+    )
 }
 
 /** One labelled row: pinned label on the left, day columns on the right. */
@@ -95,7 +155,7 @@ function Cells({ days, soldOut, render }: {
 /** One room type's block of rows. */
 function RoomTypeRows({
     roomType, units, bookings, days, perGuest, restrictions,
-    rates, nights, selection, onSelect, onEditLadder, edit,
+    rates, nights, selection, onSelect, onEditLadder, onMeta, metaBusy, edit,
 }: {
     roomType: NestizRoomTypeStatus
     units: Unit[]
@@ -108,6 +168,8 @@ function RoomTypeRows({
     selection: Selection | null
     onSelect: (s: Selection | null) => void
     onEditLadder: () => void
+    onMeta: (patch: RoomTypeMeta) => void
+    metaBusy: boolean
     edit: Props['edit']
 }) {
     // A drag ends wherever the pointer is released, which is often outside the
@@ -184,6 +246,28 @@ function RoomTypeRows({
                             </span>
                         )}
                     </p>
+
+                    {/* The two figures that live on the listing rather than on
+                        a date. Without them here there was nowhere at all to
+                        set a base price or a maximum, which is what stopped a
+                        new property going live. */}
+                    <MetaField
+                        key={`base-${rates.otaRateUSD ?? 'none'}`}
+                        label="Base price" prefix="US$"
+                        value={rates.otaRateUSD} placeholder="none"
+                        busy={metaBusy} onCommit={(n) => onMeta({ otaRateUSD: n })}
+                    />
+                    <MetaField
+                        key={`max-${rates.maxGuests}`}
+                        label="Max guests"
+                        value={rates.maxGuests} placeholder="2"
+                        busy={metaBusy} onCommit={(n) => onMeta({ maxGuestsOverride: n })}
+                    />
+                    {rates.otaRateUSD == null && (
+                        <p className="mt-1 text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                            No base price. Nights without a dated price are sent closed.
+                        </p>
+                    )}
                 </div>
                 <div style={{ width }} />
             </div>
@@ -354,7 +438,7 @@ function RoomTypeRows({
 
 export default function RatesListView({
     roomTypes, units, bookings, days, onShift, perGuest, restrictions,
-    rates, nightsOf, selection, onSelect, onEditLadder, edit,
+    rates, nightsOf, selection, onSelect, onEditLadder, onMeta, metaBusy, edit,
 }: Props) {
     const months = useMemo(() => monthSpans(days), [days])
     const width = days.length * COL
@@ -421,7 +505,10 @@ export default function RatesListView({
                         days={days} perGuest={perGuest} restrictions={restrictions}
                         rates={rates[rt.id]} nights={nightsOf(rt.id)}
                         selection={selection} onSelect={onSelect}
-                        onEditLadder={() => onEditLadder(rt.id)} edit={edit}
+                        onEditLadder={() => onEditLadder(rt.id)}
+                        onMeta={(patch) => onMeta(rt.id, patch)}
+                        metaBusy={metaBusy === rt.id}
+                        edit={edit}
                     />
                 ))}
             </div>

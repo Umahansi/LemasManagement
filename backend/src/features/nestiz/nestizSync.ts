@@ -27,7 +27,7 @@ import NestizRoomType, { type NestizChannel } from './NestizRoomType';
 import NestizOutbox from './NestizOutbox';
 import { NestizError, type NestizClient, type NestizMode } from './nestizClient';
 import { needsCreating } from './nestizRules';
-import { resolveRateCalendar, type RateOverride } from './nestizRateCalendar';
+import { hasAnyPrice, resolveRateCalendar, type RateOverride } from './nestizRateCalendar';
 import { randomUUID } from 'crypto';
 
 /** Fixed for every Lemas property - see the Phase 2 decisions. */
@@ -339,8 +339,11 @@ export type CalendarPushPlan = {
     from: string;
     to: string;
     nights: number;
-    /** The base rate. Nights covered by an override are priced from it instead. */
-    rate: number;
+    /**
+     * The base rate, if there is one. Nights covered by an override are
+     * priced from it instead; nights covered by neither are sent closed.
+     */
+    rate?: number;
     minStay?: number;
     /** Dated exceptions that apply within this span. */
     overrides?: RateOverride[];
@@ -372,7 +375,11 @@ export function planCalendarPush(
     today: Date,
     windowDays: number = CALENDAR_WINDOW_DAYS
 ): CalendarPushPlan | undefined {
-    if (!roomType.nestizListingId || typeof roomType.otaRateUSD !== 'number') return undefined;
+    // A room type priced ONLY by its dates is still a room type that sells.
+    // Requiring otaRateUSD here is what kept Deluxe Family room off the
+    // platforms entirely while it had $280 sitting on its dates.
+    if (!roomType.nestizListingId) return undefined;
+    if (!hasAnyPrice(roomType)) return undefined;
 
     const windowEnd = addDays(today, windowDays);
     const pushedThrough = roomType.calendarPushedThrough;
@@ -397,7 +404,9 @@ export function planCalendarPush(
         from: isoDay(start),
         to: isoDay(windowEnd),
         nights,
-        rate: roomType.otaRateUSD,
+        ...(typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0
+            ? { rate: roomType.otaRateUSD }
+            : {}),
         ...(typeof roomType.otaMinStay === 'number' ? { minStay: roomType.otaMinStay } : {}),
         ...(roomType.rateRanges?.length ? { overrides: roomType.rateRanges } : {}),
     };
@@ -440,10 +449,19 @@ export async function enqueueCalendarPush(
         throw new NestizSyncError(`${property.title} has no room types mapped yet - run the sync first`);
     }
 
-    const unpriced = roomTypes.filter((rt) => typeof rt.otaRateUSD !== 'number' || rt.otaRateUSD <= 0);
+    // Priced by a base rate OR by dated ranges - either sells. Only when
+    // NOTHING anywhere carries a price is there nothing to send, and the
+    // message names the room types so it is actionable rather than flat.
+    //
+    // One unpriced room type never blocks the others: it simply produces no
+    // plan below, and the rest go.
+    const unpriced = roomTypes.filter((rt) => !hasAnyPrice(rt));
     if (unpriced.length === roomTypes.length) {
         throw new NestizSyncError(
-            `No room type of ${property.title} has a USD rate yet. Nestiz will not sell a night without a price, and activating a channel without rates fails with 409 no_rates.`
+            `No room type of ${property.title} has a price yet - `
+            + `${unpriced.map((rt) => rt.unitTypeLabel).join(', ')}. `
+            + `Set a base price, or a price on some dates. Nestiz will not sell a night without one, `
+            + `and activating a channel without rates fails with 409 no_rates.`
         );
     }
 

@@ -15,6 +15,7 @@ import NestizRoomType, { NESTIZ_CHANNELS, type NestizChannel } from './NestizRoo
 import NestizOutbox from './NestizOutbox';
 import { isUsableInMode } from './nestizRules';
 import { CALENDAR_WINDOW_DAYS, NestizSyncError, todayInColombo } from './nestizSync';
+import { effectiveRateUSD } from './nestizRateCalendar';
 import type { NestizChannelOption, NestizClient, NestizMode } from './nestizClient';
 
 /** Nights of calendar a platform needs before it is worth activating. */
@@ -72,12 +73,20 @@ export async function preflight(
 
     // 2. No price means nothing for sale, and activation itself fails with
     //    409 no_rates.
-    const rateOk = typeof roomType.otaRateUSD === 'number' && roomType.otaRateUSD > 0;
+    // Dated prices count. A room type with $280 on its dates and no base
+    // rate sells perfectly well, and failing it here told the admin to "set
+    // it above" a price that was already set - with no field up there to set.
+    const priced = effectiveRateUSD(roomType);
+    const rateOk = priced.rate !== null;
     checks.push({
         id: 'rate',
-        label: 'A USD rate is set for this room type',
+        label: 'A price is set for this room type',
         ok: rateOk,
-        ...(rateOk ? { detail: `$${roomType.otaRateUSD}/night` } : { detail: 'Set it above - Nestiz will not sell a night without a price' }),
+        detail: priced.source === 'base'
+            ? `$${priced.rate}/night`
+            : priced.source === 'dated'
+                ? `no base price, but dated prices from $${priced.rate}/night - nights with neither are sent closed`
+                : 'Set a base price, or a price on some dates - Nestiz will not sell a night without one',
     });
 
     // 3. A calendar that stops in three weeks sells nothing beyond it, and
@@ -203,13 +212,29 @@ export type OccupancyPlan = {
 export function planOccupancy(
     option: Pick<NestizChannelOption, 'pricing' | 'occupancies'>,
     maxGuests: number,
-    rateUSD: number,
+    /** null when nothing prices this room type yet. Never coerce it to 0. */
+    rateUSD: number | null,
     override?: { guestsIncluded?: number; extraGuestFee?: number }
 ): OccupancyPlan {
     const pricing = String(option.pricing ?? 'per_room');
     const platformMax = platformMaxOccupancy(option);
     const gap = occupancyGap(platformMax, maxGuests);
     const warning = gap ? ' ' + gap : '';
+
+    // Without a price there is no quote to explain. "$0 per night" reads as a
+    // decision somebody made rather than a field nobody has filled in, and it
+    // is the figure the Agoda room list was showing.
+    if (rateUSD === null || !(rateUSD > 0)) {
+        return {
+            pricing,
+            willSend: {},
+            explanation: 'No price is set for this room type yet, so there is nothing to quote here. '
+                + 'Set a base price, or a price on some dates, before activating.' + warning,
+            ...(platformMax ? { platformMaxOccupancy: platformMax } : {}),
+            ...(gap ? { warning: gap } : {}),
+            ...(option.occupancies ? { occupancies: option.occupancies } : {}),
+        };
+    }
 
     if (pricing !== 'per_person') {
         return {
@@ -271,6 +296,43 @@ export function occupancyGap(platformMax: number | undefined, maxGuests: number)
     if (!platformMax || platformMax <= maxGuests) return null;
     return `The platform sells this room to parties of up to ${platformMax}, but Lemas has it at ${maxGuests}. `
         + `Set Max guests to ${platformMax} so the price Lemas sends is the one those parties are quoted.`;
+}
+
+/** Loose comparison of two room names: case, spacing and punctuation aside. */
+const sameName = (a: string, b: string): boolean => {
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const x = norm(a);
+    const y = norm(b);
+    return x === y || x.includes(y) || y.includes(x);
+};
+
+/**
+ * What does not line up between a platform option and the Lemas room type.
+ *
+ * Not a block - platforms genuinely name rooms differently, and only the
+ * person connecting knows which is which. But "Deluxe Twin" quietly chosen
+ * for "Deluxe Family room" is the kind of thing nobody notices until the
+ * wrong beds have been sold, so it is said out loud.
+ */
+export function optionMismatch(
+    option: Pick<NestizChannelOption, 'room_title' | 'title' | 'occupancies'>,
+    roomTypeLabel: string,
+    maxGuests: number
+): string | null {
+    const notes: string[] = [];
+
+    const platformName = option.room_title ?? option.title;
+    if (platformName && !sameName(platformName, roomTypeLabel)) {
+        notes.push(`the platform calls this "${platformName}", Lemas calls it "${roomTypeLabel}"`);
+    }
+
+    const platformMax = platformMaxOccupancy(option);
+    if (platformMax && platformMax !== maxGuests) {
+        notes.push(`it sleeps ${platformMax} there and ${maxGuests} here`);
+    }
+
+    if (notes.length === 0) return null;
+    return `Check this is the same room - ${notes.join(', ')}.`;
 }
 
 /** Normalises whatever shape an option comes back in to a single id. */

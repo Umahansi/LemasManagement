@@ -10,9 +10,10 @@ import {
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
-import { occupancyLadder, validateOverride } from './nestizRateCalendar';
+import { effectiveRateUSD, occupancyLadder, validateOverride } from './nestizRateCalendar';
 import {
-    occupancyGap, optionIdOf, planOccupancy, preflight, recordChannelState, resolveWebhookBase,
+    occupancyGap, optionIdOf, optionMismatch, planOccupancy, preflight, recordChannelState,
+    resolveWebhookBase,
 } from './nestizChannels';
 import { authenticate, requireAdmin } from '../auth/auth';
 
@@ -379,7 +380,10 @@ router.get('/room-types/:id/channels/:channel/options', async (req: Request, res
         const options = await client.channelOptions(roomType.nestizListingId!, String(req.params.channel));
 
         const maxGuests = roomType.maxGuestsOverride ?? 2;
-        const rate = roomType.otaRateUSD ?? 0;
+        // The price this room type really charges, which may live on its
+        // dates rather than on otaRateUSD. Passing `?? 0` here is what made
+        // the room list quote "$0 per night" for a room selling at $280.
+        const priced = effectiveRateUSD(roomType);
 
         // What Nestiz actually holds, so a mismatch is visible before
         // Activate is pressed rather than as a 422 afterwards.
@@ -387,7 +391,12 @@ router.get('/room-types/:id/channels/:channel/options', async (req: Request, res
 
         res.json({
             roomType: {
-                id: String(roomType._id), label: roomType.unitTypeLabel, maxGuests, otaRateUSD: rate,
+                id: String(roomType._id), label: roomType.unitTypeLabel, maxGuests,
+                otaRateUSD: roomType.otaRateUSD ?? null,
+                effectiveRateUSD: priced.rate,
+                rateSource: priced.source,
+                /** False blocks Activate: a listing with no price sells nothing. */
+                priced: priced.rate !== null,
                 liveMaxGuests: live?.max_guests ?? null,
                 liveUnits: live?.units ?? null,
                 maxGuestsMatches: live ? live.max_guests === maxGuests : null,
@@ -397,7 +406,12 @@ router.get('/room-types/:id/channels/:channel/options', async (req: Request, res
                 optionId: optionIdOf(option),
                 // Computed per option so the admin sees, before choosing, what
                 // each mapping would mean for the price guests are quoted.
-                plan: planOccupancy(option, maxGuests, rate),
+                plan: planOccupancy(option, maxGuests, priced.rate),
+                // Mapping the wrong room is silent and expensive - it sells
+                // the wrong beds at the wrong price - so the two things that
+                // can be compared are compared here rather than left to the
+                // eye of whoever is reading a list of similar names.
+                mismatch: optionMismatch(option, roomType.unitTypeLabel, maxGuests),
             })),
         });
     } catch (error) { fail(error, res); }
@@ -448,8 +462,22 @@ router.post('/room-types/:id/channels/:channel/activate', async (req: Request, r
             return;
         }
 
+        // Belt and braces with the preflight check above: `force` can skip
+        // preflight, but nothing should ever activate a listing with no
+        // price. The platform would open the whole calendar and sell at
+        // whatever it decided zero meant.
         const maxGuests = roomType.maxGuestsOverride ?? 2;
-        const plan = planOccupancy(chosen, maxGuests, roomType.otaRateUSD ?? 0, {
+        const priced = effectiveRateUSD(roomType);
+        if (priced.rate === null) {
+            res.status(400).json({
+                message: `${roomType.unitTypeLabel} has no price - set a base price, or a price on some dates, `
+                    + `before activating. Nestiz refuses activation without rates (409 no_rates), and a listing `
+                    + `priced at nothing sells at nothing.`,
+            });
+            return;
+        }
+
+        const plan = planOccupancy(chosen, maxGuests, priced.rate, {
             ...(Number.isInteger(guestsIncluded) ? { guestsIncluded } : {}),
             ...(Number.isFinite(extraGuestFee) ? { extraGuestFee } : {}),
         });
@@ -839,7 +867,13 @@ router.put('/room-types/:id/rates', async (req: Request, res: Response) => {
         // is saved in the same call. Without this the editor would have to
         // make two requests and could leave the two halves disagreeing if the
         // second one failed.
-        if (req.body?.otaRateUSD !== undefined && req.body?.otaRateUSD !== null && req.body?.otaRateUSD !== '') {
+        if (req.body?.otaRateUSD === null || req.body?.otaRateUSD === '') {
+            // Explicitly cleared. The room type then has only its dated
+            // prices, and every other night goes out closed rather than
+            // unpriced-and-still-on-sale. Callers that merely have nothing
+            // to say about the base price must omit the key, not send null.
+            unset.otaRateUSD = '';
+        } else if (req.body?.otaRateUSD !== undefined) {
             const rate = Number(req.body.otaRateUSD);
             await validateRateUSD(client, rate);
             set.otaRateUSD = rate;

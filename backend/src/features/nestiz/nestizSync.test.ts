@@ -86,8 +86,26 @@ check('fully covered -> nothing to send',
     const plan = planCalendarPush({ ...base, calendarPushedThrough: day('2026-01-01') }, today)!;
     check('stale window restarts at today, not in the past', plan.from, '2026-12-02');
 }
-check('no rate -> nothing to send', planCalendarPush({ ...base, otaRateUSD: undefined as any }, today), undefined);
+check('no price anywhere -> nothing to send', planCalendarPush({ ...base, otaRateUSD: undefined as any }, today), undefined);
 check('no listing -> nothing to send', planCalendarPush({ ...base, nestizListingId: undefined }, today), undefined);
+// Nature Luxe's Deluxe Family room: priced only on its dates. Requiring
+// otaRateUSD here kept it off the platforms altogether.
+{
+    const datedOnly = {
+        ...base,
+        otaRateUSD: undefined as any,
+        rateRanges: [{ from: day('2027-04-01'), to: day('2027-04-05'), rateUSD: 280 }],
+    };
+    const plan = planCalendarPush(datedOnly, today)!;
+    check('dated prices alone are enough to send', [plan.from, plan.to], ['2026-12-02', '2027-12-02']);
+    check('and the plan carries no base rate', plan.rate, undefined);
+    const ranges = calendarRangesFor(plan);
+    check('the dated nights are priced',
+        ranges.find((r) => r.from === '2027-04-01'), { from: '2027-04-01', to: '2027-04-05', rate: 280, closed: false });
+    check('every other night is closed rather than free',
+        ranges.filter((r) => r.rate === undefined).every((r) => r.closed === true), true);
+    check('and nothing is sent at zero', ranges.every((r) => r.rate !== 0), true);
+}
 try {
     planCalendarPush(base, today, 800);
     failures++; console.log('FAIL over-long window should throw');
@@ -258,11 +276,17 @@ try {
 
     console.log('\n  calendar push via the outbox');
     await NestizOutbox.deleteMany({ propertyId });
-    await rejects('refuses with no rate set',
-        () => enqueueCalendarPush(String(propertyId), { today }), 'No room type');
+    await rejects('refuses when NOTHING is priced',
+        () => enqueueCalendarPush(String(propertyId), { today }), 'has a price yet');
+    // and names them, so the message says what to go and fix
+    await rejects('and names the room types without a price',
+        () => enqueueCalendarPush(String(propertyId), { today }), 'Deluxe Room, Deluxe Villa');
+    // One unpriced room type must not hold the other back. deluxe-villa stays
+    // unpriced throughout this block.
     await NestizRoomType.updateOne({ propertyId, unitTypeSlug: 'deluxe-room' }, { $set: { otaRateUSD: 400 } });
     const plans = await enqueueCalendarPush(String(propertyId), { today });
     check('one plan for the priced room type', plans.length, 1);
+    check('and it is the priced one, not the unpriced one', plans[0]!.rate, 400);
     check('plan range', [plans[0]!.from, plans[0]!.to, plans[0]!.rate], ['2026-12-02', '2027-12-02', 400]);
     const queued = await NestizOutbox.find({ propertyId }).lean<any[]>();
     check('queued one row', queued.length, 1);
@@ -272,6 +296,35 @@ try {
     // One key per row, reused by the worker on every retry.
     check('row has an idempotency key', /^[0-9a-f-]{36}$/.test(queued[0]!.idempotencyKey), true);
     check('starts pending and due now', [queued[0]!.status, queued[0]!.attempts], ['pending', 0]);
+    // The same again, but priced only by date: the room type that could not
+    // go live at all before.
+    {
+        await NestizOutbox.deleteMany({ propertyId });
+        await NestizRoomType.updateOne(
+            { propertyId, unitTypeSlug: 'deluxe-villa' },
+            {
+                $unset: { otaRateUSD: '', calendarPushedThrough: '' },
+                $set: { rateRanges: [{ from: day('2027-04-01'), to: day('2027-04-05'), rateUSD: 280 }] },
+            }
+        );
+        const both = await enqueueCalendarPush(String(propertyId), { today, full: true });
+        check('a dated-only room type is queued alongside the base-priced one', both.length, 2);
+        const villa = both.find((p) => p.unitTypeLabel.toLowerCase().includes('villa'))!;
+        check('and it went out with no base rate of its own', villa.rate, undefined);
+        const villaRanges = calendarRangesFor(villa);
+        check('its dated nights carry the price',
+            villaRanges.some((r) => r.rate === 280 && r.closed === false), true);
+        check('and its unpriced nights are closed, never zero',
+            villaRanges.every((r) => r.rate === 280 || (r.closed === true && r.rate === undefined)), true);
+        // Put it back as the rest of the file expects it.
+        await NestizRoomType.updateOne(
+            { propertyId, unitTypeSlug: 'deluxe-villa' },
+            { $unset: { rateRanges: '', calendarPushedThrough: '' } }
+        );
+        await NestizOutbox.deleteMany({ propertyId });
+        await enqueueCalendarPush(String(propertyId), { today });
+    }
+
     // pushedThrough is carried but must not be applied until Nestiz accepts.
     const rtBefore = await NestizRoomType.findOne({ propertyId, unitTypeSlug: 'deluxe-room' }).lean<any>();
     check('calendarPushedThrough NOT set at queue time', rtBefore.calendarPushedThrough, undefined);
