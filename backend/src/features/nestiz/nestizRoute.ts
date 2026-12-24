@@ -2,6 +2,9 @@ import { Router, type Request, type Response } from 'express';
 import mongoose from 'mongoose';
 import NestizRoomType from './NestizRoomType';
 import Property from '../properties/property';
+import Booking from '../bookings/Booking';
+import { resolveHeldCalendar, validateHeldOverride, holdConflicts, availableFor, type HeldOverride } from './nestizRoomsHeld';
+import { syncHeldBookings } from './nestizHeldSync';
 import { NestizError, nestizClientFromEnv } from './nestizClient';
 import {
     CALENDAR_WINDOW_DAYS, NestizSyncError, SEND_FEWER_GUEST_DISCOUNT, currentMode,
@@ -1229,6 +1232,93 @@ async function usdBounds(client: ReturnType<typeof nestizClientFromEnv>) {
     const usd = currencies.data.find((c) => c.code === 'USD');
     return usd?.rate_bounds ?? { min: 3, max: 2000 };
 }
+
+/**
+ * @swagger
+ * /api/nestiz/room-types/{id}/held:
+ *  get:
+ *    summary: Rooms deliberately withheld from sale, by night, with the Lemas bookings that landed on top of a hold.
+ *  put:
+ *    summary: Replace the held ranges and sync the result to Nestiz as held-room bookings.
+ */
+router.get('/room-types/:id/held', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const units = roomType.units ?? 0;
+        const today = todayInColombo();
+        const days = Math.min(Math.max(Number(req.query.days ?? 120), 1), CALENDAR_WINDOW_DAYS);
+        const end = new Date(today.getTime() + (days - 1) * 24 * 60 * 60 * 1000);
+
+        const overrides: HeldOverride[] = ((roomType.heldRanges ?? []) as any[]).map((r) => ({
+            from: new Date(r.from), to: new Date(r.to), held: Number(r.held),
+        }));
+        const resolved = resolveHeldCalendar(overrides, today, end);
+
+        const bookings = await Booking.find({
+            propertyId: roomType.propertyId,
+            status: { $not: /cancel/i },
+            checkOut: { $gt: today },
+        }).select('checkIn checkOut unitId').lean<{ _id: any; checkIn: Date; checkOut: Date; unitId?: any }[]>();
+        const conflicts = holdConflicts(resolved, bookings as any);
+
+        res.json({
+            roomTypeId: String(roomType._id),
+            label: roomType.unitTypeLabel,
+            units,
+            heldRanges: (roomType.heldRanges ?? []).map((r: any) => ({
+                from: r.from?.toISOString().slice(0, 10), to: r.to?.toISOString().slice(0, 10), held: r.held,
+            })),
+            window: { from: isoDay(today), to: isoDay(end), days },
+            // What a staff member sees per night: the same subtraction Nestiz
+            // itself does, so this never disagrees with what a platform shows.
+            nights: resolved.map((r) => ({ ...r, available: availableFor(units, r.held, 0) })),
+            conflicts,
+        });
+    } catch (error) { fail(error, res); }
+});
+
+router.put('/room-types/:id/held', async (req: Request, res: Response) => {
+    try {
+        const roomType = await roomTypeOr404(String(req.params.id), res);
+        if (!roomType) return;
+        const units = roomType.units ?? 0;
+
+        const incoming = Array.isArray(req.body?.heldRanges) ? req.body.heldRanges : [];
+        const ranges: { from: Date; to: Date; held: number }[] = [];
+        for (const [i, raw] of incoming.entries()) {
+            const problem = validateHeldOverride(raw, units);
+            if (problem) {
+                res.status(400).json({ message: `Held range ${i + 1}: ${problem}` });
+                return;
+            }
+            ranges.push({
+                from: new Date(`${String(raw.from).slice(0, 10)}T00:00:00Z`),
+                to: new Date(`${String(raw.to).slice(0, 10)}T00:00:00Z`),
+                held: Number(raw.held),
+            });
+        }
+
+        await NestizRoomType.updateOne(
+            { _id: roomType._id },
+            ranges.length ? { $set: { heldRanges: ranges } } : { $unset: { heldRanges: '' } }
+        );
+
+        const today = todayInColombo();
+        const end = new Date(today.getTime() + (CALENDAR_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000);
+        const resolved = resolveHeldCalendar(ranges, today, end);
+
+        const existingHolds = ((roomType.heldBookings ?? []) as any[]).map((h) => ({
+            from: h.from?.toISOString().slice(0, 10), to: h.to?.toISOString().slice(0, 10),
+            held: Number(h.held), nestizBookingId: String(h.nestizBookingId),
+        }));
+
+        const client = nestizClientFromEnv();
+        const sync = await syncHeldBookings(client, { ...roomType.toObject(), heldBookings: existingHolds }, resolved);
+
+        res.json({ saved: ranges.length, ...sync });
+    } catch (error) { fail(error, res); }
+});
 
 /**
  * @swagger

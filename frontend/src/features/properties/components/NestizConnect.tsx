@@ -5,10 +5,10 @@ import {
 } from 'lucide-react'
 import {
     activateChannel, addRateMapping, beginPriceSwitch, channelAction, connectChannel, disconnectChannel,
-    finishPriceSwitch, getChannelOptions, getChannelPreview, getLiveChannels, getPlatforms, getPreflight,
-    getRateMappings, setChannelAdjustment,
-    type ChannelOption, type ChannelOptionsResponse, type ChannelPreview, type LiveChannel, type NestizPlatform,
-    type Preflight, type RateMapping,
+    finishPriceSwitch, getChannelOptions, getChannelPreview, getHeldRooms, getLiveChannels, getPlatforms,
+    getPreflight, getRateMappings, saveHeldRooms, setChannelAdjustment,
+    type ChannelOption, type ChannelOptionsResponse, type ChannelPreview, type HeldConflict, type HeldNight,
+    type LiveChannel, type NestizPlatform, type Preflight, type RateMapping,
 } from '../services/nestizService'
 
 // Connecting one room type's listing to a platform.
@@ -75,6 +75,17 @@ export default function NestizConnect({
     const [mappings, setMappings] = useState<{ mapped: RateMapping[]; options: ChannelOption[] } | null>(null)
     const [mapOptionId, setMapOptionId] = useState('')
     const [mapAdjust, setMapAdjust] = useState('')
+
+    // ---- rooms held back, on top of real bookings - affects every platform
+    // on this listing at once, not one channel, so it is its own panel.
+    const [heldOpen, setHeldOpen] = useState(false)
+    const [heldUnits, setHeldUnits] = useState(0)
+    const [heldRanges, setHeldRanges] = useState<{ from: string; to: string; held: number }[]>([])
+    const [heldNights, setHeldNights] = useState<HeldNight[] | null>(null)
+    const [heldConflicts, setHeldConflicts] = useState<HeldConflict[]>([])
+    const [heldFrom, setHeldFrom] = useState('')
+    const [heldTo, setHeldTo] = useState('')
+    const [heldCount, setHeldCount] = useState('')
 
     const refresh = useCallback(async () => {
         try {
@@ -202,6 +213,40 @@ export default function NestizConnect({
         return `${ch}: ${result.message ?? (result.safe ? 'resumed, unchanged' : 'still paused')}`
     })
 
+    const loadHeld = async () => {
+        const result = await getHeldRooms(roomTypeId)
+        setHeldUnits(result.units)
+        setHeldRanges(result.heldRanges)
+        setHeldNights(result.nights)
+        setHeldConflicts(result.conflicts)
+    }
+
+    const onToggleHeld = () => {
+        if (heldOpen) { setHeldOpen(false); return }
+        setHeldOpen(true); setHeldNights(null)
+        void loadHeld()
+    }
+
+    const onAddHeld = () => run('held', async () => {
+        if (!heldFrom || !heldTo) throw new Error('Choose both dates')
+        const held = Number(heldCount)
+        if (!Number.isInteger(held) || held < 0) throw new Error('Rooms held must be a whole number, 0 or more')
+        const next = [...heldRanges, { from: heldFrom, to: heldTo, held }]
+        const result = await saveHeldRooms(roomTypeId, next)
+        setHeldFrom(''); setHeldTo(''); setHeldCount('')
+        await loadHeld()
+        const problems = result.errors.length ? ` (${result.errors.join('; ')})` : ''
+        return `Held ${held} room(s) ${heldFrom} to ${heldTo}: ${result.created} created, `
+            + `${result.cancelled} released on Nestiz${problems}`
+    })
+
+    const onClearHeld = (range: { from: string; to: string; held: number }) => run('held', async () => {
+        const next = heldRanges.filter((r) => !(r.from === range.from && r.to === range.to && r.held === range.held))
+        const result = await saveHeldRooms(roomTypeId, next)
+        await loadHeld()
+        return `Hold on ${range.from}-${range.to} removed: ${result.cancelled} released on Nestiz`
+    })
+
     if (loading) {
         return <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading platforms...
@@ -214,7 +259,59 @@ export default function NestizConnect({
         <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
             <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                 <Plug className="h-4 w-4" /> Connect a platform &mdash; {roomTypeLabel}
+                <button type="button" onClick={onToggleHeld}
+                    className={`ml-auto rounded border border-input px-1.5 py-0.5 text-xs font-normal hover:bg-muted ${heldOpen ? 'bg-accent/40' : ''}`}>
+                    Rooms held
+                </button>
             </div>
+
+            {heldOpen && (
+                <div className="space-y-2 rounded-md border border-border bg-card p-2 text-[11px]">
+                    <p className="text-muted-foreground">
+                        Rooms deliberately withheld from sale, on top of real bookings - affects every connected
+                        platform on this listing. {heldUnits} room(s) total.
+                    </p>
+                    {!heldNights ? <p className="text-muted-foreground">Loading…</p> : (
+                        <>
+                            {heldRanges.length === 0
+                                ? <p className="text-muted-foreground">Nothing held right now.</p>
+                                : heldRanges.map((r, i) => (
+                                    <div key={i} className="flex items-center gap-2">
+                                        <span>{r.from} to {r.to}: {r.held} held</span>
+                                        <button type="button" disabled={busy !== null} onClick={() => onClearHeld(r)}
+                                            className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                            Clear
+                                        </button>
+                                    </div>
+                                ))}
+
+                            {heldConflicts.length > 0 && (
+                                <div className="rounded border border-amber-400 bg-amber-50 p-1.5 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                                    <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
+                                    A real Lemas booking overlaps a hold - likely the same room counted twice:
+                                    {heldConflicts.map((c, i) => (
+                                        <div key={i}>{c.checkIn} to {c.checkOut} overlaps the {c.held}-held range {c.from}-{c.to}</div>
+                                    ))}
+                                </div>
+                            )}
+
+                            <div className="flex items-center gap-1.5 border-t border-border/40 pt-1.5">
+                                <input type="date" value={heldFrom} onChange={(e) => setHeldFrom(e.target.value)}
+                                    className="h-6 rounded border border-input bg-card px-1 text-foreground" />
+                                <span>to</span>
+                                <input type="date" value={heldTo} onChange={(e) => setHeldTo(e.target.value)}
+                                    className="h-6 rounded border border-input bg-card px-1 text-foreground" />
+                                <input value={heldCount} onChange={(e) => setHeldCount(e.target.value)} placeholder="rooms"
+                                    className="h-6 w-14 rounded border border-input bg-card px-1 text-foreground" />
+                                <button type="button" disabled={busy !== null} onClick={onAddHeld}
+                                    className="rounded border border-input px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                                    {busy === 'held' ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Hold'}
+                                </button>
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
 
             {error && (
                 <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
