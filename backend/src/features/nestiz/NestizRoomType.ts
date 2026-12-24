@@ -176,33 +176,6 @@ const nestizRoomType = new mongoose.Schema({
     // 10, while Unit.capacity describes how many beds it actually has.
     maxGuestsOverride: { type: Number, min: 1, max: 30 },
     channels: { type: [channelState], default: [] },
-    // Rooms deliberately withheld from sale, on dates where real demand is
-    // expected but not yet booked - a walk-in allowance, a block being
-    // negotiated. Default is no entries, which is 0 held everywhere: a room
-    // type that has never touched this feature behaves exactly as before it
-    // existed. Sent to Nestiz as a synthetic booking.create for the held
-    // quantity (see nestizRoomsHeld.ts) - Nestiz has no per-night "available"
-    // field to set directly, only units minus real stays.
-    heldRanges: {
-        type: [new mongoose.Schema({
-            from: { type: Date, required: true },
-            to: { type: Date, required: true },
-            held: { type: Number, required: true, min: 0 },
-        }, { _id: false })],
-        default: undefined,
-    },
-    // The synthetic hold bookings currently on Nestiz, so a later save only
-    // changes what actually changed instead of cancelling and recreating
-    // everything every time.
-    heldBookings: {
-        type: [new mongoose.Schema({
-            from: { type: Date, required: true },
-            to: { type: Date, required: true },
-            held: { type: Number, required: true },
-            nestizBookingId: { type: String, required: true },
-        }, { _id: false })],
-        default: undefined,
-    },
     // How far ahead rates have been written, so a push can extend the window
     // instead of rewriting all 730 nights every time.
     calendarPushedThrough: { type: Date },

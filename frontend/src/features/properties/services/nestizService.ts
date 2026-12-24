@@ -245,23 +245,6 @@ export const getClosedNights = (propertyId: string, days = 120) =>
         `/nestiz/properties/${propertyId}/closed-nights`, { params: { days } }
     ).then((r) => r.data)
 
-// ---- rooms held back from sale, on top of real bookings -----------------
-
-export type HeldRange = { from: string; to: string; held: number }
-export type HeldNight = { from: string; to: string; held: number; available: number }
-export type HeldConflict = { from: string; to: string; held: number; bookingId: string; checkIn: string; checkOut: string }
-
-export const getHeldRooms = (roomTypeId: string, days = 120) =>
-    apiClient.get<{
-        roomTypeId: string; label: string; units: number; heldRanges: HeldRange[]
-        window: { from: string; to: string; days: number }; nights: HeldNight[]; conflicts: HeldConflict[]
-    }>(`/nestiz/room-types/${roomTypeId}/held`, { params: { days } }).then((r) => r.data)
-
-export const saveHeldRooms = (roomTypeId: string, heldRanges: HeldRange[]) =>
-    apiClient.put<{ saved: number; created: number; cancelled: number; unchanged: number; errors: string[] }>(
-        `/nestiz/room-types/${roomTypeId}/held`, { heldRanges }
-    ).then((r) => r.data)
-
 /** Nestiz's own property types. Immutable once the property exists there. */
 export const NESTIZ_PROPERTY_TYPES = [
     { value: 'guest_house', label: 'Guest house' },
