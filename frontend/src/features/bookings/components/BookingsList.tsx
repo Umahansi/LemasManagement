@@ -46,7 +46,7 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
                 {/* Mobile: cards */}
                 <ul className="divide-y divide-border md:hidden">
                     {bookings.map((booking) => {
-                        const stay = stayInfo(booking.checkIn, booking.checkOut)
+                        const stay = stayInfo(booking.checkIn, booking.checkOut, booking.status)
                         const total = formatMoney(booking.totalPrice, booking.currency)
                         return (
                             <li key={booking._id}>

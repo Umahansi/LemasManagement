@@ -17,6 +17,7 @@ type Booking = {
     checkIn: string
     checkOut: string
     source: string
+    status?: string
     currency?: string
     totalPrice?: number
     amountLKR?: number | null
@@ -87,7 +88,9 @@ function PropertyIncomePage() {
     useEffect(() => {
         if (!property?._id) return
         setLoading(true)
-        getBookings(property._id).then((data: Booking[]) => {
+        getBookings(property._id).then((all: Booking[]) => {
+            // Cancelled bookings stay on the Bookings page only, not in income.
+            const data = all.filter((b) => (b.status ?? '').toLowerCase() !== 'cancelled')
             setBookings(data)
             const initial: Record<string, AmountState> = {}
             for (const b of data) {

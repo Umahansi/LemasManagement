@@ -102,7 +102,7 @@ function CalendarPage() {
         return () => observer.disconnect()
     }, [loading])
 
-    const roomColumnWidth = isNarrow ? 96 : 160
+    const roomColumnWidth = isNarrow ? 96 : 144
     const minDayWidth = isNarrow ? 36 : 46
     const dayWidth = Math.max(minDayWidth, Math.floor((containerWidth - roomColumnWidth) / dayCount) || minDayWidth)
 

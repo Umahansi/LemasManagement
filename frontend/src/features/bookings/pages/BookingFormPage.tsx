@@ -659,8 +659,8 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
         if (!bookingId) return;
         const isGroup = editingGroupId && editingGroupBookingIds.length > 1;
         const confirmMessage = isGroup
-            ? `Delete this booking? It covers ${editingGroupBookingIds.length} rooms, all will be removed. This cannot be undone.`
-            : 'Delete this booking? This cannot be undone.';
+            ? `Cancel this booking? It covers ${editingGroupBookingIds.length} rooms, all will be cancelled and leave the calendar. It stays in Bookings, marked Cancelled.`
+            : 'Cancel this booking? It leaves the calendar but stays in Bookings, marked Cancelled.';
         if (!window.confirm(confirmMessage)) return;
 
         setDeleting(true);
@@ -673,7 +673,7 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
             onChanged?.();
             close();
         } catch {
-            setMessage({ type: 'error', text: 'Error deleting booking. Please try again.' });
+            setMessage({ type: 'error', text: 'Error cancelling booking. Please try again.' });
             setDeleting(false);
         }
     };
@@ -1114,15 +1114,19 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
                                 />
                             </div>
                             <InvoiceHistoryCard key={historyKey} bookingId={bookingId} />
-                            <button
+                            {form.status.toLowerCase() === 'cancelled' ? (
+                                <p className="text-sm font-semibold text-red-600 dark:text-red-400">
+                                    This booking is cancelled. To restore it, choose Confirmed or Pending and save.
+                                </p>
+                            ) : <button
                                 type="button"
                                 onClick={handleDelete}
                                 disabled={deleting || submitting}
                                 className="inline-flex items-center gap-1.5 text-sm font-medium text-destructive hover:underline disabled:opacity-50"
                             >
                                 <Trash2 className="h-4 w-4" />
-                                {deleting ? 'Deleting…' : 'Delete booking'}
-                            </button>
+                                {deleting ? 'Cancelling…' : 'Cancel booking'}
+                            </button>}
                         </>
                     )}
                 </aside>

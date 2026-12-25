@@ -5,7 +5,7 @@ import { avatarColor, confirmAndDelete, initialsOf, nameFromEmail } from '../uti
 const STATUS_STYLES: Record<string, string> = {
     Confirmed: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-400',
     Pending: 'bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-400',
-    Cancelled: 'bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-500/10 dark:text-red-400',
+    Cancelled: 'bg-red-600 text-white ring-red-600',
 }
 
 export function StatusBadge({ status }: { status: string }) {
@@ -73,18 +73,19 @@ export function RowActions({ booking, onEdit, onDelete }: { booking: DisplayBook
             >
                 <Pencil className="h-4 w-4" />
             </button>
-            <button
+            {/* Already-cancelled bookings stay on record, so there's nothing left to remove. */}
+            {booking.status !== 'Cancelled' && <button
                 type="button"
                 onClick={(e) => {
                     e.stopPropagation()
                     confirmAndDelete(booking, onDelete)
                 }}
-                aria-label={`Delete booking for ${booking.guestName}`}
-                title="Delete"
+                aria-label={`Cancel booking for ${booking.guestName}`}
+                title="Cancel booking"
                 className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
                 <Trash2 className="h-4 w-4" />
-            </button>
+            </button>}
         </div>
     )
 }

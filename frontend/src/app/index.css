@@ -142,6 +142,14 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Slightly denser UI at 100% browser zoom: all rem-based sizes (text, spacing,
+   buttons) scale from here. Phones keep the full size for easy tapping. */
+@media (min-width: 640px) {
+  html {
+    font-size: 90%;
+  }
+}
+
 body {
   font-family: var(--font-sans);
 }

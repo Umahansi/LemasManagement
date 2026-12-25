@@ -223,7 +223,7 @@ router.get('/', async (req, res) => {
         const unitIds = units.map((u) => u._id);
         const todaysBookings = await Booking.find({
             unitId: { $in: unitIds },
-            status: { $ne: 'Cancelled' },
+            status: { $not: /^cancelled$/i },
             checkIn: { $lt: todayEnd },
             checkOut: { $gt: todayStart },
         });
@@ -330,7 +330,7 @@ router.get('/:id/availability', async (req, res) => {
         // staff a unit is free when POST /bookings would actually reject it.
         const overlapping = await Booking.find({
             unitId: { $in: unitIds },
-            status: { $ne: 'Cancelled' },
+            status: { $not: /^cancelled$/i },
             checkIn: { $lt: checkOutDate },
             checkOut: { $gt: checkInDate },
         });
@@ -689,11 +689,11 @@ router.delete('/:id', requireAdmin, async (req, res) => {
     try {
         const id = req.params.id as string;
 
-        // Refuse rather than silently orphaning booking history - a property
-        // with bookings has to have them cancelled/removed first.
+        // Refuse rather than silently orphaning booking history, which
+        // includes cancelled bookings.
         const hasBookings = await Booking.exists({ propertyId: id });
         if (hasBookings) {
-            res.status(409).json({ message: 'This property has bookings and can\'t be deleted. Remove its bookings first.' });
+            res.status(409).json({ message: 'This property has bookings (cancelled ones are kept for the record too), so it can\'t be deleted.' });
             return;
         }
 

@@ -104,6 +104,9 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
         for (let d = start; d < end; d += DAY_MS) if (!nights.has(d)) nights.set(d, event)
     }
 
+    // Every night this feed lists, before any are attributed to other bookings.
+    const listedNights = new Set(nights.keys())
+
     if (nights.size > 0) {
         const first = Math.min(...nights.keys())
         const last = Math.max(...nights.keys()) + DAY_MS
@@ -167,7 +170,15 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
         const checkIn = new Date(stay.start)
         const checkOut = new Date(stay.end)
         try {
-            const existing = await Booking.findOne({ propertyId: conn.propertyId, icalUid })
+            let existing = await Booking.findOne({ propertyId: conn.propertyId, icalUid })
+            if (existing && /^cancelled$/i.test(existing.status ?? '')) {
+                // Cancelled in Lemas while the site still lists the same stay:
+                // stays cancelled. Different dates mean it's another
+                // reservation starting that night, so let it in as a new one.
+                if (existing.checkOut.getTime() === checkOut.getTime()) continue
+                await Booking.updateOne({ _id: existing._id }, { $unset: { icalUid: 1 } })
+                existing = null
+            }
             if (existing) {
                 if (existing.checkOut.getTime() !== checkOut.getTime() || existing.checkIn.getTime() !== checkIn.getTime()) {
                     existing.checkIn = checkIn
@@ -200,21 +211,38 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
         }
     }
 
-    // Remove this link's own future bookings that are no longer in its feed
-    // (cancelled there, or now known to be another site's stay). Skipped when
-    // the fetch returned nothing, so a failed fetch never wipes bookings.
+    // This link's own future bookings that no longer match its feed. If none of
+    // the remaining nights are listed any more it was cancelled there: kept as
+    // a Cancelled record, and untied from the feed so a new reservation on the
+    // same dates comes in fresh. If nights are still listed, the stay was only
+    // re-keyed or belongs to another site, so the old copy is removed. Skipped
+    // when the fetch returned nothing, so a failed fetch never wipes bookings.
     let removed = 0
+    let cancelled = 0
     if (vevents.length > 0) {
-        const res = await Booking.deleteMany({
+        const stale = await Booking.find({
             propertyId: conn.propertyId,
             icalUid: { $regex: `^${escapeRegex(prefix)}`, $nin: seen },
             checkOut: { $gt: new Date() },
-        })
-        removed = res.deletedCount ?? 0
+        }).select('checkIn checkOut status').lean()
+        for (const b of stale) {
+            const wasCancelled = /^cancelled$/i.test(b.status ?? '')
+            let stillListed = false
+            for (let d = Math.max(today, toDay(b.checkIn as Date)); d < toDay(b.checkOut as Date); d += DAY_MS) {
+                if (listedNights.has(d)) stillListed = true
+            }
+            if (stillListed && !wasCancelled) {
+                await Booking.deleteOne({ _id: b._id })
+                removed++
+            } else {
+                await Booking.updateOne({ _id: b._id }, { $set: { status: 'Cancelled' }, $unset: { icalUid: 1 } })
+                if (!wasCancelled) cancelled++
+            }
+        }
     }
 
-    console.log(`[Channel Sync] ${label} (${conn._id}): ${created} created, ${updated} updated, ${removed} removed`)
-    notifySyncChanges({ propertyId: conn.propertyId, propertyTitle, siteLabel: label, created: newStays, cancelled: removed })
+    console.log(`[Channel Sync] ${label} (${conn._id}): ${created} created, ${updated} updated, ${removed} removed, ${cancelled} cancelled`)
+    notifySyncChanges({ propertyId: conn.propertyId, propertyTitle, siteLabel: label, created: newStays, cancelled })
     return { eventCount: seen.length }
 }
 

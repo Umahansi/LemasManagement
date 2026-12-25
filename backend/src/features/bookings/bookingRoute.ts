@@ -10,6 +10,8 @@ import { sendPushToAllUsers } from "../notifications/pushService"
 const router = Router();
 router.use(authenticate, requireStaff);
 
+const isCancelled = (status: unknown) => String(status ?? '').toLowerCase() === 'cancelled';
+
 /**
  * @swagger
  * /api/bookings:
@@ -423,7 +425,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         // members of this group exclude their own current booking from the
         // conflict check (they're not "someone else" occupying the unit),
         // which also correctly re-validates them if the shared dates changed.
-        for (const u of units) {
+        for (const u of isCancelled(status) ? [] : units) {
             const existingForThisUnit = existing.find((b) => String(b.unitId) === String(u.unitId));
             const available = await isUnitAvailable(
                 u.unitId,
@@ -607,7 +609,9 @@ router.put('/:id', async (req: Request, res: Response) => {
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
-        if (unitId) {
+        // A cancelled booking doesn't hold the room, so it can still be edited
+        // after someone else has taken those dates.
+        if (unitId && !isCancelled(status)) {
             const available = await isUnitAvailable(unitId, new Date(checkIn), new Date(checkOut), id);
             if (!available) {
                 res.status(409).json({ message: 'This unit is already booked for those dates' });
@@ -697,7 +701,7 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
  * @swagger
  * /api/bookings/{id}:
  *  delete:
- *    summary: Delete a booking
+ *    summary: Cancel a booking. The record is kept with status Cancelled, so there is a history of what was cancelled.
  *    parameters:
  *      - in: path
  *        name: id
@@ -706,17 +710,23 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
  *          type: string
  *    responses:
  *      200:
- *        description: Booking deleted successfully
+ *        description: Booking cancelled
+ *      404:
+ *        description: Booking not found
  *      500:
- *        description: Error deleting booking
+ *        description: Error cancelling booking
  */
 
 router.delete('/:id', async (req: Request, res: Response) => {
     try {
-        await Booking.findByIdAndDelete(req.params.id);
-        res.json({ message: 'Booking deleted successfully' });
+        const booking = await Booking.findByIdAndUpdate(req.params.id, { status: 'Cancelled' }, { new: true });
+        if (!booking) {
+            res.status(404).json({ message: 'Booking not found' });
+            return;
+        }
+        res.json(booking);
     } catch (error) {
-        res.status(500).json({ message: 'Error deleting booking' });
+        res.status(500).json({ message: 'Error cancelling booking' });
     }
 });
 

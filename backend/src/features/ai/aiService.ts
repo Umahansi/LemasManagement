@@ -82,8 +82,8 @@ export const askAI = async (question: string): Promise<string> => {
 
     // only fetch relevant bookings
     const bookings = mentionedProperty
-        ? await Booking.find({ propertyId: mentionedProperty._id })
-        : await Booking.find()
+        ? await Booking.find({ propertyId: mentionedProperty._id, status: { $not: /^cancelled$/i } })
+        : await Booking.find({ status: { $not: /^cancelled$/i } })
 
     const context = `
         ${PERSONA}

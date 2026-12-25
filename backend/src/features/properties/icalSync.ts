@@ -96,6 +96,8 @@ type FeedSyncResult = {
     unitId: Types.ObjectId | null
     propertyId: Types.ObjectId
     seenUids: string[]
+    // Every uid in the feed, including events skipped as not a real stay.
+    allUids: string[]
     // Whether the feed returned any VEVENT at all, as opposed to seenUids,
     // which only counts the ones worth keeping as bookings. The cleanup pass
     // needs to tell "the feed is genuinely empty / all junk" (safe to prune)
@@ -183,6 +185,9 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                 icalUid: event.uid,
             })
 
+            // Cancelled in Lemas while Booking.com still lists it: stays cancelled.
+            if (existingBooking && /^cancelled$/i.test(existingBooking.status ?? '')) continue
+
             if (existingBooking) {
                 existingBooking.checkIn = checkIn
                 existingBooking.checkOut = checkOut
@@ -229,7 +234,7 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
     // Status for the Sync calendars page only - doesn't affect the sync.
     await recordChannelStatus(propertyId, unitId, 'booking.com', { ok: true, eventCount: seenUids.length })
 
-    return { unitId, propertyId, seenUids, hadEvents: eventsByUid.size > 0, created, updated }
+    return { unitId, propertyId, seenUids, allUids: [...eventsByUid.keys()], hadEvents: eventsByUid.size > 0, created, updated }
 }
 
 export const syncIcalBookings = async () => {
@@ -309,7 +314,7 @@ export const syncIcalBookings = async () => {
                 const deleteQuery: Record<string, unknown> = {
                     propertyId: result.propertyId,
                     source: 'booking.com',
-                    icalUid: { $nin: result.seenUids },
+                    icalUid: { $type: 'string', $nin: result.seenUids },
                     // booking.com's feed is a rolling window of
                     // current/upcoming reservations, not a full history, so a
                     // past stay disappearing from the feed just means it aged
@@ -321,9 +326,21 @@ export const syncIcalBookings = async () => {
                     // this unit's own feed already owns.
                     deleteQuery.unitId = result.unitId
                 }
-                const deleted = await Booking.deleteMany(deleteQuery)
+                // Still in the feed but skipped above (a reflected block or the
+                // window edge): never a real Booking.com stay, so remove it.
+                const deleted = await Booking.deleteMany({
+                    ...deleteQuery,
+                    icalUid: { $in: result.allUids, $nin: result.seenUids },
+                    status: { $not: /^cancelled$/i },
+                })
+                // Gone from the feed: cancelled on Booking.com. Kept as a
+                // Cancelled record, no longer tied to the feed.
+                const cancelled = await Booking.updateMany(
+                    { ...deleteQuery, icalUid: { $type: 'string', $nin: result.allUids } },
+                    { $set: { status: 'Cancelled' }, $unset: { icalUid: 1 } }
+                )
 
-                console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, ${deleted.deletedCount ?? 0} removed`)
+                console.log(`[iCal Sync] ${label}: ${result.created} created, ${result.updated} updated, ${deleted.deletedCount ?? 0} removed, ${cancelled.modifiedCount} cancelled`)
             }
         }
     } finally {
