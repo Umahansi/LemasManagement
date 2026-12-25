@@ -10,6 +10,18 @@ const mealNight = new mongoose.Schema({
     supplement : {type:Number, default:0},
 }, {_id:false})
 
+// See extraPerson.ts. Rates are per person per night.
+const extraPerson = new mongoose.Schema({
+    count : {type:Number, default:0},
+    bedRate : {type:Number, default:0},
+    otherRate : {type:Number, default:0},
+    mealRates : {
+        BB : {type:Number, default:0},
+        HB : {type:Number, default:0},
+        FB : {type:Number, default:0},
+    },
+}, {_id:false})
+
 const booking = new mongoose.Schema({
     propertyId :{type:mongoose.Schema.Types.ObjectId, required:true},
     // Which specific unit (e.g. "Cabana 1") this booking occupies. Optional at
@@ -24,7 +36,13 @@ const booking = new mongoose.Schema({
     guests : {type:Number},
     checkIn :{type:Date , required:true},
     checkOut :{type:Date , required:true},
+    // The rate for one night. The booking form saves it with meals already
+    // included (HB 140, not 100 + 40) and a zero supplement; bookings made
+    // before that hold the room rate here and the meals in the supplement.
+    // Either way, one night = pricePerNight + that night's supplement.
     pricePerNight : {type:Number},
+    // Already part of totalPrice.
+    extraPerson : {type:extraPerson, default:undefined},
     // Only meaningful when the property has mealPlanEnabled. Snapshotted at
     // booking time (not looked up from the property's current rate on read)
     // so a later change to the property's meal supplement rates doesn't

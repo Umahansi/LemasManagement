@@ -9,6 +9,7 @@ import { sendPushToAllUsers, sendPushToPropertyOwners } from "../notifications/p
 import { ownerBookingArrived, ownerBookingCancelled } from "../notifications/ownerNotifications"
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
 import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
+import { ExtraPersonError, resolveExtraPerson } from "./extraPerson"
 import { removeBooking } from "./removeBooking"
 
 const router = Router();
@@ -19,12 +20,17 @@ router.use(authenticate, requireStaff);
 // the generic 500 every write path falls back to. Returns true when it has
 // already answered the request.
 function handledMealPlanError(error: unknown, res: Response): boolean {
-    if (error instanceof MealPlanError) {
+    if (error instanceof MealPlanError || error instanceof ExtraPersonError) {
         res.status(400).json({ message: error.message });
         return true;
     }
     return false;
 }
+
+// In a group each room can have its own meal plan; a request that only gives
+// one for the whole reservation applies it to every room.
+const roomMealPlan = (unit: any, body: any, checkIn: Date, checkOut: Date) =>
+    resolveMealPlan(unit?.mealType || unit?.mealNights ? unit : body, checkIn, checkOut);
 
 const isCancelled = (status: unknown) => /^cancel/i.test(String(status ?? ''));
 
@@ -62,6 +68,64 @@ router.get('/', async (req: Request, res: Response) => {
 });
 
 
+
+/**
+ * @swagger
+ * /api/bookings/booked-units:
+ *  get:
+ *    summary: Ids of a property's rooms that already have a booking overlapping the given dates. Same rule as the check made when saving.
+ *    parameters:
+ *      - in: query
+ *        name: propertyId
+ *        required: true
+ *        schema:
+ *          type: string
+ *      - in: query
+ *        name: checkIn
+ *        required: true
+ *        schema:
+ *          type: string
+ *          format: date
+ *      - in: query
+ *        name: checkOut
+ *        required: true
+ *        schema:
+ *          type: string
+ *          format: date
+ *      - in: query
+ *        name: exclude
+ *        schema:
+ *          type: string
+ *        description: Comma-separated booking ids to ignore - the ones being edited.
+ *    responses:
+ *      200:
+ *        description: "{ unitIds: string[] }"
+ *      400:
+ *        description: Missing or invalid property or dates
+ */
+router.get('/booked-units', async (req: Request, res: Response) => {
+    try {
+        const { propertyId = '', checkIn, checkOut, exclude } = req.query as Record<string, string | undefined>;
+        const from = new Date(checkIn ?? '');
+        const to = new Date(checkOut ?? '');
+        const skip = (typeof exclude === 'string' ? exclude.split(',') : []).filter((id) => mongoose.isValidObjectId(id));
+        if (!mongoose.isValidObjectId(propertyId) || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
+            res.status(400).json({ message: 'propertyId, checkIn and checkOut are required' });
+            return;
+        }
+        const bookings = await Booking.find({
+            propertyId,
+            unitId: { $ne: null },
+            status: { $not: /^cancelled$/i },
+            checkIn: { $lt: to },
+            checkOut: { $gt: from },
+            ...(skip.length ? { _id: { $nin: skip } } : {}),
+        }).select('unitId').lean();
+        res.json({ unitIds: [...new Set(bookings.map((b) => String(b.unitId)))] });
+    } catch (error) {
+        res.status(500).json({ message: 'Error checking free rooms' });
+    }
+});
 
 /**
  * @swagger
@@ -142,10 +206,11 @@ router.post('/', async (req: Request, res: Response) => {
         }
 
         const mealPlan = resolveMealPlan(req.body, new Date(checkIn), new Date(checkOut));
+        const extra = resolveExtraPerson(req.body);
 
         const newBooking = new Booking({
             propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
-            checkIn, checkOut, pricePerNight, ...mealPlan, currency, totalPrice,
+            checkIn, checkOut, pricePerNight, ...mealPlan, ...extra, currency, totalPrice,
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
             createdBy: req.user?.email,
         });
@@ -290,9 +355,10 @@ router.post('/group', async (req: Request, res: Response) => {
 
         const checkInDate = new Date(checkIn);
         const checkOutDate = new Date(checkOut);
-        // One meal plan covers the whole reservation, per-night or not - every
-        // unit in the group is the same guest on the same dates.
-        const mealPlan = resolveMealPlan(req.body, checkInDate, checkOutDate);
+        const pricing = units.map((u: any) => ({
+            ...roomMealPlan(u, req.body, checkInDate, checkOutDate),
+            ...resolveExtraPerson(u),
+        }));
 
         // Checked up front, before creating anything - a partially-created
         // group (some units booked, others silently skipped) would be worse
@@ -311,10 +377,10 @@ router.post('/group', async (req: Request, res: Response) => {
         try {
             await session.withTransaction(async () => {
                 createdBookings = await Booking.insertMany(
-                    units.map((u: any) => ({
+                    units.map((u: any, i: number) => ({
                         propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                         checkIn: checkInDate, checkOut: checkOutDate,
-                        pricePerNight: u.pricePerNight, ...mealPlan, currency, totalPrice: u.totalPrice,
+                        pricePerNight: u.pricePerNight, ...pricing[i], currency, totalPrice: u.totalPrice,
                         advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
                         createdBy: req.user?.email,
                     })),
@@ -502,7 +568,12 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
 
         const checkInDate = new Date(checkIn);
         const checkOutDate = new Date(checkOut);
-        const mealPlan = resolveMealPlan(req.body, checkInDate, checkOutDate);
+        const pricingFor = new Map<string, ReturnType<typeof resolveMealPlan> & ReturnType<typeof resolveExtraPerson>>(
+            units.map((u: any) => [String(u.unitId), {
+                ...roomMealPlan(u, req.body, checkInDate, checkOutDate),
+                ...resolveExtraPerson(u),
+            }])
+        );
         const requestedUnitIds = new Set(units.map((u: any) => String(u.unitId)));
 
         // Every requested unit is checked against the new dates - existing
@@ -533,13 +604,14 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
             await session.withTransaction(async () => {
                 for (const booking of toUpdate) {
                     const u = units.find((x: any) => String(x.unitId) === String(booking.unitId));
+                    const pricing = pricingFor.get(String(booking.unitId))!;
                     await Booking.updateOne(
                         { _id: booking._id },
                         {
                             $set: {
                                 propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
                                 checkIn: checkInDate, checkOut: checkOutDate,
-                                pricePerNight: u.pricePerNight, ...mealPlan, currency, totalPrice: u.totalPrice,
+                                pricePerNight: u.pricePerNight, ...pricing, currency, totalPrice: u.totalPrice,
                                 advancePayment, advancePaymentDate, fnbSale, notes, source, status,
                             },
                             // Spreading the resolved plan can't clear a field it
@@ -547,7 +619,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                             // stay has to remove the old rows explicitly - without
                             // this they'd survive the edit and keep overriding the
                             // uniform fields on every later read.
-                            ...(mealPlan.mealNights ? {} : { $unset: { mealNights: '' } }),
+                            ...(pricing.mealNights ? {} : { $unset: { mealNights: '' } }),
                         },
                         { session }
                     );
@@ -568,7 +640,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                         toCreateUnits.map((u: any) => ({
                             propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                             checkIn: checkInDate, checkOut: checkOutDate,
-                            pricePerNight: u.pricePerNight, ...mealPlan, currency, totalPrice: u.totalPrice,
+                            pricePerNight: u.pricePerNight, ...pricingFor.get(String(u.unitId)), currency, totalPrice: u.totalPrice,
                             advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
                             createdBy: req.user?.email,
                         })),
@@ -731,13 +803,14 @@ router.put('/:id', async (req: Request, res: Response) => {
         }
 
         const mealPlan = resolveMealPlan(req.body, new Date(checkIn), new Date(checkOut));
+        const extra = resolveExtraPerson(req.body);
 
         const updatedBooking = await Booking.findByIdAndUpdate(
             id,
             {
                 $set: {
                     propertyId, unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
-                    checkIn, checkOut, pricePerNight, ...mealPlan, currency, totalPrice,
+                    checkIn, checkOut, pricePerNight, ...mealPlan, ...extra, currency, totalPrice,
                     advancePayment, advancePaymentDate, fnbSale, notes, source, status,
                 },
                 // See the group update above: a plan that no longer varies by

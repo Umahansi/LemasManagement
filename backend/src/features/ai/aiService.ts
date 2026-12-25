@@ -19,7 +19,7 @@ const HOW_TO_GUIDE = `
     HOW TO USE THIS APP:
     - Create a booking: Sidebar > Booking (or open a property > Bookings tab), then click "+ New Booking" /
       "Add New Booking". Fill in Property, Unit, Guest Name (required), Guest Email, Number of Guests,
-      Check In and Check Out dates (required), Price per Night, Source (Manual / Booking.com / Airbnb / Walk-in),
+      Check In and Check Out dates (required), Price per Night, Source (Manual / Booking.com / Airbnb / Travel Agent / Walk-in),
       Status (Confirmed / Pending), Advance Payment, and Special Notes, then save.
     - Add a new property: Sidebar > Properties > "New Property" (admin only). Fill in Name, Location,
       Property Type, Number of Units, Cover Image, and optional iCal URL, then add each unit's name, type,

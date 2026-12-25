@@ -204,6 +204,68 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
     }
 });
 
+const RATE_KEYS = ['RO', 'BB', 'HB', 'FB', 'extraBed', 'extraBB', 'extraHB', 'extraFB'] as const;
+
+/**
+ * @swagger
+ * /api/units/rates:
+ *  put:
+ *    summary: Set the standard rates of some rooms (normally every room of one room type) in one currency. Rates left out or blank are cleared.
+ *    requestBody:
+ *      required: true
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              propertyId:
+ *                type: string
+ *              unitIds:
+ *                type: array
+ *                items:
+ *                  type: string
+ *              currency:
+ *                type: string
+ *                enum: [LKR, USD]
+ *              rates:
+ *                type: object
+ *    responses:
+ *      200:
+ *        description: The updated rooms
+ *      400:
+ *        description: Invalid currency or amount
+ */
+router.put('/rates', requireAdmin, async (req: Request, res: Response) => {
+    try {
+        const { propertyId, unitIds, currency, rates } = req.body ?? {};
+        if (!propertyId || !Array.isArray(unitIds) || unitIds.length === 0 || !['LKR', 'USD'].includes(currency)) {
+            res.status(400).json({ message: 'propertyId, unitIds and a currency (LKR or USD) are required' });
+            return;
+        }
+        const clean: Record<string, number> = {};
+        for (const key of RATE_KEYS) {
+            const value = rates?.[key];
+            if (value === undefined || value === null || value === '') continue;
+            const n = Number(value);
+            if (!Number.isFinite(n) || n < 0) {
+                res.status(400).json({ message: 'Rates must be positive numbers' });
+                return;
+            }
+            clean[key] = n;
+        }
+        const filter = { _id: { $in: unitIds }, propertyId };
+        await Unit.updateMany(filter, {
+            $set: {
+                [`rateCard.${currency}`]: clean,
+                ...(currency === 'LKR' && clean.RO !== undefined ? { pricePerNight: clean.RO } : {}),
+            },
+        });
+        res.json(await Unit.find(filter));
+    } catch (error) {
+        res.status(500).json({ message: 'Error saving rates' });
+    }
+});
+
 /**
  * @swagger
  * /api/units/{id}:

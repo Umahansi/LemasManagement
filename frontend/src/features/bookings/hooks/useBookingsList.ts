@@ -70,7 +70,7 @@ const readVisibleColumns = (): ToggleableColumnId[] => {
     return TOGGLEABLE_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.id)
 }
 
-export const SOURCE_OPTIONS = ['All', 'Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda'] as const
+export const SOURCE_OPTIONS = ['All', 'Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda', 'Travel Agent'] as const
 
 // Filter by a stretch of calendar days, both ends included (YYYY-MM-DD).
 //  - booking: the day the reservation was entered into the system.

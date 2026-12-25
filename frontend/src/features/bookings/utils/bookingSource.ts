@@ -12,7 +12,7 @@
 // the channel manager. A display quirk that quietly rewrites where a booking
 // came from is not a display quirk.
 
-export const SOURCES = ['Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda', 'Walk-in'];
+export const SOURCES = ['Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda', 'Travel Agent', 'Walk-in'];
 
 /** The canonical spelling of a stored source, so the select can match it. */
 export function canonicalSource(current: string | null | undefined): string {
