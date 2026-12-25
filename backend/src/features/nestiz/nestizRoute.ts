@@ -278,9 +278,10 @@ router.post('/properties/:id/release-orphans', async (req: Request, res: Respons
         // Optional allow-list, so an orphan that is still the only thing
         // holding a real guest's room can be left alone.
         const only = Array.isArray(req.body?.ids) ? new Set((req.body.ids as unknown[]).map(String)) : undefined;
+        const chosen = orphans.filter((x) => !only || only.has(x.nestizBookingId));
         const released: { nestizBookingId: string; ok: boolean; error?: string }[] = [];
         if (apply) {
-            for (const o of orphans.filter((x) => !only || only.has(x.nestizBookingId))) {
+            for (const o of chosen) {
                 try {
                     await client.cancelBooking(o.nestizBookingId);
                     released.push({ nestizBookingId: o.nestizBookingId, ok: true });
@@ -290,7 +291,11 @@ router.post('/properties/:id/release-orphans', async (req: Request, res: Respons
             }
         }
 
-        res.json({ apply, orphans, unlinked, ...(apply ? { released } : {}) });
+        res.json({
+            apply, orphans, unlinked,
+            wouldRelease: chosen.map((x) => x.nestizBookingId),
+            ...(apply ? { released } : {}),
+        });
     } catch (error) { fail(error, res); }
 });
 
