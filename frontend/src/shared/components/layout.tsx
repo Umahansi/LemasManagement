@@ -15,20 +15,11 @@ function Layout({ children }: LayoutProps) {
     const { isClient } = useAuth()
     const [isAiChatOpen, setIsAiChatOpen] = useState(false)
     const [isMobileNavOpen, setIsMobileNavOpen] = useState(false)
-    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === '1')
-
-    const toggleSidebar = () => {
-        const next = !isSidebarCollapsed
-        setIsSidebarCollapsed(next)
-        localStorage.setItem('sidebarCollapsed', next ? '1' : '0')
-    }
 
     return (
         <SelectedPropertyProvider>
             <div className="flex h-dvh w-full bg-background">
                 <Sidebar
-                    collapsed={isSidebarCollapsed}
-                    onToggleCollapse={toggleSidebar}
                     onAskAi={() => setIsAiChatOpen(true)}
                     isMobileOpen={isMobileNavOpen}
                     onCloseMobile={() => setIsMobileNavOpen(false)}

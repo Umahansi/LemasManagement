@@ -71,7 +71,7 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
                 hide: !visible.has('stay'),
                 cellRenderer: ({ data }: ICellRendererParams<DisplayBooking>) => {
                     if (!data) return null
-                    const stay = stayInfo(data.checkIn, data.checkOut)
+                    const stay = stayInfo(data.checkIn, data.checkOut, data.status)
                     return (
                         <div className="flex h-full flex-col justify-center whitespace-nowrap leading-tight">
                             <span className="text-foreground">{stay.range}</span>
@@ -212,8 +212,8 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
             columnDefs={columnDefs}
             defaultColDef={defaultColDef}
             getRowId={(p) => p.data._id}
-            rowHeight={64}
-            headerHeight={46}
+            rowHeight={58}
+            headerHeight={42}
             pagination
             paginationPageSize={20}
             paginationPageSizeSelector={[10, 20, 50, 100]}

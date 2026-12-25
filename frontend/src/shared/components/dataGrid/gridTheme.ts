@@ -10,17 +10,17 @@ export const gridTheme = themeQuartz.withParams({
     chromeBackgroundColor: 'var(--card)',
     borderColor: 'var(--border)',
     headerTextColor: 'var(--muted-foreground)',
-    headerFontSize: 12,
+    headerFontSize: 11,
     headerFontWeight: 600,
     rowHoverColor: 'var(--muted)',
     accentColor: 'var(--primary)',
     menuBackgroundColor: 'var(--popover)',
     fontFamily: 'inherit',
-    fontSize: 14,
+    fontSize: 13,
     wrapperBorder: true,
     wrapperBorderRadius: 12,
     columnBorder: false,
-    cellHorizontalPadding: 16,
+    cellHorizontalPadding: 14,
 })
 
 

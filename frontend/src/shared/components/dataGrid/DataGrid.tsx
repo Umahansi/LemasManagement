@@ -36,7 +36,7 @@ function DataGrid<T>({
     getRowId,
     onRowClick,
     noRowClickColumns = [],
-    rowHeight = 56,
+    rowHeight = 50,
     pagination = true,
     pageSize = 20,
     autoHeight = false,
@@ -71,7 +71,7 @@ function DataGrid<T>({
             defaultColDef={defaultColDef}
             getRowId={(p: GetRowIdParams<T>) => getRowId(p.data)}
             rowHeight={rowHeight}
-            headerHeight={46}
+            headerHeight={42}
             pagination={pagination}
             paginationPageSize={pageSize}
             paginationPageSizeSelector={pagination ? [10, 20, 50, 100] : false}

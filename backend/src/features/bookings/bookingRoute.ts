@@ -26,6 +26,15 @@ function handledMealPlanError(error: unknown, res: Response): boolean {
     return false;
 }
 
+const isCancelled = (status: unknown) => /^cancel/i.test(String(status ?? ''));
+
+// Cancelling releases the nights in Nestiz for good. Bringing the same row back
+// would leave the room on sale there, and Nestiz's own cancel message (matched
+// by our booking id) could cancel it again - so it has to be a new booking.
+const cannotRestore = (existing: { status?: string | null; nestizBookingId?: string | null }, status: unknown) =>
+    isCancelled(existing.status) && !isCancelled(status) && Boolean(existing.nestizBookingId);
+const CANNOT_RESTORE_MESSAGE = 'This booking was already released on the connected platforms, so it can\'t be restored. Please create a new booking instead.';
+
 /**
  * @swagger
  * /api/bookings:
@@ -42,10 +51,8 @@ router.get('/', async (req: Request, res: Response) => {
         if (Array.isArray(propertyId)) propertyId = propertyId[0];
         const filter: any = {};
         if (propertyId) filter.propertyId = propertyId;
-        // Cancelled bookings are hidden by default. DELETE is now a soft
-        // cancel (it has to be, so the nights can be released in Nestiz), so
-        // without this every list would start showing rows that used to
-        // disappear. ?includeCancelled=true brings them back.
+        // Cancelled bookings are hidden by default, since DELETE is a soft
+        // cancel. The Bookings page asks for them with ?includeCancelled=true.
         if (req.query.includeCancelled !== 'true') filter.status = { $not: /^cancel/i };
         const bookings = await Booking.find(filter);
         res.json(bookings);
@@ -488,6 +495,10 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
             res.status(404).json({ message: 'Group booking not found' });
             return;
         }
+        if (existing.some((b) => cannotRestore(b, status))) {
+            res.status(409).json({ message: CANNOT_RESTORE_MESSAGE });
+            return;
+        }
 
         const checkInDate = new Date(checkIn);
         const checkOutDate = new Date(checkOut);
@@ -498,7 +509,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         // members of this group exclude their own current booking from the
         // conflict check (they're not "someone else" occupying the unit),
         // which also correctly re-validates them if the shared dates changed.
-        for (const u of units) {
+        for (const u of isCancelled(status) ? [] : units) {
             const existingForThisUnit = existing.find((b) => String(b.unitId) === String(u.unitId));
             const available = await isUnitAvailable(
                 u.unitId,
@@ -703,12 +714,20 @@ router.put('/:id', async (req: Request, res: Response) => {
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
-        if (unitId) {
+        // A cancelled booking doesn't hold the room, so it can still be edited
+        // after someone else has taken those dates.
+        if (unitId && !isCancelled(status)) {
             const available = await isUnitAvailable(unitId, new Date(checkIn), new Date(checkOut), id);
             if (!available) {
                 res.status(409).json({ message: 'This unit is already booked for those dates' });
                 return;
             }
+        }
+
+        const current = await Booking.findById(id).select('status nestizBookingId').lean();
+        if (current && cannotRestore(current, status)) {
+            res.status(409).json({ message: CANNOT_RESTORE_MESSAGE });
+            return;
         }
 
         const mealPlan = resolveMealPlan(req.body, new Date(checkIn), new Date(checkOut));
@@ -809,7 +828,7 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
  * @swagger
  * /api/bookings/{id}:
  *  delete:
- *    summary: Delete a booking
+ *    summary: Cancel a booking. The record is kept with status Cancelled, so there is a history of what was cancelled.
  *    parameters:
  *      - in: path
  *        name: id
@@ -818,9 +837,11 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
  *          type: string
  *    responses:
  *      200:
- *        description: Booking deleted successfully
+ *        description: Booking cancelled
+ *      404:
+ *        description: Booking not found
  *      500:
- *        description: Error deleting booking
+ *        description: Error cancelling booking
  */
 
 router.delete('/:id', async (req: Request, res: Response) => {
@@ -831,8 +852,12 @@ router.delete('/:id', async (req: Request, res: Response) => {
             return;
         }
 
-        // Captured before either branch runs: the hard-delete path below
-        // leaves nothing to describe afterwards.
+        // Already cancelled: don't notify the owners or release it twice.
+        if (isCancelled(booking.status)) {
+            res.json({ message: 'Booking already cancelled', cancelled: true });
+            return;
+        }
+
         const cancelled = {
             propertyId: booking.propertyId,
             guestName: booking.guestName ?? 'A guest',
@@ -851,18 +876,13 @@ router.delete('/:id', async (req: Request, res: Response) => {
             }).catch((err) => console.error('[push] send failed', err));
         };
 
-        // Whether this is a delete or a cancellation, and what goes with it,
-        // is decided in removeBooking - see the reasoning there.
+        // What cancelling involves is decided in removeBooking - see there.
         const removal = await removeBooking(booking);
         tellTheOwners();
 
-        if (removal.kind === 'cancelled') {
-            res.json({ message: 'Booking cancelled', cancelled: true, nestiz: removal.nestiz });
-            return;
-        }
-        res.json({ message: 'Booking deleted successfully' });
+        res.json({ message: 'Booking cancelled', cancelled: true, nestiz: removal.nestiz });
     } catch (error) {
-        res.status(500).json({ message: 'Error deleting booking' });
+        res.status(500).json({ message: 'Error cancelling booking' });
     }
 });
 

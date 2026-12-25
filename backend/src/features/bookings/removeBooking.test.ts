@@ -68,8 +68,8 @@ try {
     check('its guest exists to begin with', await Guest.countDocuments({ bookingId: plain._id }), 1);
 
     const deleted = await removeBooking(plain as never);
-    check('it is deleted, not cancelled', deleted.kind, 'deleted');
-    check('the row is gone', await Booking.countDocuments({ _id: plain._id }), 0);
+    check('it is cancelled, not deleted', deleted.kind, 'cancelled');
+    check('the row is kept as a cancelled record', await Booking.countDocuments({ _id: plain._id, status: 'Cancelled' }), 1);
     // The whole point. Before this change the count here was 1.
     check('and the guest goes with it', await Guest.countDocuments({ bookingId: plain._id }), 0);
     check('reported as one guest removed', deleted.guestsRemoved, 1);
@@ -87,9 +87,8 @@ try {
     check('and keeps the Nestiz handle', after?.nestizBookingId, 'bkg_removal_test');
     check('marked cancelled', after?.status, 'Cancelled');
     check('with a time on it', Boolean(after?.cancelledAt), true);
-    // Every list in the app hides cancelled rows, so it leaves the screen
-    // even though it stays in the database.
-    check('hidden by the list filter every page uses',
+    // Only the Bookings page asks for cancelled rows.
+    check('hidden by the default list filter',
         await Booking.countDocuments({ _id: held._id, status: { $not: /^cancel/i } }), 0);
 
     // The person pressed Delete. The booking stays for Nestiz's sake; the
@@ -107,7 +106,7 @@ try {
     });
     made.push(synced._id);
     const noGuest = await removeBooking(synced as never);
-    check('removed without complaint', noGuest.kind, 'deleted');
+    check('removed without complaint', noGuest.kind, 'cancelled');
     check('and nothing is claimed', noGuest.guestsRemoved, 0);
 
 } finally {

@@ -418,7 +418,7 @@ function AdminUsersPage() {
             </div>
 
             <div className="min-h-0 flex-1">
-                <DataGrid<AllowedEmail> rows={entries} columns={columns} getRowId={(e) => e._id} rowHeight={60} />
+                <DataGrid<AllowedEmail> rows={entries} columns={columns} getRowId={(e) => e._id} rowHeight={54} />
             </div>
         </div>
     );

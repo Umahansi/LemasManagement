@@ -153,7 +153,7 @@ export function useBookingsList(propertyId?: string) {
         let cancelled = false
         const load = async () => {
             try {
-                const [propertyData, bookingData] = await Promise.all([getProperties(), getBookings(propertyId)])
+                const [propertyData, bookingData] = await Promise.all([getProperties(), getBookings(propertyId, true)])
                 if (cancelled) return
                 setProperties(propertyData)
                 setBookings(bookingData)
@@ -171,9 +171,10 @@ export function useBookingsList(propertyId?: string) {
         const ids = Array.isArray(bookingId) ? bookingId : [bookingId]
         try {
             await Promise.all(ids.map((id) => deleteBooking(id)))
-            setBookings((prev) => prev.filter((booking) => !ids.includes(booking._id)))
+            // Kept on the list as a record of what was cancelled.
+            setBookings((prev) => prev.map((b) => (ids.includes(b._id) ? { ...b, status: 'Cancelled' } : b)))
         } catch (error) {
-            console.error('Error deleting booking.', error)
+            console.error('Error cancelling booking.', error)
         }
     }
 

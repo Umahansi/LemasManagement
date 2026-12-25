@@ -1,10 +1,13 @@
 import { isClientMode } from "../../../shared/clientAccess";
 import apiClient from "../../../shared/services/apiClient";
 
-const getBookings = async(propertyId?: string)  => {
+// Staff only get cancelled bookings when asking for them (the Bookings page does).
+const getBookings = async(propertyId?: string, includeCancelled = false)  => {
     // Clients get their own properties' bookings, without private fields.
     const base = isClientMode() ? "/owner/bookings" : "/bookings";
-    const response = await apiClient.get(propertyId ? `${base}?propertyId=${propertyId}` : base);
+    const response = await apiClient.get(base, {
+        params: { ...(propertyId ? { propertyId } : {}), ...(includeCancelled ? { includeCancelled: true } : {}) },
+    });
     return response.data;
 }
 

@@ -23,7 +23,7 @@ export async function isUnitAvailable(
 ): Promise<boolean> {
     const query: Record<string, unknown> = {
         unitId,
-        status: { $ne: 'Cancelled' },
+        status: { $not: /^cancelled$/i },
         checkIn: { $lt: checkOut },
         checkOut: { $gt: checkIn },
     };
@@ -90,6 +90,8 @@ export async function getFullyOccupiedDateRanges(
 
     const bookings = await Booking.find({
         propertyId,
+        // Cancelled bookings are kept for the record but don't hold the room.
+        status: { $not: /^cancelled$/i },
         checkIn: { $lt: rangeEnd },
         checkOut: { $gt: rangeStart },
     });
@@ -146,6 +148,7 @@ export async function getUnitOccupiedDateRanges(
 ): Promise<DateRange[]> {
     const bookings = await Booking.find({
         unitId,
+        status: { $not: /^cancelled$/i },
         source: forChannel === 'booking.com'
             ? { $ne: 'booking.com' }
             : { $not: new RegExp(`^${forChannel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },

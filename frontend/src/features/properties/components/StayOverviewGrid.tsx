@@ -5,9 +5,10 @@ import { addDays, dayIndex, startOfDay, type StayBooking } from './stayOverview'
 import BookingBar from './BookingBar'
 import { roomTypeSlug } from './ratesListDays'
 
-const ROW_HEIGHT = 56
-const GROUP_ROW_HEIGHT = 40
-const HEADER_HEIGHT = 56
+const ROW_HEIGHT = 44
+const GROUP_ROW_HEIGHT = 34
+const HEADER_HEIGHT = 50
+const FOOTER_ROW_HEIGHT = 28
 
 /**
  * Room-availability timeline ("stay overview"): one row per unit, grouped by
@@ -65,6 +66,29 @@ function packLanes(bookings: StayBooking[]): StayBooking[][] {
     return lanes.map((l) => l.items)
 }
 
+// How many of the rows are occupied on each day of the range.
+function occupancy(rows: Row[], start: Date, dayCount: number): number[] {
+    const counts: number[] = new Array(dayCount).fill(0)
+    rows.forEach((row) => {
+        const occupied = new Array(dayCount).fill(false)
+        row.bookings.forEach((b) => {
+            const from = Math.max(0, dayIndex(start, new Date(b.checkIn)))
+            const to = Math.min(dayCount, dayIndex(start, new Date(b.checkOut)))
+            for (let i = from; i < to; i++) occupied[i] = true
+        })
+        occupied.forEach((o, i) => { if (o) counts[i]++ })
+    })
+    return counts
+}
+
+const occupancyColor = (pct: number) => {
+    if (pct === 0) return 'text-muted-foreground'
+    if (pct < 25) return 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+    if (pct < 50) return 'bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
+    if (pct < 75) return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-500/20 dark:text-yellow-300'
+    return 'bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-300'
+}
+
 function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, roomColumnWidth, onBookingClick, onEmptyClick, closedByType }: Props) {
     const startMs = startOfDay(startDate).getTime()
     const start = useMemo(() => new Date(startMs), [startMs])
@@ -90,20 +114,6 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                 unassigned.push(b)
             }
         })
-
-        const occupancy = (rows: Row[]) => {
-            const counts = new Array(dayCount).fill(0)
-            rows.forEach((row) => {
-                const occupied = new Array(dayCount).fill(false)
-                row.bookings.forEach((b) => {
-                    const from = Math.max(0, dayIndex(start, new Date(b.checkIn)))
-                    const to = Math.min(dayCount, dayIndex(start, new Date(b.checkOut)))
-                    for (let i = from; i < to; i++) occupied[i] = true
-                })
-                occupied.forEach((o, i) => { if (o) counts[i]++ })
-            })
-            return counts
-        }
 
         const typeMap = new Map<string, Unit[]>()
         units.forEach((u) => {
@@ -132,7 +142,7 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                     label: type,
                     rows,
                     capacity: rows.filter((r) => !r.inactive).length,
-                    occupiedPerDay: occupancy(rows),
+                    occupiedPerDay: occupancy(rows, start, dayCount),
                 }
             })
 
@@ -159,11 +169,23 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                 label: units.length === 0 ? 'Property' : 'Room not assigned',
                 rows,
                 capacity: units.length === 0 ? 1 : 0,
-                occupiedPerDay: units.length === 0 ? occupancy([{ key: 'all', label: '', bookings: unassigned, closed: [] }]).map((n) => Math.min(1, n)) : occupancy(rows),
+                occupiedPerDay: units.length === 0 ? occupancy([{ key: 'all', label: '', bookings: unassigned, closed: [] }], start, dayCount).map((n) => Math.min(1, n)) : occupancy(rows, start, dayCount),
             })
         }
         return result
     }, [units, bookings, start, dayCount, closedByType])
+
+    // Whole-property totals per day. Same rules as the monthly figure in the
+    // toolbar: inactive rooms don't count, bookings still without a room do,
+    // and a day never goes above 100%.
+    const totalRooms = Math.max(1, groups.reduce((sum, g) => sum + g.capacity, 0))
+    const occupiedPerDay = useMemo(
+        () =>
+            occupancy(groups.flatMap((g) => g.rows).filter((r) => !r.inactive), start, dayCount).map((n) =>
+                Math.min(totalRooms, n)
+            ),
+        [groups, start, dayCount, totalRooms]
+    )
 
     const toggleGroup = (key: string) =>
         setCollapsed((prev) => {
@@ -436,6 +458,40 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                     )
                 })}
             </div>
+
+            {/* Daily totals - stay in view at the bottom while the rooms scroll */}
+            <div className="sticky bottom-0 z-30 border-t-2 border-indigo-200 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950">
+                {(['occupied', 'percent'] as const).map((kind) => (
+                    <div key={kind} className="flex border-b border-border last:border-b-0" style={{ height: FOOTER_ROW_HEIGHT }}>
+                        <div
+                            className="sticky left-0 z-10 flex items-center border-r border-border bg-indigo-100 px-2 text-[10px] dark:bg-indigo-900 font-bold uppercase tracking-wide text-foreground sm:px-3 sm:text-xs"
+                            style={{ width: roomColumnWidth, minWidth: roomColumnWidth }}
+                        >
+                            {kind === 'occupied' ? 'Total occupied' : 'Occupancy %'}
+                        </div>
+                        {days.map((d, i) => {
+                            const pct = (occupiedPerDay[i] / totalRooms) * 100
+                            return (
+                                <div
+                                    key={d.getTime()}
+                                    className={`flex items-center justify-center border-r border-border/70 text-xs font-bold tabular-nums ${i === todayIdx ? 'bg-indigo-100 dark:bg-indigo-900' : ''}`}
+                                    style={{ width: dayWidth, minWidth: dayWidth }}
+                                    title={`${occupiedPerDay[i]} of ${totalRooms} occupied (${pct.toFixed(2)}%)`}
+                                >
+                                    {kind === 'occupied' ? (
+                                        occupiedPerDay[i]
+                                    ) : (
+                                        <span className={`rounded px-0.5 text-[11px] ${occupancyColor(pct)}`}>
+                                            {/* Two decimals only where the column is wide enough */}
+                                            {dayWidth >= 56 ? pct.toFixed(2) : Math.round(pct)}%
+                                        </span>
+                                    )}
+                                </div>
+                            )
+                        })}
+                    </div>
+                ))}
+            </div>
         </div>
     )
 }
@@ -557,7 +613,7 @@ function UnitRow({ row, rowIndex, start, dayCount, dayWidth, roomColumnWidth, on
                             continuesLeft={continuesLeft}
                             continuesRight={continuesRight}
                             onClick={onBookingClick}
-                            style={{ left, width: right - left, top: 9, bottom: 9 }}
+                            style={{ left, width: right - left, top: 6, bottom: 6 }}
                         />
                     )
                 })}

@@ -26,7 +26,7 @@ type Lane = { key: string; unitId?: string; label?: string; bookings: StayBookin
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 // Normal / phone ("dense") sizes.
 const SIZES = {
-    normal: { dayHeader: 30, lane: 28, minWeek: 112 },
+    normal: { dayHeader: 27, lane: 25, minWeek: 100 },
     dense: { dayHeader: 24, lane: 22, minWeek: 72 },
 }
 

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import {
     Building2,
@@ -5,8 +6,6 @@ import {
     CalendarDays,
     DollarSign,
     LayoutDashboard,
-    PanelLeftClose,
-    PanelLeftOpen,
     Plug,
     RefreshCw,
     ShieldCheck,
@@ -36,8 +35,6 @@ const propertyNav: { label: string; to: string; icon: LucideIcon; module?: Clien
 ]
 
 type SidebarProps = {
-    collapsed: boolean
-    onToggleCollapse: () => void
     onAskAi: () => void
     isMobileOpen: boolean
     onCloseMobile: () => void
@@ -51,8 +48,8 @@ function NavItem({ to, end, icon: Icon, label, collapsed }: { to: string; end?: 
             title={collapsed ? label : undefined}
             className={({ isActive }) =>
                 [
-                    'group relative flex h-10 items-center gap-3 rounded-lg text-sm font-medium transition-colors',
-                    collapsed ? 'justify-center px-0' : 'px-3',
+                    // Same padding collapsed or expanded, so icons don't move under the cursor.
+                    'group relative flex h-10 items-center gap-3 rounded-lg px-[18px] text-sm font-medium transition-colors',
                     isActive
                         ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                         : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
@@ -71,27 +68,47 @@ function NavItem({ to, end, icon: Icon, label, collapsed }: { to: string; end?: 
 }
 
 function SectionLabel({ children, collapsed }: { children: string; collapsed: boolean }) {
-    if (collapsed) return <div className="mx-auto mb-2 h-px w-6 bg-sidebar-border" aria-hidden />
-    return <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/50">{children}</p>
+    // Fixed height in both states, so the items below stay put.
+    return (
+        <div className="mb-2 flex h-4 items-center">
+            {collapsed ? (
+                <div className="mx-auto h-px w-6 bg-sidebar-border" aria-hidden />
+            ) : (
+                <p className="truncate px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/50">{children}</p>
+            )}
+        </div>
+    )
 }
 
-function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
+function Sidebar({ onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
     const { isAdmin, isClient, canSee } = useAuth()
     const visibleNav = propertyNav.filter((item) => !isClient || (item.module && canSee(item.module)))
     const { selectedProperty } = useSelectedProperty()
-    // The mobile drawer is always shown expanded.
-    const collapsed = collapsedPref && !isMobileOpen
+    // Desktop: icons only, expanding while the mouse is over it (or while it's
+    // being used with the keyboard). The mobile drawer is always expanded.
+    const [hovered, setHovered] = useState(false)
+    const [keyboardFocus, setKeyboardFocus] = useState(false)
+    const collapsed = !hovered && !keyboardFocus && !isMobileOpen
 
     return (
         <>
             {isMobileOpen && (
                 <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={onCloseMobile} aria-hidden="true" />
             )}
+            {/* Holds the collapsed width; the sidebar expands over the page, so
+                the content next to it doesn't resize on every hover. */}
+            <div className="hidden w-[76px] shrink-0 md:block" aria-hidden />
             <aside
+                onMouseEnter={() => setHovered(true)}
+                onMouseLeave={() => setHovered(false)}
+                onFocus={(e) => setKeyboardFocus(e.target.matches(':focus-visible'))}
+                onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) setKeyboardFocus(false)
+                }}
                 className={[
                     'fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col bg-sidebar text-sidebar-foreground shadow-xl transition-[transform,width] duration-200 ease-in-out',
-                    'md:static md:z-auto md:translate-x-0 md:shadow-none',
-                    collapsed ? 'md:w-[76px]' : 'md:w-60',
+                    'md:z-40 md:translate-x-0',
+                    collapsed ? 'md:w-[76px] md:shadow-none' : 'md:w-60',
                     isMobileOpen ? 'translate-x-0' : '-translate-x-full',
                 ].join(' ')}
             >
@@ -100,7 +117,7 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                     {collapsed ? (
                         <img src="/icon-192.png" alt="Lemas Management" className="h-11 w-11 rounded-lg object-contain" />
                     ) : (
-                        <img src={logo} alt="Lemas Management" className="h-[84px] w-auto max-w-none object-contain" />
+                        <img src={logo} alt="Lemas Management" className="h-[5.25rem] w-auto max-w-none object-contain" />
                     )}
                     <button
                         type="button"
@@ -112,20 +129,7 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                     </button>
                 </div>
 
-                {/* Collapse / expand - lives inside the sidebar (desktop only) */}
-                <div className={`hidden shrink-0 pt-3 md:flex ${collapsed ? 'justify-center' : 'justify-end px-3'}`}>
-                    <button
-                        type="button"
-                        onClick={onToggleCollapse}
-                        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                        className="flex h-8 w-8 items-center justify-center rounded-md text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                    >
-                        {collapsed ? <PanelLeftOpen className="h-[18px] w-[18px]" /> : <PanelLeftClose className="h-[18px] w-[18px]" />}
-                    </button>
-                </div>
-
-                <nav className={`flex-1 space-y-6 overflow-y-auto pb-5 pt-1 ${collapsed ? 'px-3' : 'px-3'}`} onClick={onCloseMobile}>
+                <nav className="flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-3 pb-5 pt-5" onClick={onCloseMobile}>
                     {canSee('overview') && (
                         <section>
                             <SectionLabel collapsed={collapsed}>General</SectionLabel>
@@ -142,7 +146,7 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
                                 {/* The selected property's name - its details live on Overview and Property settings. */}
                                 <div
                                     title={selectedProperty.title}
-                                    className={`mb-1 flex items-center gap-2.5 rounded-lg text-xs font-semibold text-sidebar-primary ${collapsed ? 'h-10 justify-center' : 'px-3 py-2'}`}
+                                    className="mb-1 flex h-10 items-center gap-2.5 rounded-lg px-5 text-xs font-semibold text-sidebar-primary"
                                 >
                                     <Building2 className="h-4 w-4 shrink-0" />
                                     {!collapsed && <span className="truncate">{selectedProperty.title}</span>}
@@ -171,14 +175,12 @@ function Sidebar({ collapsed: collapsedPref, onToggleCollapse, onAskAi, isMobile
 
                 </nav>
 
-                {!isClient && <div className={`space-y-2 border-t border-sidebar-border p-3 ${collapsed ? 'flex flex-col items-center' : ''}`}>
+                {!isClient && <div className="border-t border-sidebar-border p-3">
                     <button
                         type="button"
                         onClick={onAskAi}
                         title={collapsed ? 'Ask AI' : undefined}
-                        className={`flex items-center justify-center gap-2 rounded-xl bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground shadow-sm transition hover:brightness-105 ${
-                            collapsed ? 'h-11 w-11' : 'w-full py-3'
-                        }`}
+                        className="flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground shadow-sm transition hover:brightness-105"
                     >
                         <Sparkles className="h-4 w-4" />
                         {!collapsed && 'Ask AI'}

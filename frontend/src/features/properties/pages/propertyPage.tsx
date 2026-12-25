@@ -255,7 +255,7 @@ function PropertyPage() {
                     rows={properties}
                     columns={columns}
                     getRowId={(p) => p._id}
-                    rowHeight={64}
+                    rowHeight={58}
                     quickFilter={searchTerm}
                     onRowClick={(p) => {
                         selectProperty(p._id);

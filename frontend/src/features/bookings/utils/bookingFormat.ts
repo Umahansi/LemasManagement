@@ -9,7 +9,7 @@ export const formatDate = (value: string, withYear: boolean) =>
         ...(withYear ? { year: 'numeric' } : {}),
     })
 
-export function stayInfo(checkIn: string, checkOut: string) {
+export function stayInfo(checkIn: string, checkOut: string, status?: string) {
     const inDay = dayStart(new Date(checkIn))
     const outDay = dayStart(new Date(checkOut))
     const today = dayStart(new Date())
@@ -17,7 +17,9 @@ export function stayInfo(checkIn: string, checkOut: string) {
 
     let label: string | null = null
     let tone = 'text-muted-foreground'
-    if (inDay === today) {
+    if (status === 'Cancelled') {
+        // No "Arrives today" / "In house" for a stay that isn't happening.
+    } else if (inDay === today) {
         label = 'Arrives today'
         tone = 'text-sky-700 dark:text-sky-400'
     } else if (outDay === today) {
@@ -79,8 +81,8 @@ export function confirmAndDelete(booking: DisplayBooking, onDelete: BookingsList
     const units = booking.groupBookingIds?.length ?? 1
     const message =
         units > 1
-            ? `Delete ${booking.guestName}'s booking? It covers ${units} units - all will be removed.`
-            : `Delete ${booking.guestName}'s booking? This cannot be undone.`
+            ? `Cancel ${booking.guestName}'s booking? It covers ${units} units - all will be cancelled and leave the calendar. It stays in Bookings, marked Cancelled.`
+            : `Cancel ${booking.guestName}'s booking? It leaves the calendar but stays in Bookings, marked Cancelled.`
     if (!window.confirm(message)) return
     onDelete(booking.groupBookingIds ?? booking._id)
 }

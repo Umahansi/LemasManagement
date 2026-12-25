@@ -56,6 +56,7 @@ export async function sendBookingReminders(): Promise<void> {
     const tomorrowRange = dayRange(tomorrow);
 
     const bookings = await Booking.find({
+        status: { $not: /^cancelled$/i },
         checkIn: { $gte: todayRange.start, $lt: tomorrowRange.end },
     });
 

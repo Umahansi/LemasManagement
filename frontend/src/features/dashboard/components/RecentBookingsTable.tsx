@@ -87,7 +87,7 @@ function RecentBookingsTable({ bookings, propertyMap }: { bookings: DashboardBoo
                     pagination={false}
                     autoHeight
                     padded={false}
-                    rowHeight={48}
+                    rowHeight={44}
                     onRowClick={(b) => navigate(`/properties/${b.propertyId}/bookings/${b._id}/edit`)}
                 />
             </div>
