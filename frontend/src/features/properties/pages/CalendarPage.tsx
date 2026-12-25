@@ -9,7 +9,7 @@ import { getClosedNights } from '../services/nestizService'
 import BookingFormPage from '../../bookings/pages/BookingFormPage'
 
 // What the booking pop-up opens on: dates/room picked on the grid, or an existing booking.
-type BookingDraft = { unitId?: string; checkIn?: Date; checkOut?: Date; bookingId?: string }
+type BookingDraft = { unitId?: string; unitIds?: string[]; checkIn?: Date; checkOut?: Date; bookingId?: string }
 import MonthCalendarView from '../components/MonthCalendarView'
 import ChannelMark from '../components/ChannelMark'
 import { CHANNELS, channelFor } from '../components/channels'
@@ -187,11 +187,12 @@ function CalendarPage() {
     // Clicking or dragging across days opens the quick reservation popup.
     // Clients see the calendar read-only: no creating or opening bookings.
     const { isClient } = useAuth()
-    const openNewBooking = (unitId?: string, checkIn?: Date, checkOut?: Date) => {
+    // unitIds: every room a drag covered, when it spanned more than one.
+    const openNewBooking = (unitId?: string, checkIn?: Date, checkOut?: Date, unitIds?: string[]) => {
         if (isClient) return
         const from = checkIn ?? startOfDay(new Date())
         setSelected(null)
-        setDraft({ unitId, checkIn: from, checkOut: checkOut ?? addDays(from, 1) })
+        setDraft({ unitId, unitIds, checkIn: from, checkOut: checkOut ?? addDays(from, 1) })
     }
 
 
@@ -326,7 +327,7 @@ function CalendarPage() {
                 {!isClient && <button
                     type="button"
                     onClick={() => openNewBooking()}
-                    title="New booking - or click / drag across days on the calendar"
+                    title="New booking - or click / drag across days on the calendar (drag down several rooms for a group)"
                     aria-label="New booking"
                     className="ml-auto inline-flex h-9 w-9 items-center justify-center gap-2 rounded-md bg-primary text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 sm:w-auto sm:px-4"
                 >
@@ -403,6 +404,7 @@ function CalendarPage() {
                                   checkIn: draft.checkIn ? toInputDate(draft.checkIn) : undefined,
                                   checkOut: draft.checkOut ? toInputDate(draft.checkOut) : undefined,
                                   unitId: draft.unitId,
+                                  unitIds: draft.unitIds,
                               }
                     }
                     onClose={() => setDraft(null)}

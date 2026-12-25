@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Ban, ChevronDown, ChevronRight } from 'lucide-react'
 import type { Unit } from '../services/unitService'
 import { addDays, dayIndex, startOfDay, type StayBooking } from './stayOverview'
@@ -26,7 +26,9 @@ type Props = {
     roomColumnWidth: number
     onBookingClick: (booking: StayBooking, rect: DOMRect) => void
     // Click (one night) or drag across days (several nights) on empty cells.
-    onEmptyClick: (unitId: string | undefined, checkIn: Date, checkOut: Date) => void
+    // A drag that also runs down several rooms passes every free one of them
+    // as unitIds (unitId is then the first), so they become one group booking.
+    onEmptyClick: (unitId: string | undefined, checkIn: Date, checkOut: Date, unitIds?: string[]) => void
     /** Nights closed from Rates & availability, by the room type's slug. */
     closedByType?: Map<string, { from: Date; to: Date }[]>
 }
@@ -36,6 +38,13 @@ const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, {
 
 type Row = { key: string; label: string; unitId?: string; inactive?: boolean; bookings: StayBooking[]; closed: { from: Date; to: Date }[] }
 type Group = { key: string; label: string; rows: Row[]; capacity: number; occupiedPerDay: number[] }
+
+// A drag in progress. Rows are counted in the order they are drawn (rows of
+// collapsed groups are not drawn, so they are not counted and can't be picked).
+type Drag = { anchorRow: number; currentRow: number; anchorDay: number; currentDay: number }
+type SelectedRow = { index: number; row: Row; busy: boolean }
+
+const nightsLabel = (n: number) => `${n} night${n === 1 ? '' : 's'}`
 
 // Greedy lane packing for bookings with no unit: each lane holds bookings
 // that don't overlap, so nothing is drawn on top of anything else.
@@ -164,11 +173,153 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
             return next
         })
 
+    // ---- drag-to-select, across days and down rooms -----------------------
+    //
+    // Held by the grid rather than each row so one drag can span rows. Painted
+    // straight onto each row's marker element so dragging doesn't re-render
+    // the grid.
+    const containerRef = useRef<HTMLDivElement>(null)
+    const dragRef = useRef<Drag | null>(null)
+    const markersRef = useRef(new Map<number, HTMLDivElement>())
+    // The rows as drawn this render, indexed the same way as data-row-index.
+    const drawnRows: Row[] = []
+    groups.forEach((g) => { if (!collapsed.has(g.key)) drawnRows.push(...g.rows) })
+    const drawnRowsRef = useRef(drawnRows)
+    const latest = useRef({ start, dayCount, dayWidth, onEmptyClick })
+    // Kept current for the window listeners below, which are set up once.
+    useLayoutEffect(() => {
+        drawnRowsRef.current = drawnRows
+        latest.current = { start, dayCount, dayWidth, onEmptyClick }
+    })
+
+    const registerMarker = (index: number, el: HTMLDivElement | null) => {
+        if (el) markersRef.current.set(index, el)
+        else markersRef.current.delete(index)
+    }
+
+    // Only real, active rooms can join a drag that runs down rows. A
+    // "not assigned" lane or the whole-property row stays a one-row drag.
+    const selectionOf = (drag: Drag) => {
+        const { start: s } = latest.current
+        const rows = drawnRowsRef.current
+        const a = Math.min(drag.anchorDay, drag.currentDay)
+        const z = Math.max(drag.anchorDay, drag.currentDay)
+        const anchor = rows[drag.anchorRow]
+        const spans = Boolean(anchor?.unitId)
+        const r0 = spans ? Math.min(drag.anchorRow, drag.currentRow) : drag.anchorRow
+        const r1 = spans ? Math.max(drag.anchorRow, drag.currentRow) : drag.anchorRow
+        const selected: SelectedRow[] = []
+        for (let i = r0; i <= r1; i++) {
+            const row = rows[i]
+            if (!row || row.inactive || (i !== drag.anchorRow && !row.unitId)) continue
+            const busy = row.bookings.some(
+                (b) => dayIndex(s, new Date(b.checkIn)) < z + 1 && dayIndex(s, new Date(b.checkOut)) > a
+            )
+            selected.push({ index: i, row, busy })
+        }
+        return { a, z, selected }
+    }
+
+    const hideMarkers = () => markersRef.current.forEach((el) => { el.style.opacity = '0'; el.dataset.busy = 'false' })
+
+    const paintSelection = (drag: Drag) => {
+        const { dayWidth: w } = latest.current
+        const { a, z, selected } = selectionOf(drag)
+        const multi = selected.length > 1
+        const free = selected.filter((s) => !s.busy)
+        const nights = z - a + 1
+        const chosen = new Set(selected.map((s) => s.index))
+        markersRef.current.forEach((el, index) => {
+            if (!chosen.has(index)) { el.style.opacity = '0'; el.dataset.busy = 'false' }
+        })
+        selected.forEach((s) => {
+            const el = markersRef.current.get(s.index)
+            if (!el) return
+            // A booked room is only flagged (and left out) in a multi-room
+            // drag; a one-room drag behaves exactly as it always has.
+            const busy = multi && s.busy
+            el.dataset.busy = String(busy)
+            el.style.opacity = '1'
+            el.style.transform = `translateX(${a * w}px)`
+            el.style.width = `${nights * w}px`
+            el.textContent = busy
+                ? 'Booked'
+                : multi && s === free[0]
+                  ? `${free.length} room${free.length === 1 ? '' : 's'} · ${nightsLabel(nights)}`
+                  : nights > 1 ? nightsLabel(nights) : '+'
+        })
+    }
+
+    const startDrag = (rowIndex: number, day: number) => {
+        dragRef.current = { anchorRow: rowIndex, currentRow: rowIndex, anchorDay: day, currentDay: day }
+        document.body.style.userSelect = 'none'
+        paintSelection(dragRef.current)
+    }
+
+    useEffect(() => {
+        const dayAt = (clientX: number, drag: Drag) => {
+            const { dayCount: n, dayWidth: w } = latest.current
+            const track = markersRef.current.get(drag.anchorRow)?.parentElement
+            if (!track) return drag.currentDay
+            const left = track.getBoundingClientRect().left
+            return Math.min(n - 1, Math.max(0, Math.floor((clientX - left) / w)))
+        }
+        // The row under the pointer. Over a room-type header (or anywhere
+        // else) the drag simply keeps the row it was on.
+        const rowAt = (clientX: number, clientY: number, drag: Drag) => {
+            const el = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-row-index]')
+            if (!el || !containerRef.current?.contains(el)) return drag.currentRow
+            return Number(el.dataset.rowIndex)
+        }
+        const end = () => {
+            dragRef.current = null
+            document.body.style.userSelect = ''
+            hideMarkers()
+        }
+        const finish = () => {
+            const drag = dragRef.current
+            if (!drag) return
+            const { a, z, selected } = selectionOf(drag)
+            end()
+            const { start: s, onEmptyClick: open } = latest.current
+            const checkIn = addDays(s, a)
+            const checkOut = addDays(s, z + 1)
+            if (selected.length === 1) {
+                open(selected[0]!.row.unitId, checkIn, checkOut)
+                return
+            }
+            const free = selected.filter((x) => !x.busy).map((x) => x.row.unitId!)
+            if (free.length === 0) return
+            open(free[0], checkIn, checkOut, free.length > 1 ? free : undefined)
+        }
+        const move = (e: MouseEvent) => {
+            const drag = dragRef.current
+            if (!drag) return
+            drag.currentDay = dayAt(e.clientX, drag)
+            drag.currentRow = rowAt(e.clientX, e.clientY, drag)
+            paintSelection(drag)
+        }
+        const key = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && dragRef.current) end()
+        }
+        window.addEventListener('mouseup', finish)
+        window.addEventListener('mousemove', move)
+        window.addEventListener('keydown', key)
+        return () => {
+            window.removeEventListener('mouseup', finish)
+            window.removeEventListener('mousemove', move)
+            window.removeEventListener('keydown', key)
+        }
+        // Everything it reads is kept current in refs.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+
     const totalWidth = roomColumnWidth + dayCount * dayWidth
+    let drawnIndex = 0
     const rangeLabel = `${days[0].toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} – ${days[days.length - 1].toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
 
     return (
-        <div className="relative" style={{ width: totalWidth }}>
+        <div ref={containerRef} className="relative" style={{ width: totalWidth }}>
             {/* Date header */}
             <div className="sticky top-0 z-30 flex border-b border-border bg-card" style={{ height: HEADER_HEIGHT }}>
                 <div
@@ -263,18 +414,24 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
                             </div>
 
                             {!isCollapsed &&
-                                group.rows.map((row) => (
-                                    <UnitRow
-                                        key={row.key}
-                                        row={row}
-                                        start={start}
-                                        dayCount={dayCount}
-                                        dayWidth={dayWidth}
-                                        roomColumnWidth={roomColumnWidth}
-                                        onBookingClick={onBookingClick}
-                                        onEmptyClick={onEmptyClick}
-                                    />
-                                ))}
+                                group.rows.map((row) => {
+                                    const rowIndex = drawnIndex++
+                                    return (
+                                        <UnitRow
+                                            key={row.key}
+                                            row={row}
+                                            rowIndex={rowIndex}
+                                            start={start}
+                                            dayCount={dayCount}
+                                            dayWidth={dayWidth}
+                                            roomColumnWidth={roomColumnWidth}
+                                            onBookingClick={onBookingClick}
+                                            onDragStart={startDrag}
+                                            isDragging={() => dragRef.current !== null}
+                                            markerRef={(el) => registerMarker(rowIndex, el)}
+                                        />
+                                    )
+                                })}
                         </div>
                     )
                 })}
@@ -285,21 +442,23 @@ function StayOverviewGrid({ units, bookings, startDate, dayCount, dayWidth, room
 
 type UnitRowProps = {
     row: Row
+    rowIndex: number
     start: Date
     dayCount: number
     dayWidth: number
     roomColumnWidth: number
     onBookingClick: Props['onBookingClick']
-    onEmptyClick: Props['onEmptyClick']
+    onDragStart: (rowIndex: number, day: number) => void
+    isDragging: () => boolean
+    markerRef: (el: HTMLDivElement | null) => void
 }
 
-function UnitRow({ row, start, dayCount, dayWidth, roomColumnWidth, onBookingClick, onEmptyClick }: UnitRowProps) {
-    // One hover marker per row, moved directly via the DOM so hovering
-    // doesn't re-render the whole grid.
-    const hoverRef = useRef<HTMLDivElement>(null)
+function UnitRow({ row, rowIndex, start, dayCount, dayWidth, roomColumnWidth, onBookingClick, onDragStart, isDragging, markerRef }: UnitRowProps) {
+    // One marker per row, moved directly via the DOM so hovering doesn't
+    // re-render the whole grid. It shows the hovered day here; while a drag
+    // is on, the grid paints it instead (see paintSelection).
+    const hoverRef = useRef<HTMLDivElement | null>(null)
     const trackRef = useRef<HTMLDivElement>(null)
-    // Drag-to-select: the day the mouse went down on and the day it's over now.
-    const dragRef = useRef<{ anchor: number; current: number } | null>(null)
     const canCreate = !row.inactive
 
     const dayAt = (clientX: number) => {
@@ -307,44 +466,18 @@ function UnitRow({ row, start, dayCount, dayWidth, roomColumnWidth, onBookingCli
         return Math.min(dayCount - 1, Math.max(0, Math.floor((clientX - rect.left) / dayWidth)))
     }
 
-    // The same marker shows the hovered day, or the selected range while dragging.
-    const paintMarker = (from: number, to: number) => {
+    const paintHover = (day: number) => {
         const el = hoverRef.current
         if (!el) return
-        const a = Math.min(from, to)
-        const z = Math.max(from, to)
+        el.dataset.busy = 'false'
         el.style.opacity = '1'
-        el.style.transform = `translateX(${a * dayWidth}px)`
-        el.style.width = `${(z - a + 1) * dayWidth}px`
-        el.textContent = z > a ? `${z - a + 1} nights` : '+'
+        el.style.transform = `translateX(${day * dayWidth}px)`
+        el.style.width = `${dayWidth}px`
+        el.textContent = '+'
     }
 
-    useEffect(() => {
-        const finish = () => {
-            const drag = dragRef.current
-            if (!drag) return
-            dragRef.current = null
-            document.body.style.userSelect = ''
-            const a = Math.min(drag.anchor, drag.current)
-            const z = Math.max(drag.anchor, drag.current)
-            if (hoverRef.current) hoverRef.current.style.opacity = '0'
-            onEmptyClick(row.unitId, addDays(start, a), addDays(start, z + 1))
-        }
-        const move = (e: MouseEvent) => {
-            if (!dragRef.current || !trackRef.current) return
-            dragRef.current.current = dayAt(e.clientX)
-            paintMarker(dragRef.current.anchor, dragRef.current.current)
-        }
-        window.addEventListener('mouseup', finish)
-        window.addEventListener('mousemove', move)
-        return () => {
-            window.removeEventListener('mouseup', finish)
-            window.removeEventListener('mousemove', move)
-        }
-    })
-
     return (
-        <div className="group/row flex border-b border-border/70" style={{ height: ROW_HEIGHT }}>
+        <div className="group/row flex border-b border-border/70" style={{ height: ROW_HEIGHT }} data-row-index={rowIndex}>
             <div
                 className="sticky left-0 z-20 flex items-center gap-2 border-r border-border bg-card px-2 text-sm font-semibold text-foreground group-hover/row:bg-muted sm:px-3"
                 style={{ width: roomColumnWidth, minWidth: roomColumnWidth }}
@@ -359,28 +492,25 @@ function UnitRow({ row, start, dayCount, dayWidth, roomColumnWidth, onBookingCli
                 onMouseDown={(e) => {
                     if (e.button !== 0 || !canCreate || (e.target as HTMLElement).closest('[data-booking]')) return
                     e.preventDefault()
-                    const day = dayAt(e.clientX)
-                    dragRef.current = { anchor: day, current: day }
-                    document.body.style.userSelect = 'none'
-                    paintMarker(day, day)
+                    onDragStart(rowIndex, dayAt(e.clientX))
                 }}
                 onMouseMove={(e) => {
-                    if (!canCreate || !hoverRef.current || dragRef.current) return
+                    if (!canCreate || !hoverRef.current || isDragging()) return
                     if ((e.target as HTMLElement).closest('[data-booking]')) {
                         hoverRef.current.style.opacity = '0'
                         return
                     }
-                    const day = dayAt(e.clientX)
-                    paintMarker(day, day)
+                    paintHover(dayAt(e.clientX))
                 }}
                 onMouseLeave={() => {
-                    if (hoverRef.current && !dragRef.current) hoverRef.current.style.opacity = '0'
+                    if (hoverRef.current && !isDragging()) hoverRef.current.style.opacity = '0'
                 }}
             >
                 {canCreate && (
                     <div
-                        ref={hoverRef}
-                        className="pointer-events-none absolute inset-y-2 left-0 z-[5] flex items-center justify-center rounded-md border-2 border-dashed border-gold bg-gold-soft text-xs font-semibold text-gold opacity-0 transition-opacity"
+                        ref={(el) => { hoverRef.current = el; markerRef(el) }}
+                        data-busy="false"
+                        className="pointer-events-none absolute inset-y-2 left-0 z-[5] flex items-center justify-center overflow-hidden whitespace-nowrap rounded-md border-2 border-dashed border-gold bg-gold-soft text-xs font-semibold text-gold opacity-0 transition-opacity data-[busy=true]:border-red-400 data-[busy=true]:bg-red-50 data-[busy=true]:text-red-600 dark:data-[busy=true]:bg-red-500/15 dark:data-[busy=true]:text-red-300"
                         style={{ width: dayWidth }}
                         aria-hidden
                     >

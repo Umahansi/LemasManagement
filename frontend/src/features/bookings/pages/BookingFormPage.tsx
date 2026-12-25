@@ -82,7 +82,9 @@ export type BookingFormProps = {
     variant?: 'page' | 'modal';
     propertyId?: string;
     bookingId?: string;
-    prefill?: { checkIn?: string; checkOut?: string; unitId?: string };
+    // unitIds (two or more) opens the form in multi-room mode with those rooms
+    // ticked - the calendar sends it when a drag spans several rooms.
+    prefill?: { checkIn?: string; checkOut?: string; unitId?: string; unitIds?: string[] };
     onClose?: () => void;
     // A booking was created, updated or deleted - e.g. the calendar refreshes.
     onChanged?: () => void;
@@ -102,6 +104,9 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
         checkOut: prefill?.checkOut ?? searchParams.get('checkOut') ?? '',
     }));
     const prefillUnitIdRef = useRef<string | null>(prefill?.unitId ?? searchParams.get('unitId'));
+    const prefillUnitIdsRef = useRef<string[] | null>(
+        prefill?.unitIds && prefill.unitIds.length > 1 ? prefill.unitIds : null
+    );
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     const [units, setUnits] = useState<Unit[]>([]);
     const [unitsLoading, setUnitsLoading] = useState(false);
@@ -346,6 +351,25 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
         prefillUnitIdRef.current = null;
         setForm((prev) => ({ ...prev, unitId }));
     }, [units, isEditMode]);
+
+    // Several rooms dragged on the calendar: start in multi-room mode with
+    // each of them ticked at its own default price. Waits for the property
+    // too, since that is the fallback price for a unit without one.
+    useEffect(() => {
+        const wanted = prefillUnitIdsRef.current;
+        if (!wanted || isEditMode || loading || activeUnits.length === 0) return;
+        prefillUnitIdsRef.current = null;
+        const prices: Record<string, string> = {};
+        for (const unit of activeUnits) {
+            if (!wanted.includes(unit._id)) continue;
+            const defaultPrice = unit.pricePerNight ?? selectedProperty?.price;
+            prices[unit._id] = defaultPrice !== undefined ? String(defaultPrice) : '';
+        }
+        if (Object.keys(prices).length < 2) return;
+        setIsMultiUnit(true);
+        setSelectedUnitPrices(prices);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeUnits, isEditMode, loading]);
 
     const selectedProperty = useMemo(
         () => properties.find((p) => p._id === form.propertyId),
