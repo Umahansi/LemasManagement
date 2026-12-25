@@ -81,6 +81,10 @@ async function dispatch(client: NestizClient, row: any): Promise<void> {
             return;
         }
         case 'booking.create': {
+            // Deleted or cancelled while this waited in the queue: creating it
+            // now would hold a room in Nestiz that nothing in Lemas points at,
+            // so nothing could ever release it.
+            if (row.bookingId && !(await Booking.exists({ _id: row.bookingId, status: { $not: /^cancel/i } }))) return;
             const created = await client.createBooking(payload as any, row.idempotencyKey);
             // Stored immediately, in the same step that created it. Without
             // this the next run would create a second Nestiz booking for the

@@ -8,7 +8,7 @@ import { authenticate, requireStaff } from "../auth/auth"
 import { sendPushToAllUsers, sendPushToPropertyOwners } from "../notifications/pushService"
 import { ownerBookingArrived, ownerBookingCancelled } from "../notifications/ownerNotifications"
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
-import { onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
+import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 import { removeBooking } from "./removeBooking"
 
 const router = Router();
@@ -513,7 +513,8 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         }
 
         const toUpdate = existing.filter((b) => requestedUnitIds.has(String(b.unitId)));
-        const toDeleteIds = existing.filter((b) => !requestedUnitIds.has(String(b.unitId))).map((b) => b._id);
+        const dropped = existing.filter((b) => !requestedUnitIds.has(String(b.unitId)));
+        const toDeleteIds = dropped.map((b) => b._id);
         const toCreateUnits = units.filter((u: any) => !existing.some((b) => String(b.unitId) === String(u.unitId)));
 
         const session = await mongoose.startSession();
@@ -573,6 +574,13 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
             });
         } finally {
             await session.endSession();
+        }
+
+        // Read before the delete: once the row is gone so is its
+        // nestizBookingId, and Nestiz would keep that room sold on every
+        // platform with nothing left to release it by.
+        for (const gone of dropped) {
+            if (gone.nestizBookingId) await onBookingCancelled(gone as never);
         }
 
         const finalBookings = await Booking.find({ groupId });

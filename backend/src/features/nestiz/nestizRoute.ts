@@ -11,6 +11,8 @@ import {
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
+import type { NestizBookingPayload } from './nestizInbound';
+import Booking from '../bookings/Booking';
 import {
     effectiveRateUSD, occupancyLadder, resolveRateCalendar, validateOverride,
 } from './nestizRateCalendar';
@@ -212,6 +214,80 @@ router.post('/properties/:id/reconcile-units', async (req: Request, res: Respons
         const changes = await reconcileUnitCounts(String(req.params.id));
         const outbox = changes.length ? await runNestizOutbox(nestizClientFromEnv()) : undefined;
         res.json({ changes, ...(outbox ? { outbox } : {}) });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
+ * /api/nestiz/properties/{id}/release-orphans:
+ *  post:
+ *    summary: Find future bookings Lemas pushed to Nestiz that no active Lemas booking points to any more, and cancel them. Dry run unless the body has apply true.
+ *    description: An orphan holds a room sold on every platform with nothing in Lemas to release it. Only direct bookings (ones Lemas created) are considered - a platform's own reservation is never touched. A Nestiz booking whose reference is a live Lemas booking that merely lost its id is reported as unlinked, not cancelled.
+ */
+router.post('/properties/:id/release-orphans', async (req: Request, res: Response) => {
+    try {
+        const id = String(req.params.id);
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            res.status(404).json({ message: 'Property not found' });
+            return;
+        }
+        const property = await Property.findById(id).select('title nestizPropertyId').lean<{ title?: string; nestizPropertyId?: string } | null>();
+        if (!property?.nestizPropertyId) {
+            res.status(400).json({ message: 'This property has no Nestiz property yet' });
+            return;
+        }
+        const apply = req.body?.apply === true;
+        const client = nestizClientFromEnv();
+        const today = isoDay(todayInColombo());
+
+        const live = await Booking.find({ propertyId: id, status: { $not: /^cancel/i } })
+            .select('_id nestizBookingId nestizBookingIds')
+            .lean<{ _id: unknown; nestizBookingId?: string; nestizBookingIds?: string[] }[]>();
+        const liveIds = new Set(live.map((b) => String(b._id)));
+        const heldIds = new Set<string>();
+        for (const b of live) {
+            if (b.nestizBookingId) heldIds.add(b.nestizBookingId);
+            for (const x of b.nestizBookingIds ?? []) heldIds.add(x);
+        }
+
+        type Found = { nestizBookingId: string; listingId?: string; guest?: string | null; arrival?: string; departure?: string; reference?: string | null };
+        const orphans: Found[] = [];
+        const unlinked: Found[] = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 50; page++) {
+            const response = await client.listBookings({ property_id: property.nestizPropertyId, status: 'confirmed', limit: 100, cursor });
+            for (const row of (response?.data ?? []) as unknown as NestizBookingPayload[]) {
+                if (row.platform !== 'direct' || row.status === 'cancelled') continue;
+                if (!row.departure || String(row.departure).slice(0, 10) <= today) continue;
+                if (heldIds.has(row.id)) continue;
+                const found: Found = {
+                    nestizBookingId: row.id,
+                    ...(row.listing_id ? { listingId: row.listing_id } : {}),
+                    guest: row.guest?.name ?? row.guest_name ?? null,
+                    ...(row.arrival ? { arrival: row.arrival } : {}),
+                    departure: row.departure,
+                    reference: row.ota_reservation_code ?? null,
+                };
+                if (row.ota_reservation_code && liveIds.has(String(row.ota_reservation_code))) unlinked.push(found);
+                else orphans.push(found);
+            }
+            if (!response?.has_more || !response.next_cursor) break;
+            cursor = response.next_cursor;
+        }
+
+        const released: { nestizBookingId: string; ok: boolean; error?: string }[] = [];
+        if (apply) {
+            for (const o of orphans) {
+                try {
+                    await client.cancelBooking(o.nestizBookingId);
+                    released.push({ nestizBookingId: o.nestizBookingId, ok: true });
+                } catch (error) {
+                    released.push({ nestizBookingId: o.nestizBookingId, ok: false, error: (error as Error).message });
+                }
+            }
+        }
+
+        res.json({ apply, orphans, unlinked, ...(apply ? { released } : {}) });
     } catch (error) { fail(error, res); }
 });
 
