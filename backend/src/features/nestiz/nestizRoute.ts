@@ -221,7 +221,7 @@ router.post('/properties/:id/reconcile-units', async (req: Request, res: Respons
  * @swagger
  * /api/nestiz/properties/{id}/release-orphans:
  *  post:
- *    summary: Find future bookings Lemas pushed to Nestiz that no active Lemas booking points to any more, and cancel them. Dry run unless the body has apply true.
+ *    summary: Find future bookings Lemas pushed to Nestiz that no active Lemas booking points to any more, and cancel them. Dry run unless the body has apply true; body.ids limits the cancel to those Nestiz booking ids.
  *    description: An orphan holds a room sold on every platform with nothing in Lemas to release it. Only direct bookings (ones Lemas created) are considered - a platform's own reservation is never touched. A Nestiz booking whose reference is a live Lemas booking that merely lost its id is reported as unlinked, not cancelled.
  */
 router.post('/properties/:id/release-orphans', async (req: Request, res: Response) => {
@@ -275,9 +275,12 @@ router.post('/properties/:id/release-orphans', async (req: Request, res: Respons
             cursor = response.next_cursor;
         }
 
+        // Optional allow-list, so an orphan that is still the only thing
+        // holding a real guest's room can be left alone.
+        const only = Array.isArray(req.body?.ids) ? new Set((req.body.ids as unknown[]).map(String)) : undefined;
         const released: { nestizBookingId: string; ok: boolean; error?: string }[] = [];
         if (apply) {
-            for (const o of orphans) {
+            for (const o of orphans.filter((x) => !only || only.has(x.nestizBookingId))) {
                 try {
                     await client.cancelBooking(o.nestizBookingId);
                     released.push({ nestizBookingId: o.nestizBookingId, ok: true });
