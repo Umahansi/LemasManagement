@@ -72,6 +72,35 @@ const readVisibleColumns = (): ToggleableColumnId[] => {
 
 export const SOURCE_OPTIONS = ['All', 'Manual', 'Booking.com', 'Airbnb', 'Expedia', 'Agoda'] as const
 
+// Filter by a stretch of calendar days, both ends included (YYYY-MM-DD).
+//  - booking: the day the reservation was entered into the system.
+//  - stay:    any night of the stay falls inside it, so a guest leaving on
+//             the first day (no night there) is not counted.
+export type DateFilterKind = 'booking' | 'stay'
+export type DateFilter = { kind: DateFilterKind; from: string; to: string }
+
+/** The local calendar day of an instant, as YYYY-MM-DD. */
+const localDay = (ms: number) => {
+    const d = new Date(ms)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export function matchesDateFilter(
+    b: { checkIn: string; checkOut: string; createdAtMs: number },
+    filter: DateFilter | null
+): boolean {
+    if (!filter) return true
+    if (filter.kind === 'booking') {
+        const day = localDay(b.createdAtMs)
+        return day >= filter.from && day <= filter.to
+    }
+    // Stay dates are stored as calendar-day markers at UTC midnight, so the
+    // date part of the string is the day itself, in any timezone.
+    const checkIn = b.checkIn.slice(0, 10)
+    const checkOut = b.checkOut.slice(0, 10)
+    return checkIn <= filter.to && checkOut > filter.from
+}
+
 const canonical = (value: string | undefined, options: readonly string[]) => {
     if (!value) return value ?? ''
     const match = options.find((o) => o.toLowerCase() === value.toLowerCase())
@@ -88,6 +117,7 @@ export function useBookingsList(propertyId?: string) {
     const [searchTerm, setSearchTermRaw] = useState('')
     const [statusFilter, setStatusFilterRaw] = useState<string>('All')
     const [sourceFilter, setSourceFilterRaw] = useState<string>('All')
+    const [dateFilter, setDateFilterRaw] = useState<DateFilter | null>(null)
     const [itemsPerPage, setItemsPerPageRaw] = useState(10)
     const [requestedPage, setCurrentPage] = useState(1)
     const [loadedFor, setLoadedFor] = useState<string | undefined>(propertyId)
@@ -108,6 +138,7 @@ export function useBookingsList(propertyId?: string) {
     const setSearchTerm = resetting(setSearchTermRaw)
     const setStatusFilter = resetting(setStatusFilterRaw)
     const setSourceFilter = resetting(setSourceFilterRaw)
+    const setDateFilter = resetting(setDateFilterRaw)
     const setItemsPerPage = resetting(setItemsPerPageRaw)
 
     // Switching property: show loading and start from page 1 (adjusting
@@ -171,7 +202,7 @@ export function useBookingsList(propertyId?: string) {
         [bookings]
     )
 
-    // Search + source applied first so the status tab counts reflect them.
+    // Search, source and dates applied first so the status tab counts reflect them.
     const searchedBookings = useMemo(() => {
         const term = searchTerm.trim().toLowerCase()
         return groupedBookings.filter((booking) => {
@@ -182,9 +213,9 @@ export function useBookingsList(propertyId?: string) {
                 propertyName.toLowerCase().includes(term) ||
                 (booking.guestPhone ?? '').toLowerCase().includes(term)
             const matchesSource = sourceFilter === 'All' || booking.source === sourceFilter
-            return matchesSearch && matchesSource
+            return matchesSearch && matchesSource && matchesDateFilter(booking, dateFilter)
         })
-    }, [groupedBookings, propertyMap, searchTerm, sourceFilter])
+    }, [groupedBookings, propertyMap, searchTerm, sourceFilter, dateFilter])
 
     const statusCounts = useMemo(() => {
         const counts: Record<string, number> = { All: searchedBookings.length }
@@ -209,11 +240,12 @@ export function useBookingsList(propertyId?: string) {
         return filteredBookings.slice(startIndex, startIndex + itemsPerPage)
     }, [currentPage, filteredBookings, itemsPerPage])
 
-    const hasActiveFilters = searchTerm.trim() !== '' || statusFilter !== 'All' || sourceFilter !== 'All'
+    const hasActiveFilters = searchTerm.trim() !== '' || statusFilter !== 'All' || sourceFilter !== 'All' || dateFilter !== null
     const clearFilters = () => {
         setSearchTermRaw('')
         setStatusFilterRaw('All')
         setSourceFilterRaw('All')
+        setDateFilterRaw(null)
         setCurrentPage(1)
     }
 
@@ -234,6 +266,8 @@ export function useBookingsList(propertyId?: string) {
         setStatusFilter,
         sourceFilter,
         setSourceFilter,
+        dateFilter,
+        setDateFilter,
         hasActiveFilters,
         clearFilters,
         currentPage,

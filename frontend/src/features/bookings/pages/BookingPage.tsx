@@ -17,7 +17,6 @@ function BookingPage() {
                 state={state}
                 showProperty={!id}
                 reportTitle={id ? `${state.propertyMap[id]?.title ?? 'Property'} - Bookings` : 'All properties - Bookings'}
-                onNewBooking={() => navigate(`${base}/new`)}
             />
             <div className="flex-1 min-h-0 overflow-hidden">
                 <BookingsList
