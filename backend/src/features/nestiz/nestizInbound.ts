@@ -252,6 +252,14 @@ export async function processNestizBooking(
                 message: `our own direct booking ${reference} came back from Nestiz; linked, not recreated`,
             };
         }
+        // Ours, but since deleted in Lemas. Importing it would bring back a
+        // booking staff removed, as a second copy of the stay.
+        if (!cancelled) {
+            return {
+                action: 'needs-review',
+                message: `Nestiz still holds booking ${payload.id} (${payload.arrival} - ${payload.departure}), which was deleted in Lemas; release it with release-orphans`,
+            };
+        }
     }
 
     // --- an already-known booking: update, cancel, or ignore as stale -----

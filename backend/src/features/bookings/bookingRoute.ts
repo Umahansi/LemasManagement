@@ -11,6 +11,7 @@ import { MealPlanError, resolveMealPlan } from "./mealPlan"
 import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 import { ExtraPersonError, resolveExtraPerson } from "./extraPerson"
 import { removeBooking } from "./removeBooking"
+import { isTypedPlatformBooking, REAL_CANCELLATIONS_ONLY } from "./notCancelled"
 
 const router = Router();
 router.use(authenticate, requireStaff);
@@ -60,6 +61,7 @@ router.get('/', async (req: Request, res: Response) => {
         // Cancelled bookings are hidden by default, since DELETE is a soft
         // cancel. The Bookings page asks for them with ?includeCancelled=true.
         if (req.query.includeCancelled !== 'true') filter.status = { $not: /^cancel/i };
+        else Object.assign(filter, REAL_CANCELLATIONS_ONLY);
         const bookings = await Booking.find(filter);
         res.json(bookings);
     } catch (error) {
@@ -951,7 +953,8 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
         // What cancelling involves is decided in removeBooking - see there.
         const removal = await removeBooking(booking);
-        tellTheOwners();
+        // The guest is still booked on the platform, so nobody is told it was cancelled.
+        if (!isTypedPlatformBooking(booking)) tellTheOwners();
 
         res.json({ message: 'Booking cancelled', cancelled: true, nestiz: removal.nestiz });
     } catch (error) {

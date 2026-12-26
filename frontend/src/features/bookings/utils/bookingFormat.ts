@@ -1,3 +1,4 @@
+import { cancelQuestion, isTypedPlatformBooking } from './bookingSource'
 import type { BookingsListState, DisplayBooking } from '../hooks/useBookingsList'
 
 export const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
@@ -79,10 +80,7 @@ export const avatarColor = (key: string) => {
 
 export function confirmAndDelete(booking: DisplayBooking, onDelete: BookingsListState['handleDelete']) {
     const units = booking.groupBookingIds?.length ?? 1
-    const message =
-        units > 1
-            ? `Cancel ${booking.guestName}'s booking? It covers ${units} units - all will be cancelled and leave the calendar. It stays in Bookings, marked Cancelled.`
-            : `Cancel ${booking.guestName}'s booking? It leaves the calendar but stays in Bookings, marked Cancelled.`
+    const message = cancelQuestion(`${booking.guestName}'s booking`, units, isTypedPlatformBooking(booking), booking.source)
     if (!window.confirm(message)) return
     onDelete(booking.groupBookingIds ?? booking._id)
 }

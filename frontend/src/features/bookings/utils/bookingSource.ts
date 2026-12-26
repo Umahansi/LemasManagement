@@ -35,3 +35,21 @@ export function sourceOptionsFor(current: string | null | undefined): string[] {
     if (SOURCES.some((s) => s.toLowerCase() === value.toLowerCase())) return SOURCES;
     return [...SOURCES, value];
 }
+
+const PLATFORM = /^(booking(\.?com)?|airbnb|expedia(\.com)?|agoda(\.com)?)$/i;
+
+/**
+ * A platform reservation staff typed in themselves. Deleting it here only
+ * removes it from Lemas; the guest is still booked on the platform.
+ * Mirrors backend/src/features/bookings/notCancelled.ts.
+ */
+export const isTypedPlatformBooking = (b: { source?: string; createdBy?: string; icalUid?: string }): boolean =>
+    PLATFORM.test((b.source ?? '').trim()) && Boolean(b.createdBy) && !b.icalUid;
+
+/** The question to ask before cancelling, true to what will happen. */
+export function cancelQuestion(what: string, rooms: number, typedPlatform: boolean, source: string): string {
+    const covers = rooms > 1 ? ` It covers ${rooms} rooms, and all of them will be removed.` : '';
+    return typedPlatform
+        ? `Remove ${what} from Lemas?${covers}\n\nThis does NOT cancel it on ${source}. If the guest is still coming, keep it here: removing it can put the room back on sale.`
+        : `Cancel ${what}?${covers} It leaves the calendar but stays in Bookings, marked Cancelled.`;
+}

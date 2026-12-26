@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { AlertTriangle, BedDouble, Check, Minus, Plus, Trash2, X } from 'lucide-react';
-import { canonicalSource, sourceOptionsFor } from '../utils/bookingSource';
+import { cancelQuestion, canonicalSource, isTypedPlatformBooking, sourceOptionsFor } from '../utils/bookingSource';
 import {
     createBooking,
     createGroupBooking,
@@ -160,6 +160,8 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
     const [lines, setLines] = useState<RoomLine[]>([]);
     // The saved booking has a meal plan, so changing it to RO has to be saved too.
     const [savedWithMealPlan, setSavedWithMealPlan] = useState(false);
+    // Where the booking came from, as last saved.
+    const [saved, setSaved] = useState<{ source: string; createdBy?: string; icalUid?: string }>({ source: '' });
     // Rooms taken on one set of dates; `key` says which dates it is for.
     const [availability, setAvailability] = useState<{ key: string; ids: Set<string>; failed: boolean } | null>(null);
     // Set when the booking is one of several rooms reserved together: saving
@@ -222,6 +224,7 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
                     fnbSale: inputText(booking.fnbSale),
                     notes: booking.notes || '',
                 });
+                setSaved({ source: canonicalSource(booking.source), createdBy: booking.createdBy, icalUid: booking.icalUid });
                 setUnits(propertyUnits);
                 setLines(linesFromSaved(rooms, propertyUnits, nightsBetween(checkIn, checkOut)));
                 setSavedWithMealPlan(rooms.some((r) => r.mealType));
@@ -492,6 +495,7 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
             }
 
             setSavedWithMealPlan(sendMealPlan);
+            setSaved((prev) => ({ ...prev, source: form.source, createdBy: prev.createdBy ?? (isEditMode ? undefined : 'staff') }));
             setDirty(false);
             setMessage({
                 type: 'success',
@@ -535,9 +539,7 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
     const handleDelete = async () => {
         if (!bookingId) return;
         const isGroup = editingGroupId && editingGroupBookingIds.length > 1;
-        const confirmMessage = isGroup
-            ? `Cancel this booking? It covers ${editingGroupBookingIds.length} rooms, all will be cancelled and leave the calendar. It stays in Bookings, marked Cancelled.`
-            : 'Cancel this booking? It leaves the calendar but stays in Bookings, marked Cancelled.';
+        const confirmMessage = cancelQuestion('this booking', editingGroupBookingIds.length, isTypedPlatformBooking(saved), saved.source);
         if (!window.confirm(confirmMessage)) return;
 
         setDeleting(true);
