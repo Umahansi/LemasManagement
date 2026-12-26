@@ -12,7 +12,8 @@ import Property from '../properties/property';
 import Unit from '../properties/Unit';
 import NestizRoomType from './NestizRoomType';
 import NestizOutbox from './NestizOutbox';
-import { backfillProperty, planOutbound, queueBookingUpdate } from './nestizOutbound';
+import { backfillProperty, planOutbound, queueBookingUpdate, roomTypeMoveBlockedReason } from './nestizOutbound';
+import { dispatch } from './nestizOutboxWorker';
 
 dotenv.config();
 
@@ -188,6 +189,89 @@ try {
     await queueBookingUpdate(await Booking.findById(never._id).lean() as any, 'test');
     check('an unsent booking is queued as a create',
         (await NestizOutbox.find({ propertyId }).lean<any[]>()).map((q) => q.kind), ['booking.create']);
+
+    console.log('\n--- OTA reservations typed into Lemas are ours to move ---');
+    // Source says Agoda, but Lemas pushed it up itself: Nestiz holds it as a
+    // direct booking of ours. Skipping it by source is what left S.K Kim's
+    // Double closed and his Twin on sale on 26 Dec 2026.
+    await NestizOutbox.deleteMany({ propertyId });
+    const typedIn = await Booking.create(booking({
+        checkIn: day('2027-06-01'), checkOut: day('2027-06-03'), source: 'Agoda',
+        nestizBookingId: 'bkg-typed-in', nestizBookingIds: ['bkg-typed-in'], nestizListingId: listingRoom, nestizRevision: 1,
+    }) as any);
+    const typedPlan = await planOutbound(await Booking.findById(typedIn._id).lean() as any, 'test');
+    check('a hand-entered Agoda booking we pushed is still sent', typedPlan.send, true);
+    if (typedPlan.send) check('as an update', typedPlan.operation, 'update');
+    await Booking.updateOne({ _id: typedIn._id }, { $set: { unitId: villaUnit._id } });
+    await queueBookingUpdate(await Booking.findById(typedIn._id).lean() as any, 'test');
+    const typedQueue = await NestizOutbox.find({ propertyId }).sort({ createdAt: 1 }).lean<any[]>();
+    check('moving it to another room type queues a cancel then a create',
+        typedQueue.map((q) => q.kind), ['booking.cancel', 'booking.create']);
+    check('cancelling the old hold', typedQueue[0]?.payload.nestizBookingId, 'bkg-typed-in');
+    check('creating on the new room type', typedQueue[1]?.payload.listing_id, listingVilla);
+
+    // Ours only by the echoed reference (pushed before listings were recorded).
+    const echoedId = new mongoose.Types.ObjectId();
+    const echoedPlan = await planOutbound(booking({
+        _id: echoedId, source: 'booking.com', nestizBookingId: 'bkg-echoed', otaReservationCode: String(echoedId),
+    }) as any, 'test');
+    check('our reference coming back also marks it ours', echoedPlan.send, true);
+    await NestizOutbox.deleteMany({ propertyId });
+    const echoedRow = await Booking.create(booking({
+        _id: echoedId, checkIn: day('2027-06-05'), checkOut: day('2027-06-07'), source: 'booking.com',
+        nestizBookingId: 'bkg-echoed', otaReservationCode: String(echoedId),
+    }) as any);
+    await queueBookingUpdate(await Booking.findById(echoedRow._id).lean() as any, 'test');
+    check('with no listing on record it is recreated once, so the listing gets stored',
+        (await NestizOutbox.find({ propertyId }).sort({ createdAt: 1 }).lean<any[]>()).map((q) => q.kind),
+        ['booking.cancel', 'booking.create']);
+
+    // Someone else's record in Nestiz is never cancelled on a guess.
+    await NestizOutbox.deleteMany({ propertyId });
+    const foreign = await Booking.create(booking({
+        checkIn: day('2027-06-09'), checkOut: day('2027-06-11'), source: 'Manual', nestizBookingId: 'bkg-foreign',
+    }) as any);
+    await queueBookingUpdate(await Booking.findById(foreign._id).lean() as any, 'test');
+    check('a record we did not create, with no listing, is still only patched',
+        (await NestizOutbox.find({ propertyId }).lean<any[]>()).map((q) => q.kind), ['booking.update']);
+
+    console.log('\n--- real platform reservations cannot change room type ---');
+    const platformRes = await Booking.create(booking({
+        checkIn: day('2027-06-13'), checkOut: day('2027-06-15'), source: 'booking.com',
+        nestizBookingId: 'bkg-platform', otaReservationCode: '5381693836',
+    }) as any);
+    const blocked = await roomTypeMoveBlockedReason(platformRes._id, villaUnit._id);
+    check('moving it to another room type is refused', typeof blocked, 'string');
+    check('and the reason names both room types', /Deluxe Room/.test(blocked ?? '') && /Deluxe Villa/.test(blocked ?? ''), true);
+    check('moving it within its room type is allowed', await roomTypeMoveBlockedReason(platformRes._id, otherRoom._id), null);
+    check('leaving it where it is is allowed', await roomTypeMoveBlockedReason(platformRes._id, roomUnit._id), null);
+    check('a booking we pushed may change room type', await roomTypeMoveBlockedReason(typedIn._id, roomUnit._id), null);
+    check('a booking never sent to Nestiz may change room type', await roomTypeMoveBlockedReason(never._id, villaUnit._id), null);
+
+    console.log('\n--- cancelling a hold lets go of its id ---');
+    // Left behind, the old id kept the replacement's create from being stored
+    // as the booking's id, and Nestiz's notice that the old hold was cancelled
+    // then matched - and cancelled - the guest's booking.
+    const fakeClient = { cancelBooking: async () => ({}), createBooking: async () => ({ id: 'bkg-replacement', revision: 1 }) } as any;
+    const swapping = await Booking.create(booking({
+        checkIn: day('2027-06-17'), checkOut: day('2027-06-19'),
+        nestizBookingId: 'bkg-old-hold', nestizBookingIds: ['bkg-old-hold'], nestizListingId: listingRoom,
+    }) as any);
+    await dispatch(fakeClient, { kind: 'booking.cancel', bookingId: swapping._id, payload: { nestizBookingId: 'bkg-old-hold' } });
+    const afterCancel = await Booking.findById(swapping._id).lean<any>();
+    check('the cancelled id is gone from both fields', [afterCancel.nestizBookingId ?? null, afterCancel.nestizBookingIds], [null, []]);
+    await dispatch(fakeClient, { kind: 'booking.create', bookingId: swapping._id, payload: { listing_id: listingVilla } });
+    const afterCreate = await Booking.findById(swapping._id).lean<any>();
+    check('the replacement becomes the booking\'s id', afterCreate.nestizBookingId, 'bkg-replacement');
+    check('on the new listing', afterCreate.nestizListingId, listingVilla);
+    // A split stay keeps pointing at a live piece.
+    const split = await Booking.create(booking({
+        checkIn: day('2027-06-21'), checkOut: day('2027-06-23'),
+        nestizBookingId: 'bkg-piece-1', nestizBookingIds: ['bkg-piece-1', 'bkg-piece-2'], nestizListingId: listingRoom,
+    }) as any);
+    await dispatch(fakeClient, { kind: 'booking.cancel', bookingId: split._id, payload: { nestizBookingId: 'bkg-piece-1' } });
+    check('cancelling the first piece of a split points at the next',
+        (await Booking.findById(split._id).lean<any>()).nestizBookingId, 'bkg-piece-2');
 
     console.log('\n--- backfill ---');
     await NestizOutbox.deleteMany({ propertyId });

@@ -21,7 +21,8 @@
 //     turning up to no room; a flagged overbooking is a problem someone can
 //     actually solve.
 //
-//  4. Never push back. Nothing here writes to the outbox. A booking that came
+//  4. Never push back. Nothing here writes to the outbox (it is only read, to
+//     tell a cancellation Lemas sent from one made elsewhere). A booking that came
 //     from Nestiz must not be sent to Nestiz, or the two sides would bounce
 //     the same stay between them forever.
 
@@ -33,6 +34,8 @@ import { isUnitAvailable } from '../properties/availability';
 import { roomTypeSlug } from '../properties/directIcalExport';
 import { notifySyncChanges } from '../channels/syncNotifications';
 import NestizRoomType from './NestizRoomType';
+import NestizOutbox from './NestizOutbox';
+import { weOwnTheNestizBooking } from './nestizOutbound';
 import type { NestizMode } from './nestizClient';
 
 /** Nestiz `platform` -> Lemas `source`. */
@@ -237,15 +240,32 @@ export async function processNestizBooking(
     // the one it came from.
     if (!known && platform === 'direct' && reference && mongoose.Types.ObjectId.isValid(reference)) {
         const ours = await Booking.findById(reference);
+        if (ours && cancelled) {
+            // A hold of ours that Lemas no longer points at, now cancelled:
+            // the old half of a room-type move, or the release of a booking
+            // already cancelled here. Linking it back would put a dead id on
+            // the booking, and copying the cancellation would cancel a guest
+            // who has simply moved room.
+            return {
+                action: 'echo-ignored',
+                bookingId: String(ours._id),
+                message: `a cancelled hold ${payload.id} of our booking ${reference} came back; ignored`,
+            };
+        }
         if (ours) {
             await Booking.updateOne({ _id: ours._id }, {
                 $set: {
-                    nestizBookingId: payload.id,
                     nestizRevision: revision,
                     ...(reference ? { otaReservationCode: reference } : {}),
-                    ...(cancelled ? { status: 'Cancelled', cancelledAt: new Date() } : {}),
                 },
             });
+            // Only fills an empty slot. The outbox stores the id itself when
+            // the create returns; this echo can arrive first, or after a
+            // newer hold already took the slot, and must not overwrite it.
+            await Booking.updateOne(
+                { _id: ours._id, $or: [{ nestizBookingId: null }, { nestizBookingId: { $exists: false } }] },
+                { $set: { nestizBookingId: payload.id } }
+            );
             return {
                 action: 'echo-ignored',
                 bookingId: String(ours._id),
@@ -262,6 +282,40 @@ export async function processNestizBooking(
                 action: 'stale-ignored',
                 bookingId: String(known._id),
                 message: `revision ${revision} is not newer than the stored ${storedRevision}`,
+            };
+        }
+
+        if (cancelled && platform === 'direct' && weOwnTheNestizBooking(known as never)) {
+            // One of OUR holds was cancelled, and this booking still points at
+            // it. A Lemas booking is never cancelled from here: Lemas is where
+            // its guest lives, and the hold is only how the room stays closed.
+            // Usually Lemas cancelled the hold itself (a room-type move whose
+            // notice beat the outbox's own bookkeeping) and there is nothing
+            // to do but let go of the id. If not, someone cancelled it in
+            // Nestiz, the room is on sale again while the guest is still
+            // coming, and staff have to know.
+            const ourOwnCancel = await NestizOutbox.exists({
+                kind: 'booking.cancel', 'payload.nestizBookingId': payload.id,
+            });
+            const remaining = (known.nestizBookingIds ?? []).filter((x: string) => x !== payload.id);
+            await Booking.updateOne({ _id: known._id }, {
+                $pull: { nestizBookingIds: payload.id },
+                ...(remaining[0] ? { $set: { nestizBookingId: remaining[0] } } : { $unset: { nestizBookingId: '' } }),
+            });
+            if (!ourOwnCancel && !/^cancel/i.test(String(known.status ?? ''))) {
+                await Booking.updateOne({ _id: known._id }, {
+                    $set: {
+                        needsAttention: true,
+                        attentionReason: 'Its hold in the channel manager was cancelled outside Lemas - this room may be on sale again. Save the booking to send it again.',
+                    },
+                });
+            }
+            return {
+                action: 'echo-ignored',
+                bookingId: String(known._id),
+                message: ourOwnCancel
+                    ? `our own cancelled hold ${payload.id}; unlinked`
+                    : `our hold ${payload.id} was cancelled outside Lemas; unlinked and flagged`,
             };
         }
 

@@ -50,7 +50,7 @@ function nextAttemptAt(attempts: number, error: NestizError | undefined, now: Da
  * Sends one row. Split out from the loop so a single push can be driven
  * directly from a test or a route without a worker tick.
  */
-async function dispatch(client: NestizClient, row: any): Promise<void> {
+export async function dispatch(client: NestizClient, row: any): Promise<void> {
     const payload = row.payload ?? {};
     switch (row.kind) {
         case 'calendar.put': {
@@ -124,9 +124,24 @@ async function dispatch(client: NestizClient, row: any): Promise<void> {
             // stale id would be cancelled again on the next change, and for a
             // split it would hide which pieces are still live.
             if (row.bookingId) {
-                await Booking.updateOne({ _id: row.bookingId }, {
-                    $pull: { nestizBookingIds: payload.nestizBookingId },
-                });
+                const after = await Booking.findOneAndUpdate(
+                    { _id: row.bookingId },
+                    { $pull: { nestizBookingIds: payload.nestizBookingId } },
+                    { returnDocument: 'after' }
+                ).lean<{ nestizBookingId?: string; nestizBookingIds?: string[] } | null>();
+                // The single-id field has to let go too. Left pointing at the
+                // cancelled hold, it made the replacement's create keep the
+                // old id (it only fills an empty field), every later change
+                // patch a booking Nestiz had cancelled, and Nestiz's own
+                // "cancelled" notice for that hold match the guest's booking
+                // and cancel it in Lemas.
+                if (after && after.nestizBookingId === payload.nestizBookingId) {
+                    const next = after.nestizBookingIds?.[0];
+                    await Booking.updateOne(
+                        { _id: row.bookingId, nestizBookingId: payload.nestizBookingId },
+                        next ? { $set: { nestizBookingId: next } } : { $unset: { nestizBookingId: '' } }
+                    );
+                }
             }
             return;
         }
