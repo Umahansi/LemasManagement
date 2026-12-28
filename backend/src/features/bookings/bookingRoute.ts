@@ -10,6 +10,7 @@ import { ownerBookingArrived, ownerBookingCancelled } from "../notifications/own
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
 import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 import { ExtraPersonError, resolveExtraPerson } from "./extraPerson"
+import { roomTypeMoveBlockedReason } from "../nestiz/nestizOutbound"
 import { removeBooking } from "./removeBooking"
 import { liveRooms } from "./sameReservation"
 import { isTypedPlatformBooking, REAL_CANCELLATIONS_ONLY } from "./notCancelled"
@@ -39,8 +40,16 @@ const isCancelled = (status: unknown) => /^cancel/i.test(String(status ?? ''));
 // Cancelling releases the nights in Nestiz for good. Bringing the same row back
 // would leave the room on sale there, and Nestiz's own cancel message (matched
 // by our booking id) could cancel it again - so it has to be a new booking.
-const cannotRestore = (existing: { status?: string | null; nestizBookingId?: string | null }, status: unknown) =>
-    isCancelled(existing.status) && !isCancelled(status) && Boolean(existing.nestizBookingId);
+//
+// nestizListingId counts too: the outbox clears nestizBookingId once the
+// release has gone through, but the listing stays as the record that Lemas
+// sent this booking up at all.
+const cannotRestore = (
+    existing: { status?: string | null; nestizBookingId?: string | null; nestizListingId?: string | null },
+    status: unknown
+) =>
+    isCancelled(existing.status) && !isCancelled(status)
+    && Boolean(existing.nestizBookingId || existing.nestizListingId);
 const CANNOT_RESTORE_MESSAGE = 'This booking was already released on the connected platforms, so it can\'t be restored. Please create a new booking instead.';
 
 /**
@@ -789,6 +798,17 @@ router.put('/:id', async (req: Request, res: Response) => {
             advancePayment, advancePaymentDate, fnbSale, notes, source, status,
         } = req.body as any;
 
+        // Before anything is saved: once the booking sits in the new room
+        // there is no way back that Nestiz would notice. A booking being
+        // cancelled holds no room, so where it is filed does not matter.
+        if (!isCancelled(status)) {
+            const blocked = await roomTypeMoveBlockedReason(id, unitId);
+            if (blocked) {
+                res.status(409).json({ message: blocked });
+                return;
+            }
+        }
+
         // A cancelled booking doesn't hold the room, so it can still be edited
         // after someone else has taken those dates.
         if (unitId && !isCancelled(status)) {
@@ -799,7 +819,7 @@ router.put('/:id', async (req: Request, res: Response) => {
             }
         }
 
-        const current = await Booking.findById(id).select('status nestizBookingId').lean();
+        const current = await Booking.findById(id).select('status nestizBookingId nestizListingId').lean();
         if (current && cannotRestore(current, status)) {
             res.status(409).json({ message: CANNOT_RESTORE_MESSAGE });
             return;

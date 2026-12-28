@@ -158,9 +158,15 @@ export async function planOutbound(
     // --- did this booking come from an OTA through Nestiz? ----------------
     const channel = SOURCE_TO_CHANNEL[String(booking.source ?? '').trim().toLowerCase()];
 
-    if (booking.nestizBookingId && channel) {
+    if (booking.nestizBookingId && channel && !weOwnTheNestizBooking(booking)) {
         // It arrived from a platform. Nestiz owns it and refuses to modify a
         // platform booking anyway.
+        //
+        // Judged by who created the Nestiz record, not by source alone: a
+        // Booking.com or Agoda reservation typed into Lemas by hand is pushed
+        // up as a direct booking of OURS, and skipping it here meant moving
+        // that guest to another room type never reached Nestiz - the old room
+        // stayed closed and the new one stayed on sale (S.K Kim, 26 Dec 2026).
         return { send: false, reason: 'booking originated at an OTA through Nestiz' };
     }
 
@@ -307,8 +313,18 @@ export async function queueBookingUpdate(booking: BookingLike, mode: NestizMode)
     // The listing a Nestiz booking sits on is fixed, so a move to another room
     // TYPE has to be cancel-then-create. A move to a different unit of the
     // SAME type changes nothing Nestiz can see and is not sent at all.
+    //
+    // For a hold WE created, an unknown listing is treated as a move too.
+    // Holds pushed before the listing was recorded (only the echoed reference
+    // marks them ours) would otherwise be patched in place forever and never
+    // follow the guest to a new room type. Recreating once stores the
+    // listing, so it happens once. A record someone else created in Nestiz is
+    // never cancelled on a guess - it keeps being patched as before.
     const previousListing = existing?.nestizListingId as string | undefined;
-    if (previousListing && previousListing !== plan.listingId) {
+    const isMove = previousListing
+        ? previousListing !== plan.listingId
+        : weOwnTheNestizBooking(booking);
+    if (isMove) {
         await enqueueOutbound('booking.cancel', { nestizBookingId: plan.nestizBookingId }, {
             bookingId: booking._id, propertyId: plan.propertyId,
         });
@@ -385,6 +401,42 @@ export async function queueReleaseOf(
 export function weOwnTheNestizBooking(booking: BookingLike & { nestizListingId?: string | null }): boolean {
     if (booking.nestizListingId) return true;
     return Boolean(booking.otaReservationCode) && String(booking.otaReservationCode) === String(booking._id);
+}
+
+/**
+ * Why a booking cannot be moved to `newUnitId`, or null when it can.
+ *
+ * Only one case is refused: a reservation that really came from a platform
+ * through Nestiz, moved to a unit of a DIFFERENT room type. Nestiz keeps such
+ * a reservation on the room type the guest booked and will not let anyone
+ * move it, so after the move Lemas would show the new room taken while every
+ * platform still sells it - and the booked room type would stay closed with
+ * nobody in it. Moving it within its own room type, or moving a booking that
+ * Lemas pushed up itself, is always fine: those sync.
+ */
+export async function roomTypeMoveBlockedReason(
+    bookingId: unknown,
+    newUnitId: unknown
+): Promise<string | null> {
+    if (!newUnitId || !bookingId) return null;
+    const booking = await Booking.findById(bookingId)
+        .select('unitId source status nestizBookingId nestizListingId otaReservationCode')
+        .lean<(BookingLike & { _id: Types.ObjectId }) | null>();
+    if (!booking?.nestizBookingId || isCancelled(booking.status)) return null;
+    if (weOwnTheNestizBooking(booking)) return null;
+    if (!booking.unitId || String(booking.unitId) === String(newUnitId)) return null;
+
+    const [from, to] = await Promise.all([
+        Unit.findById(booking.unitId).select('type').lean<{ type?: string } | null>(),
+        Unit.findById(newUnitId).select('type').lean<{ type?: string } | null>(),
+    ]);
+    if (!from || !to) return null;
+    if (roomTypeSlug(from.type) === roomTypeSlug(to.type)) return null;
+
+    const site = String(booking.source ?? '').trim() || 'the booking site';
+    return `This reservation came in from ${site} through the channel manager as a ${from.type}, `
+        + `and it can't be moved to a ${to.type} yet: the ${to.type} would stay on sale on every platform. `
+        + `Pick another ${from.type}, or move a booking that was entered in Lemas instead.`;
 }
 
 /** Queue a cancel. Only meaningful for a booking Nestiz actually holds for us. */

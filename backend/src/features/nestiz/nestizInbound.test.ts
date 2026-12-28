@@ -238,6 +238,62 @@ try {
     check('source not rewritten to an OTA', afterEcho.source, 'Manual');
     check('no second booking', await Booking.countDocuments({ propertyId, checkIn: day('2027-09-01') }), 1);
 
+    console.log('\n  our own holds being cancelled never cancel the guest');
+    // A room-type move cancels the old hold and creates a new one. Nestiz then
+    // reports the old hold cancelled, carrying our id as its reference - which
+    // used to cancel the guest who had merely changed room.
+    const moved = await Booking.create({
+        propertyId, guestName: 'Moved Guest', checkIn: day('2027-09-10'), checkOut: day('2027-09-12'),
+        source: 'Agoda', status: 'Confirmed',
+        nestizBookingId: 'bkg-move-new', nestizBookingIds: ['bkg-move-new'], nestizListingId: listingId, nestizRevision: 1,
+    });
+    const oldHold = await processNestizBooking({
+        id: 'bkg-move-old', platform: 'direct', listing_id: listingId, status: 'cancelled',
+        arrival: '2027-09-10', departure: '2027-09-12', revision: 2, ota_reservation_code: String(moved._id),
+    }, { mode: 'test', quiet: true });
+    check('the old hold cancelling is ignored', oldHold.action, 'echo-ignored');
+    const afterOld = await Booking.findById(moved._id).lean<any>();
+    check('the guest is still confirmed', afterOld.status, 'Confirmed');
+    check('and still points at the new hold', afterOld.nestizBookingId, 'bkg-move-new');
+
+    // The notice can beat the outbox's own bookkeeping, so the booking still
+    // points at the hold Lemas has just cancelled.
+    const racing = await Booking.create({
+        propertyId, guestName: 'Racing Guest', checkIn: day('2027-09-14'), checkOut: day('2027-09-16'),
+        source: 'Booking.com', status: 'Confirmed',
+        nestizBookingId: 'bkg-race', nestizBookingIds: ['bkg-race'], nestizListingId: listingId, nestizRevision: 1,
+    });
+    await NestizOutbox.create({
+        kind: 'booking.cancel', idempotencyKey: `k-${Date.now()}`, payload: { nestizBookingId: 'bkg-race' },
+        bookingId: racing._id, propertyId,
+    });
+    const race = await processNestizBooking({
+        id: 'bkg-race', platform: 'direct', listing_id: listingId, status: 'cancelled',
+        arrival: '2027-09-14', departure: '2027-09-16', revision: 2, ota_reservation_code: String(racing._id),
+    }, { mode: 'test', quiet: true });
+    check('our own cancel is not copied to the booking', race.action, 'echo-ignored');
+    const afterRace = await Booking.findById(racing._id).lean<any>();
+    check('the racing guest is still confirmed', afterRace.status, 'Confirmed');
+    check('the cancelled id is let go', [afterRace.nestizBookingId ?? null, afterRace.nestizBookingIds], [null, []]);
+    check('and nothing is flagged', Boolean(afterRace.needsAttention), false);
+
+    // Nobody in Lemas cancelled this one: the room is back on sale while the
+    // guest is still coming, so staff must hear about it.
+    const elsewhere = await Booking.create({
+        propertyId, guestName: 'Guest Whose Hold Vanished', checkIn: day('2027-09-18'), checkOut: day('2027-09-20'),
+        source: 'Manual', status: 'Confirmed',
+        nestizBookingId: 'bkg-ext', nestizBookingIds: ['bkg-ext'], nestizListingId: listingId, nestizRevision: 1,
+    });
+    await processNestizBooking({
+        id: 'bkg-ext', platform: 'direct', listing_id: listingId, status: 'cancelled',
+        arrival: '2027-09-18', departure: '2027-09-20', revision: 2, ota_reservation_code: String(elsewhere._id),
+    }, { mode: 'test', quiet: true });
+    const afterExt = await Booking.findById(elsewhere._id).lean<any>();
+    check('a hold cancelled elsewhere keeps the guest', afterExt.status, 'Confirmed');
+    check('but flags the booking', Boolean(afterExt.needsAttention), true);
+    check('and unlinks the dead id', afterExt.nestizBookingId ?? null, null);
+    await NestizOutbox.deleteMany({ propertyId });
+
     console.log('\n  overbooking is flagged, never dropped');
     // Both rooms taken for these dates...
     const units = await Unit.find({ propertyId }).lean<any[]>();
