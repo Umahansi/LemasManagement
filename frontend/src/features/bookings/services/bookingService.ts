@@ -52,8 +52,9 @@ const updateBooking = async(id: string, data: any) => {
   return response.data;
 }
 
-const deleteBooking = async(id: string) => {
-  const response = await apiClient.delete(`/bookings/${id}`);
+// platformCancelled: a hand-entered platform booking that was really cancelled on the platform.
+const deleteBooking = async(id: string, platformCancelled = false) => {
+  const response = await apiClient.delete(`/bookings/${id}`, platformCancelled ? { params: { platformCancelled: true } } : undefined);
   return response.data;
 }
 

@@ -973,9 +973,12 @@ router.delete('/:id', async (req: Request, res: Response) => {
         };
 
         // What cancelling involves is decided in removeBooking - see there.
+        const typed = isTypedPlatformBooking(booking);
+        const platformCancelled = typed && req.query.platformCancelled === 'true';
+        if (platformCancelled) booking.platformCancelled = true;
         const removal = await removeBooking(booking);
-        // The guest is still booked on the platform, so nobody is told it was cancelled.
-        if (!isTypedPlatformBooking(booking)) tellTheOwners();
+        // Otherwise the guest is still booked on the platform, so nobody is told it was cancelled.
+        if (!typed || platformCancelled) tellTheOwners();
 
         res.json({ message: 'Booking cancelled', cancelled: true, nestiz: removal.nestiz });
     } catch (error) {

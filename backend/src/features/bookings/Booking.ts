@@ -144,6 +144,10 @@ const booking = new mongoose.Schema({
     // that holds a nestizBookingId loses the only handle for releasing those
     // nights upstream - the room would stay closed on every OTA forever.
     cancelledAt : {type:Date},
+    // Staff said a platform booking they had typed in was really cancelled on
+    // the platform. Without it, such a row is treated as a removed entry and
+    // left out of the cancelled list - see notCancelled.ts.
+    platformCancelled : {type:Boolean},
     // An OTA reservation that arrived when no physical room of its type was
     // free. The booking is saved anyway and flagged here rather than dropped:
     // a dropped booking is a guest turning up to no room, while a flagged

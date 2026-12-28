@@ -46,10 +46,8 @@ const PLATFORM = /^(booking(\.?com)?|airbnb|expedia(\.com)?|agoda(\.com)?)$/i;
 export const isTypedPlatformBooking = (b: { source?: string; createdBy?: string; icalUid?: string }): boolean =>
     PLATFORM.test((b.source ?? '').trim()) && Boolean(b.createdBy) && !b.icalUid;
 
-/** The question to ask before cancelling, true to what will happen. */
-export function cancelQuestion(what: string, rooms: number, typedPlatform: boolean, source: string): string {
+/** The question before cancelling an ordinary booking. Typed platform bookings get a dialog instead, see askRemoval.ts. */
+export function cancelQuestion(what: string, rooms: number): string {
     const covers = rooms > 1 ? ` It covers ${rooms} rooms, and all of them will be removed.` : '';
-    return typedPlatform
-        ? `Remove ${what} from Lemas?${covers}\n\nThis does NOT cancel it on ${source}. If the guest is still coming, keep it here: removing it can put the room back on sale.`
-        : `Cancel ${what}?${covers} It leaves the calendar but stays in Bookings, marked Cancelled.`;
+    return `Cancel ${what}?${covers} It leaves the calendar but stays in Bookings, marked Cancelled.`;
 }

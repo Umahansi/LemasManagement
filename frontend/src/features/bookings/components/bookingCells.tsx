@@ -78,7 +78,7 @@ export function RowActions({ booking, onEdit, onDelete }: { booking: DisplayBook
                 type="button"
                 onClick={(e) => {
                     e.stopPropagation()
-                    confirmAndDelete(booking, onDelete)
+                    void confirmAndDelete(booking, onDelete)
                 }}
                 aria-label={`Cancel booking for ${booking.guestName}`}
                 title="Cancel booking"

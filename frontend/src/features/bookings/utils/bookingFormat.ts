@@ -1,4 +1,4 @@
-import { cancelQuestion, isTypedPlatformBooking } from './bookingSource'
+import { askRemoval } from './askRemoval'
 import type { BookingsListState, DisplayBooking } from '../hooks/useBookingsList'
 
 export const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
@@ -78,9 +78,8 @@ export const avatarColor = (key: string) => {
     return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length]
 }
 
-export function confirmAndDelete(booking: DisplayBooking, onDelete: BookingsListState['handleDelete']) {
+export async function confirmAndDelete(booking: DisplayBooking, onDelete: BookingsListState['handleDelete']) {
     const units = booking.groupBookingIds?.length ?? 1
-    const message = cancelQuestion(`${booking.guestName}'s booking`, units, isTypedPlatformBooking(booking), booking.source)
-    if (!window.confirm(message)) return
-    onDelete(booking.groupBookingIds ?? booking._id)
+    const reason = await askRemoval(`${booking.guestName}'s booking`, units, booking)
+    if (reason) await onDelete(booking.groupBookingIds ?? booking._id, reason)
 }

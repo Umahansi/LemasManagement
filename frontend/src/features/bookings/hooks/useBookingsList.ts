@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GridApi } from 'ag-grid-community'
 import { deleteBooking, getBookings } from '../services/bookingService'
+import type { RemovalReason } from '../utils/askRemoval'
 import { getProperties } from '../../properties/services/propertyService'
 import { groupBookingsForDisplay, type GroupedForDisplay } from '../utils/groupBookings'
 
@@ -167,12 +168,14 @@ export function useBookingsList(propertyId?: string) {
         }
     }, [propertyId])
 
-    const handleDelete = async (bookingId: string | string[]) => {
+    const handleDelete = async (bookingId: string | string[], reason: RemovalReason) => {
         const ids = Array.isArray(bookingId) ? bookingId : [bookingId]
         try {
-            await Promise.all(ids.map((id) => deleteBooking(id)))
-            // Kept on the list as a record of what was cancelled.
-            setBookings((prev) => prev.map((b) => (ids.includes(b._id) ? { ...b, status: 'Cancelled' } : b)))
+            await Promise.all(ids.map((id) => deleteBooking(id, reason === 'platform-cancelled')))
+            // A wrong entry just goes; a cancellation is kept on the list as a record.
+            setBookings((prev) => reason === 'entry-removed'
+                ? prev.filter((b) => !ids.includes(b._id))
+                : prev.map((b) => (ids.includes(b._id) ? { ...b, status: 'Cancelled' } : b)))
         } catch (error) {
             console.error('Error cancelling booking.', error)
         }

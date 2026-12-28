@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { AlertTriangle, BedDouble, Check, Minus, Plus, Trash2, X } from 'lucide-react';
-import { cancelQuestion, canonicalSource, isTypedPlatformBooking, sourceOptionsFor } from '../utils/bookingSource';
+import { canonicalSource, sourceOptionsFor } from '../utils/bookingSource';
+import { askRemoval } from '../utils/askRemoval';
 import {
     createBooking,
     createGroupBooking,
@@ -539,15 +540,16 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
     const handleDelete = async () => {
         if (!bookingId) return;
         const isGroup = editingGroupId && editingGroupBookingIds.length > 1;
-        const confirmMessage = cancelQuestion('this booking', editingGroupBookingIds.length, isTypedPlatformBooking(saved), saved.source);
-        if (!window.confirm(confirmMessage)) return;
+        const reason = await askRemoval('this booking', editingGroupBookingIds.length, saved);
+        if (!reason) return;
+        const platformCancelled = reason === 'platform-cancelled';
 
         setDeleting(true);
         try {
             if (isGroup) {
-                await Promise.all(editingGroupBookingIds.map((bid) => deleteBooking(bid)));
+                await Promise.all(editingGroupBookingIds.map((bid) => deleteBooking(bid, platformCancelled)));
             } else {
-                await deleteBooking(bookingId);
+                await deleteBooking(bookingId, platformCancelled);
             }
             onChanged?.();
             close();

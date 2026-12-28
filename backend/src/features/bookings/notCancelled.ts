@@ -4,7 +4,8 @@
  * listed as cancellations.
  *
  *  - A platform reservation staff typed in, then deleted here. Deleting it in
- *    Lemas doesn't cancel it on Booking.com, Agoda and so on.
+ *    Lemas doesn't cancel it on Booking.com, Agoda and so on. Unless staff said
+ *    it was cancelled there too (platformCancelled): then it is a real one.
  *  - A copy the sync made of a booking that had been deleted in Lemas. Nestiz
  *    sends our own booking id back as its reference, so a reference that looks
  *    like one of our ids but isn't the row's own marks such a copy.
@@ -22,7 +23,7 @@ export const isTypedPlatformBooking = (b: Row): boolean =>
 /** Mongo condition leaving out every row described above. */
 export const REAL_CANCELLATIONS_ONLY = {
     $nor: [
-        { status: CANCELLED, source: PLATFORM, createdBy: { $nin: [null, ''] }, icalUid: { $in: [null, ''] } },
+        { status: CANCELLED, source: PLATFORM, createdBy: { $nin: [null, ''] }, icalUid: { $in: [null, ''] }, platformCancelled: { $ne: true } },
         {
             status: CANCELLED,
             createdBy: { $in: [null, ''] },
