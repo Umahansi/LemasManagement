@@ -16,6 +16,8 @@
     "src/features/properties/components/nestizRateDays.ts",
     "src/features/properties/components/nestizRateDays.test.ts",
     "src/features/bookings/utils/roomLines.ts",
-    "src/features/bookings/utils/roomLines.test.ts"
+    "src/features/bookings/utils/roomLines.test.ts",
+    "src/features/bookings/utils/groupBookings.ts",
+    "src/features/bookings/utils/groupBookings.test.ts"
   ]
 }

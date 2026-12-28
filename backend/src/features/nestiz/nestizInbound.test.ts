@@ -255,15 +255,19 @@ try {
     check('with a reason', typeof o.attentionReason === 'string' && o.attentionReason.length > 0, true);
     check('and no unit', o.unitId ?? null, null);
 
-    console.log('\n  room-type change: old cancelled, new linked');
-    const first = await processNestizBooking(payload({ id: 'bkg-rt-1', arrival: '2027-11-01', departure: '2027-11-03', ota_reservation_code: 'BDC-RT' }), { mode: 'test', quiet: true });
-    const replacement = await processNestizBooking(payload({ id: 'bkg-rt-2', arrival: '2027-11-01', departure: '2027-11-03', ota_reservation_code: 'BDC-RT' }), { mode: 'test', quiet: true });
-    check('the replacement is marked as such', replacement.action, 'replaced');
-    const old = await Booking.findById(first.bookingId).lean<any>();
-    check('the original was cancelled', String(old.status).toLowerCase(), 'cancelled');
-    const neu = await Booking.findById(replacement.bookingId).lean<any>();
-    check('and the new one points back at it', String(neu.replacesBookingId), String(first.bookingId));
-    check('both share the reservation code', [old.otaReservationCode, neu.otaReservationCode], ['BDC-RT', 'BDC-RT']);
+    console.log('\n  two rooms on one platform reservation: both kept, linked as one');
+    const room1 = await processNestizBooking(payload({ id: 'bkg-rt-1', arrival: '2027-11-01', departure: '2027-11-03', ota_reservation_code: 'BDC-RT' }), { mode: 'test', quiet: true });
+    const room2 = await processNestizBooking(payload({ id: 'bkg-rt-2', arrival: '2027-11-01', departure: '2027-11-03', ota_reservation_code: 'BDC-RT' }), { mode: 'test', quiet: true });
+    check('the second room is a new booking', room2.action, 'created');
+    const firstRoom = await Booking.findById(room1.bookingId).lean<any>();
+    const secondRoom = await Booking.findById(room2.bookingId).lean<any>();
+    check('the first room is not cancelled', /^cancel/i.test(String(firstRoom.status)), false);
+    check('they share a group', !!firstRoom.groupId && firstRoom.groupId === secondRoom.groupId, true);
+
+    console.log('\n  room-type change: the old half goes when its own cancellation arrives');
+    await processNestizBooking(payload({ id: 'bkg-rt-1', status: 'cancelled', revision: 2, arrival: '2027-11-01', departure: '2027-11-03', ota_reservation_code: 'BDC-RT' }), { mode: 'test', quiet: true });
+    check('old half cancelled', String((await Booking.findById(room1.bookingId).lean<any>()).status).toLowerCase(), 'cancelled');
+    check('new half kept', /^cancel/i.test(String((await Booking.findById(room2.bookingId).lean<any>()).status)), false);
 
     console.log('\n  gating');
     check('an unknown listing is skipped',

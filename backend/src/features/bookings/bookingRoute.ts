@@ -11,6 +11,7 @@ import { MealPlanError, resolveMealPlan } from "./mealPlan"
 import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 import { ExtraPersonError, resolveExtraPerson } from "./extraPerson"
 import { removeBooking } from "./removeBooking"
+import { liveRooms } from "./sameReservation"
 import { isTypedPlatformBooking, REAL_CANCELLATIONS_ONLY } from "./notCancelled"
 
 const router = Router();
@@ -465,7 +466,7 @@ router.post('/group', async (req: Request, res: Response) => {
 router.get('/group/:groupId', async (req: Request, res: Response) => {
     try {
         const bookings = await Booking.find({ groupId: req.params.groupId as string });
-        res.json(bookings);
+        res.json(liveRooms(bookings));
     } catch (error) {
         res.status(500).json({ message: 'Error fetching group booking' });
     }
@@ -558,7 +559,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
             return;
         }
 
-        const existing = await Booking.find({ groupId });
+        const existing = liveRooms(await Booking.find({ groupId }));
         if (existing.length === 0) {
             res.status(404).json({ message: 'Group booking not found' });
             return;
@@ -668,7 +669,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
             if (gone.nestizBookingId) await onBookingCancelled(gone as never);
         }
 
-        const finalBookings = await Booking.find({ groupId });
+        const finalBookings = liveRooms(await Booking.find({ groupId }));
         for (const booking of finalBookings) {
             await onBookingChanged((booking as any)._id);
         }
