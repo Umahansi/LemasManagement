@@ -34,6 +34,7 @@ import { isUnitAvailable } from '../properties/availability';
 import { roomTypeSlug } from '../properties/directIcalExport';
 import { notifySyncChanges } from '../channels/syncNotifications';
 import NestizRoomType from './NestizRoomType';
+import { linkSameReservation } from '../bookings/sameReservation';
 import NestizOutbox from './NestizOutbox';
 import { weOwnTheNestizBooking } from './nestizOutbound';
 import type { NestizMode } from './nestizClient';
@@ -85,7 +86,7 @@ export type NestizBookingPayload = {
 
 export type InboundAction =
     | 'created' | 'updated' | 'cancelled' | 'merged'
-    | 'echo-ignored' | 'stale-ignored' | 'unmapped' | 'needs-review' | 'replaced';
+    | 'echo-ignored' | 'stale-ignored' | 'unmapped' | 'needs-review';
 
 export type InboundResult = {
     action: InboundAction;
@@ -272,6 +273,14 @@ export async function processNestizBooking(
                 message: `our own direct booking ${reference} came back from Nestiz; linked, not recreated`,
             };
         }
+        // Ours, but since deleted in Lemas. Importing it would bring back a
+        // booking staff removed, as a second copy of the stay.
+        if (!cancelled) {
+            return {
+                action: 'needs-review',
+                message: `Nestiz still holds booking ${payload.id} (${payload.arrival} - ${payload.departure}), which was deleted in Lemas; release it with release-orphans`,
+            };
+        }
     }
 
     // --- an already-known booking: update, cancel, or ignore as stale -----
@@ -392,24 +401,14 @@ export async function processNestizBooking(
         return { action: 'unmapped', message: `booking ${payload.id} has unusable dates (${payload.arrival} - ${payload.departure})` };
     }
 
-    // --- guard 3: a room-type change arrives as a NEW booking id ----------
-    // Nestiz models it as "cancel the old, create a new one on the new room
-    // type". Both halves share one ota_reservation_code, which is the only
-    // thing tying them together.
-    let replaces: string | undefined;
-    if (reference) {
-        const sibling = await Booking.findOne({
-            otaReservationCode: reference,
-            nestizBookingId: { $ne: payload.id, $exists: true },
-            status: { $not: /^cancelled$/i },
-        });
-        if (sibling) {
-            await Booking.updateOne({ _id: sibling._id }, {
-                $set: { status: 'Cancelled', cancelledAt: new Date() },
-            });
-            replaces = String(sibling._id);
-        }
-    }
+    // --- another booking with the same platform code? ---------------------
+    // Either another room of the same reservation, or the new half of a
+    // room-type change. They look identical here, so the first one is never
+    // cancelled on a guess: if it was a room change, Nestiz sends the old
+    // half's own cancellation, which is handled above.
+    const linkRooms = async () => {
+        if (reference && platform !== 'direct') await linkSameReservation(property._id, reference, checkIn, checkOut);
+    };
 
     // --- guard 4: the go-live merge --------------------------------------
     const candidates = await findMergeCandidates(property._id, checkIn, checkOut);
@@ -469,9 +468,9 @@ export async function processNestizBooking(
                 // Do not overwrite a name staff may have corrected by hand
                 // with a generic placeholder.
                 guestName: payload.guest?.name ? String(payload.guest.name).trim() : existing.guestName,
-                ...(replaces ? { attentionReason: `Replaces booking ${replaces} after a room-type change` } : {}),
             },
         });
+        await linkRooms();
         return {
             action: 'merged',
             bookingId: String(existing._id),
@@ -497,8 +496,8 @@ export async function processNestizBooking(
                 attentionReason: `No ${roomType.unitTypeLabel} was free for ${payload.arrival}-${payload.departure} - possible overbooking`,
             }
             : {}),
-        ...(replaces ? { replacesBookingId: replaces } : {}),
     });
+    await linkRooms();
 
     if (!options.quiet) {
         notifySyncChanges({
@@ -506,15 +505,14 @@ export async function processNestizBooking(
             propertyTitle: property.title,
             siteLabel: overbooked ? `${sourceLabel(source)} (NO ROOM FREE)` : sourceLabel(source),
             created: [{ bookingId: created._id, checkIn, checkOut }],
-            cancelled: replaces ? 1 : 0,
+            cancelled: 0,
         });
     }
 
     return {
-        action: replaces ? 'replaced' : 'created',
+        action: 'created',
         bookingId: String(created._id),
         ...(overbooked ? { needsAttention: true } : {}),
-        ...(replaces ? { message: `replaces ${replaces} after a room-type change` } : {}),
     };
 }
 

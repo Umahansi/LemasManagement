@@ -1,5 +1,6 @@
 import { isClientMode } from "../../../shared/clientAccess";
 import apiClient from "../../../shared/services/apiClient";
+import type { RateCard, RateCurrency, RateSet } from "../rateCard";
 
 export type Unit = {
   _id: string;
@@ -9,6 +10,8 @@ export type Unit = {
   status: string;
   capacity?: number;
   pricePerNight?: number;
+  // Standard rates per currency - see backend Unit.ts.
+  rateCard?: RateCard;
   icalUrl?: string;
 };
 
@@ -39,6 +42,12 @@ const updateUnit = async (id: string, data: Partial<Pick<Unit, "name" | "status"
   return response.data;
 };
 
+// Standard rates of these rooms in one currency; blank ones are cleared.
+const saveRates = async (propertyId: string, unitIds: string[], currency: RateCurrency, rates: RateSet): Promise<Unit[]> => {
+  const response = await apiClient.put("/units/rates", { propertyId, unitIds, currency, rates });
+  return response.data;
+};
+
 // Add `count` rooms of a room type, e.g. { type: "Deluxe Room", count: 4 }
 // -> "Deluxe Room 1".."Deluxe Room 4" (numbering continues after existing ones).
 const createRooms = async (
@@ -59,4 +68,4 @@ const deleteRoomType = async (propertyId: string, type: string): Promise<void> =
   await apiClient.delete("/units", { params: { propertyId, type } });
 };
 
-export { getUnits, createUnit, createUnitsBulk, updateUnit, createRooms, deleteUnit, deleteRoomType };
+export { saveRates, getUnits, createUnit, createUnitsBulk, updateUnit, createRooms, deleteUnit, deleteRoomType };

@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useOutletContext } from 'react-router-dom'
 import axios from 'axios'
 import { BedDouble, Building2, Camera, Check, ChevronDown, ChevronRight, FileText, Loader2, Minus, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
+import RateEditor from '../components/RateEditor'
 import { createRooms, deleteRoomType, deleteUnit, getUnits, updateUnit, type Unit } from '../services/unitService'
 import {
     getTemplates,
@@ -458,7 +459,16 @@ function PropertySettingsPage() {
                                             </div>
                                             <span className="rounded-full bg-card px-2.5 py-0.5 text-sm font-bold tabular-nums text-foreground ring-1 ring-border">× {rooms.length}</span>
                                             {admin && (
-                                                <div className="flex items-center gap-1.5">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {!open && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setExpanded((prev) => new Set(prev).add(type))}
+                                                            className="h-8 rounded-md border border-border bg-card px-2.5 text-xs font-semibold text-foreground hover:bg-muted"
+                                                        >
+                                                            Set rates
+                                                        </button>
+                                                    )}
                                                     <div className="flex h-8 items-center rounded-md border border-input bg-card">
                                                         <button
                                                             type="button"
@@ -511,6 +521,17 @@ function PropertySettingsPage() {
                                                 </div>
                                             )}
                                         </div>
+                                        {open && admin && (
+                                            <RateEditor
+                                                propertyId={property._id}
+                                                type={type}
+                                                rooms={rooms}
+                                                onSaved={(updated) => {
+                                                    setUnits((prev) => prev.map((u) => updated.find((x) => x._id === u._id) ?? u))
+                                                    afterRoomChange()
+                                                }}
+                                            />
+                                        )}
                                         {open && (
                                             <ul className="divide-y divide-border">
                                                 {rooms.map((room) => (

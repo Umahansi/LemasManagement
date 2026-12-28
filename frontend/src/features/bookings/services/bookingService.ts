@@ -11,6 +11,14 @@ const getBookings = async(propertyId?: string, includeCancelled = false)  => {
     return response.data;
 }
 
+// Rooms already taken on those dates. `exclude`: the bookings being edited.
+const getBookedUnitIds = async(propertyId: string, checkIn: string, checkOut: string, exclude: string[] = []): Promise<string[]> => {
+    const response = await apiClient.get("/bookings/booked-units", {
+        params: { propertyId, checkIn, checkOut, ...(exclude.length ? { exclude: exclude.join(',') } : {}) },
+    });
+    return response.data.unitIds;
+}
+
 const createBooking= async(data: any) =>{
   const response = await apiClient.post("/bookings",data)
   return response.data;
@@ -56,4 +64,4 @@ const updateBookingIncome = async(id: string, data: { amountLKR?: number | null;
   return response.data;
 }
 
-export {getBookings,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking,updateBookingIncome};
+export {getBookings,getBookedUnitIds,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking,updateBookingIncome};
