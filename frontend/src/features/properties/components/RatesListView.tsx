@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Loader2, Users } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Pencil, Users } from 'lucide-react'
 import type { NestizRoomTypeStatus, RoomTypeRates } from '../services/nestizService'
 import type { Unit } from '../services/unitService'
 import {
@@ -170,6 +171,116 @@ function MetaForm({ baseSaved, maxSaved, busy, onSave }: {
     )
 }
 
+/**
+ * The listing figures, folded into one line under the room name.
+ *
+ * They are set once and rarely touched, so the two inputs no longer sit open
+ * in every room heading - clicking the line opens them in a small popup. A
+ * missing base price is the exception: it closes every night without a dated
+ * price on every platform, so the line itself says so in amber rather than
+ * waiting for someone to open the popup.
+ *
+ * Submitting closes the popup straight away. The page's confirmation dialog
+ * already holds the change, so nothing is lost by closing; cancelling there
+ * just means opening the popup again.
+ *
+ * The popup is positioned against the window, not the room heading: the grid
+ * scrolls sideways, and a scrolling box clips whatever hangs out of it, so on
+ * the last room type an absolutely placed popup lost its bottom half. Because
+ * it no longer moves with the grid, any scroll closes it.
+ */
+function MetaSummary({ baseSaved, maxSaved, busy, onSave }: {
+    baseSaved: number | null
+    maxSaved: number
+    busy: boolean
+    onSave: (patch: RoomTypeMeta) => void
+}) {
+    const [at, setAt] = useState<{ top: number; left: number } | null>(null)
+    const box = useRef<HTMLDivElement>(null)
+    const popup = useRef<HTMLDivElement>(null)
+    const trigger = useRef<HTMLButtonElement>(null)
+    const open = at !== null
+
+    useEffect(() => {
+        if (!open) return
+        const close = () => setAt(null)
+        // The popup is portalled to <body>, so it is not inside `box`.
+        const away = (e: PointerEvent) => {
+            const t = e.target as Node
+            if (box.current?.contains(t) || popup.current?.contains(t)) return
+            close()
+        }
+        const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+        document.addEventListener('pointerdown', away)
+        document.addEventListener('keydown', esc)
+        // Capture, so a scroll of the grid itself counts, not only the page.
+        window.addEventListener('scroll', close, true)
+        window.addEventListener('resize', close)
+        return () => {
+            document.removeEventListener('pointerdown', away)
+            document.removeEventListener('keydown', esc)
+            window.removeEventListener('scroll', close, true)
+            window.removeEventListener('resize', close)
+        }
+    }, [open])
+
+    const toggle = () => {
+        if (open) { setAt(null); return }
+        const r = trigger.current?.getBoundingClientRect()
+        if (r) setAt({ top: r.bottom + 4, left: r.left })
+    }
+
+    const noBase = baseSaved == null
+
+    return (
+        <div ref={box} className="mt-1">
+            <button
+                ref={trigger}
+                type="button"
+                onClick={toggle}
+                aria-expanded={open}
+                title="Edit base price and max guests"
+                className={`inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] hover:bg-muted ${
+                    noBase ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'
+                }`}
+            >
+                {noBase ? (
+                    <span className="inline-flex items-center gap-1 font-medium">
+                        <AlertTriangle className="h-3 w-3" /> No base price
+                    </span>
+                ) : (
+                    <span>Base US$ {baseSaved}</span>
+                )}
+                <span aria-hidden>&middot;</span>
+                <span className={noBase ? 'text-muted-foreground' : ''}>Max {maxSaved} guests</span>
+                <Pencil className="h-3 w-3 opacity-70" />
+            </button>
+
+            {at && createPortal(
+                <div
+                    ref={popup}
+                    className="fixed z-50 w-[236px] rounded-md border border-border bg-card p-2.5 shadow-lg"
+                    style={{ top: at.top, left: at.left }}
+                >
+                    <MetaForm
+                        baseSaved={baseSaved} maxSaved={maxSaved} busy={busy}
+                        onSave={(patch) => { onSave(patch); setAt(null) }}
+                    />
+                    <p className="mt-2 text-[11px] leading-tight text-muted-foreground">
+                        The base price is used on every night that has no dated price of its own.
+                    </p>
+                    {noBase && (
+                        <p className="mt-1 text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                            With no base price, nights without a dated price are sent closed.
+                        </p>
+                    )}
+                </div>,
+                document.body,
+            )}
+        </div>
+    )
+}
+
 /** One labelled row: pinned label on the left, day columns on the right. */
 function Row({ label, sub, width, children }: {
     label: React.ReactNode
@@ -311,17 +422,13 @@ function RoomTypeRows({
                     {/* The two figures that live on the listing rather than on
                         a date. Without them here there was nowhere at all to
                         set a base price or a maximum, which is what stopped a
-                        new property going live. */}
-                    <MetaForm
+                        new property going live. Folded into one line; the
+                        inputs open in a popup. */}
+                    <MetaSummary
                         key={`meta-${rates.otaRateUSD ?? 'none'}-${rates.maxGuests}`}
                         baseSaved={rates.otaRateUSD} maxSaved={rates.maxGuests}
                         busy={metaBusy} onSave={onMeta}
                     />
-                    {rates.otaRateUSD == null && (
-                        <p className="mt-1 text-[11px] leading-tight text-amber-700 dark:text-amber-400">
-                            No base price. Nights without a dated price are sent closed.
-                        </p>
-                    )}
                 </div>
                 <div style={{ width }} />
             </div>
