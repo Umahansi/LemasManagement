@@ -5,6 +5,7 @@ import {
     BriefcaseBusiness,
     CalendarDays,
     DollarSign,
+    History,
     LayoutDashboard,
     Plug,
     RefreshCw,
@@ -23,7 +24,8 @@ import type { ClientModule } from "../clientAccess"
 
 // `module`: the client section this page belongs to. Pages without one are
 // staff-only and never shown to clients.
-const propertyNav: { label: string; to: string; icon: LucideIcon; module?: ClientModule }[] = [
+// `adminOnly`: hidden from staff as well as clients.
+const propertyNav: { label: string; to: string; icon: LucideIcon; module?: ClientModule; adminOnly?: boolean }[] = [
     { label: 'Bookings', to: 'bookings', icon: BriefcaseBusiness, module: 'bookings' },
     { label: 'Calendar', to: 'calendar', icon: CalendarDays, module: 'calendar' },
     { label: 'Guest Details', to: 'guests', icon: Users },
@@ -32,6 +34,7 @@ const propertyNav: { label: string; to: string; icon: LucideIcon; module?: Clien
     { label: 'Rates & availability', to: 'rates', icon: DollarSign },
     { label: 'Channel manager', to: 'channel-manager', icon: Plug },
     { label: 'Property settings', to: 'settings', icon: SlidersHorizontal },
+    { label: 'Activity', to: 'activity', icon: History, adminOnly: true },
 ]
 
 type SidebarProps = {
@@ -82,7 +85,8 @@ function SectionLabel({ children, collapsed }: { children: string; collapsed: bo
 
 function Sidebar({ onAskAi, isMobileOpen, onCloseMobile }: SidebarProps) {
     const { isAdmin, isClient, canSee } = useAuth()
-    const visibleNav = propertyNav.filter((item) => !isClient || (item.module && canSee(item.module)))
+    const visibleNav = propertyNav.filter((item) =>
+        (!item.adminOnly || isAdmin()) && (!isClient || (item.module && canSee(item.module))))
     const { selectedProperty } = useSelectedProperty()
     // Desktop: icons only, expanding while the mouse is over it (or while it's
     // being used with the keyboard). The mobile drawer is always expanded.

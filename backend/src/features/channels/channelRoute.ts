@@ -3,8 +3,9 @@ import mongoose from 'mongoose'
 import { authenticate, requireAdmin, requireStaff } from '../auth/auth'
 import Property from '../properties/property'
 import Unit from '../properties/Unit'
-import ChannelConnection, { CHANNELS, type ChannelKey } from './ChannelConnection'
+import ChannelConnection, { CHANNEL_LABELS, CHANNELS, type ChannelKey } from './ChannelConnection'
 import { runAllCalendarSyncs } from './channelSync'
+import { auditCalendarLink } from '../audit/propertyAudit'
 
 const router = Router()
 router.use(authenticate, requireStaff)
@@ -117,8 +118,10 @@ router.put('/', requireAdmin, async (req: Request, res: Response) => {
                 return
             }
             if (channel === 'booking.com') {
+                const was = unit.get('icalUrl')
                 unit.set('icalUrl', importUrl || undefined)
                 await unit.save()
+                auditCalendarLink(req, propertyId, 'Booking.com', String(unit.name ?? ''), was, importUrl)
             }
         } else if (channel === 'booking.com') {
             const property = await Property.findById(propertyId)
@@ -126,12 +129,17 @@ router.put('/', requireAdmin, async (req: Request, res: Response) => {
                 res.status(404).json({ message: 'Property not found' })
                 return
             }
+            const was = property.get('icalUrl')
             property.set('icalUrl', importUrl || undefined)
             await property.save()
+            auditCalendarLink(req, propertyId, 'Booking.com', null, was, importUrl)
         }
 
         if (channel !== 'booking.com') {
             const site = channel as ChannelKey
+            const previous = await ChannelConnection.findOne({ propertyId, unitId: unitId || null, channel: site }).select('importUrl').lean<{ importUrl?: string } | null>()
+            const room = unitId ? await Unit.findById(unitId).select('name').lean<{ name?: string } | null>() : null
+            auditCalendarLink(req, propertyId, CHANNEL_LABELS[site] ?? site, room?.name ?? null, previous?.importUrl, importUrl)
             await ChannelConnection.updateOne(
                 { propertyId, unitId: unitId || null, channel: site },
                 importUrl

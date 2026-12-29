@@ -14,6 +14,9 @@ import { roomTypeMoveBlockedReason } from "../nestiz/nestizOutbound"
 import { removeBooking } from "./removeBooking"
 import { liveRooms } from "./sameReservation"
 import { isTypedPlatformBooking, REAL_CANCELLATIONS_ONLY } from "./notCancelled"
+import {
+    auditBookingCancelled, auditBookingCreated, auditBookingUpdated, auditGroupUpdated,
+} from "../audit/bookingAudit"
 
 const router = Router();
 router.use(authenticate, requireStaff);
@@ -257,6 +260,7 @@ router.post('/', async (req: Request, res: Response) => {
             checkOut,
         });
         await newGuest.save();
+        auditBookingCreated(req, [newBooking]);
 
         // Fire-and-forget - notification fan-out must never delay the
         // booking-creation response.
@@ -416,6 +420,7 @@ router.post('/group', async (req: Request, res: Response) => {
         } finally {
             await session.endSession();
         }
+        auditBookingCreated(req, createdBookings, { group: true });
 
         // One combined notification for the whole group, not one per unit -
         // this is a single guest action even though it created N bookings.
@@ -679,6 +684,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         }
 
         const finalBookings = liveRooms(await Booking.find({ groupId }));
+        auditGroupUpdated(req, existing, finalBookings);
         for (const booking of finalBookings) {
             await onBookingChanged((booking as any)._id);
         }
@@ -819,7 +825,9 @@ router.put('/:id', async (req: Request, res: Response) => {
             }
         }
 
-        const current = await Booking.findById(id).select('status nestizBookingId nestizListingId').lean();
+        // The whole row, not just the fields cannotRestore reads: it is also
+        // the "before" the audit log compares the saved booking against.
+        const current = await Booking.findById(id).lean();
         if (current && cannotRestore(current, status)) {
             res.status(409).json({ message: CANNOT_RESTORE_MESSAGE });
             return;
@@ -862,6 +870,7 @@ router.put('/:id', async (req: Request, res: Response) => {
         // nothing at all for a move between two units of the same type, which
         // Nestiz cannot see.
         await onBookingChanged(updatedBooking._id);
+        auditBookingUpdated(req, current, updatedBooking);
 
         res.json(updatedBooking);
     } catch (error) {
@@ -909,11 +918,13 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
         if (amountLKR !== undefined) update.amountLKR = amountLKR;
         if (amountUSD !== undefined) update.amountUSD = amountUSD;
 
+        const before = await Booking.findById(req.params.id).lean();
         const updated = await Booking.findByIdAndUpdate(req.params.id, update, { new: true });
         if (!updated) {
             res.status(404).json({ message: 'Booking not found' });
             return;
         }
+        auditBookingUpdated(req, before, updated, 'amount received');
         res.json(updated);
     } catch (error) {
         res.status(500).json({ message: 'Error updating income' });
@@ -972,11 +983,18 @@ router.delete('/:id', async (req: Request, res: Response) => {
             }).catch((err) => console.error('[push] send failed', err));
         };
 
+        // Taken before removeBooking changes the row, for the audit log.
+        const before = booking.toObject();
+
         // What cancelling involves is decided in removeBooking - see there.
         const typed = isTypedPlatformBooking(booking);
         const platformCancelled = typed && req.query.platformCancelled === 'true';
         if (platformCancelled) booking.platformCancelled = true;
         const removal = await removeBooking(booking);
+        auditBookingCancelled(req, before, {
+            platformCancelled,
+            ...(typed && !platformCancelled ? { why: 'removed from Lemas only; the guest is still booked on the platform' } : {}),
+        });
         // Otherwise the guest is still booked on the platform, so nobody is told it was cancelled.
         if (!typed || platformCancelled) tellTheOwners();
 

@@ -4,6 +4,7 @@ import Unit from "./Unit"
 import Booking from "../bookings/Booking"
 import ChannelConnection from "../channels/ChannelConnection"
 import { authenticate, requireAdmin, requireStaff } from "../auth/auth"
+import { auditUnitRatesChanged, auditUnitUpdated, auditUnitsCreated, auditUnitsDeleted } from '../audit/propertyAudit';
 
 const router = Router();
 router.use(authenticate, requireStaff);
@@ -149,6 +150,7 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
                     ...(capacity != null && capacity !== '' ? { capacity: Number(capacity) } : {}),
                 }))
             );
+            auditUnitsCreated(req, propertyId, units);
             res.status(201).json(units);
             return;
         }
@@ -174,6 +176,7 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
                     ...(capacity != null && capacity !== '' ? { capacity: Number(capacity) } : {}),
                 }))
             );
+            auditUnitsCreated(req, propertyId, units);
             res.status(201).json(units);
             return;
         }
@@ -188,6 +191,7 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
                 name: `Unit ${existingCount + i + 1}`,
             }));
             const units = await Unit.insertMany(toCreate);
+            auditUnitsCreated(req, propertyId, units);
             res.status(201).json(units);
             return;
         }
@@ -198,6 +202,7 @@ router.post('/', requireAdmin, async (req: Request, res: Response) => {
         }
 
         const unit = await Unit.create({ propertyId, name, capacity, pricePerNight, icalUrl, ...(roomType ? { type: roomType } : {}) });
+        auditUnitsCreated(req, propertyId, [unit]);
         res.status(201).json(unit);
     } catch (error) {
         res.status(500).json({ message: 'Error creating unit' });
@@ -254,13 +259,16 @@ router.put('/rates', requireAdmin, async (req: Request, res: Response) => {
             clean[key] = n;
         }
         const filter = { _id: { $in: unitIds }, propertyId };
+        const before = await Unit.find(filter).lean();
         await Unit.updateMany(filter, {
             $set: {
                 [`rateCard.${currency}`]: clean,
                 ...(currency === 'LKR' && clean.RO !== undefined ? { pricePerNight: clean.RO } : {}),
             },
         });
-        res.json(await Unit.find(filter));
+        const after = await Unit.find(filter);
+        auditUnitRatesChanged(req, propertyId, before, after, currency);
+        res.json(after);
     } catch (error) {
         res.status(500).json({ message: 'Error saving rates' });
     }
@@ -327,11 +335,13 @@ router.put('/:id', requireAdmin, async (req: Request, res: Response) => {
             update.pricePerNight = price;
         }
 
+        const before = await Unit.findById(req.params.id).lean();
         const unit = await Unit.findByIdAndUpdate(req.params.id, update, { new: true });
         if (!unit) {
             res.status(404).json({ message: 'Unit not found' });
             return;
         }
+        auditUnitUpdated(req, before, unit);
         res.json(unit);
     } catch (error: any) {
         if (error?.code === 11000) {
@@ -372,6 +382,7 @@ router.delete('/:id', requireAdmin, async (req: Request, res: Response) => {
         }
         await ChannelConnection.deleteMany({ unitId: unit._id });
         await unit.deleteOne();
+        auditUnitsDeleted(req, unit.propertyId, [unit]);
         res.json({ deleted: 1 });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting room' });
@@ -412,6 +423,7 @@ router.delete('/', requireAdmin, async (req: Request, res: Response) => {
         }
         await ChannelConnection.deleteMany({ unitId: { $in: ids } });
         const result = await Unit.deleteMany({ _id: { $in: ids } });
+        auditUnitsDeleted(req, propertyId, units, type);
         res.json({ deleted: result.deletedCount ?? 0 });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting room type' });

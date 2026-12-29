@@ -17,6 +17,7 @@ import { getFullyOccupiedDateRanges, getUnitOccupiedDateRanges } from './availab
 import { ensureUnitsForProperty, propertyTypeNeedsUnits } from './unitRoute';
 import { runAllCalendarSyncs } from '../channels/channelSync';
 import { authenticate, requireAdmin, requireStaff } from '../auth/auth';
+import { auditPropertyCreated, auditPropertyUpdated, auditUnitsCreated } from '../audit/propertyAudit';
 
 const router = Router();
 
@@ -559,6 +560,8 @@ router.post('/', requireAdmin, async (req, res) => {
                 );
             });
 
+            auditPropertyCreated(req, createdProperty);
+            auditUnitsCreated(req, createdProperty!._id, createdUnits);
             res.status(201).json({ ...createdProperty!.toObject(), units: createdUnits });
         } catch (error: any) {
             const message = error?.code === 11000
@@ -582,6 +585,7 @@ router.post('/', requireAdmin, async (req, res) => {
         if (!manageUnitsManually && propertyTypeNeedsUnits(type)) {
             await ensureUnitsForProperty(String(newProperty._id), units);
         }
+        auditPropertyCreated(req, newProperty);
         res.status(201).json(newProperty);
     }
     catch (error) {
@@ -640,6 +644,7 @@ router.post('/:id/cover-image', requireAdmin, coverImageUpload.single('file'), a
             res.status(404).json({ message: 'Property not found' });
             return;
         }
+        auditPropertyUpdated(req, updated, updated, 'Changed the cover photo');
         res.json(updated);
     } catch (error) {
         res.status(500).json({ message: 'Error uploading cover image' });
@@ -753,10 +758,12 @@ router.put('/:id', requireAdmin, async (req, res) => {
     try {
         const id = req.params.id as string;
         const { title, location, description, rating, type, price, units, status,icalUrl, images, manageUnitsManually, mealPlanEnabled } = req.body;
+        const before = await Property.findById(id).lean();
         const updatedProperty = await Property.findByIdAndUpdate(id, { title, location, description, rating, type, price, units, status,icalUrl, images, mealPlanEnabled }, { new: true });
         if (!updatedProperty) {
             return res.status(404).json({ message: 'Property not found' });
         }
+        auditPropertyUpdated(req, before, updatedProperty);
         // If the unit count went up, top up with new "Unit N" records. Never
         // removes units on a decrease - an existing unit may have booking history.
         // Skipped for villas/bungalows - see propertyTypeNeedsUnits - and

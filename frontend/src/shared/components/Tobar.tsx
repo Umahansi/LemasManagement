@@ -16,6 +16,7 @@ const SECTION_TITLES: Record<string, string> = {
     rates: 'Bulk edit rates and availability',
     'channel-manager': 'Channel manager',
     settings: 'Property settings',
+    activity: 'Activity log',
     whatsapp: 'WhatsApp',
 }
 

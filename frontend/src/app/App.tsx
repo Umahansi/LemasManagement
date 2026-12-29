@@ -7,6 +7,7 @@ import SyncCalendarsPage from '../features/properties/pages/SyncCalendarsPage'
 import PropertySettingsPage from '../features/properties/pages/PropertySettingsPage'
 import ChannelManagerPage from '../features/properties/pages/ChannelManagerPage'
 import RatesPage from '../features/properties/pages/RatesPage'
+import ActivityPage from '../features/properties/pages/ActivityPage'
 import CalendarPage from '../features/properties/pages/CalendarPage'
 import BookingPage from '../features/bookings/pages/BookingPage'
 import BookingFormPage from '../features/bookings/pages/BookingFormPage'
@@ -80,6 +81,10 @@ function App() {
                                         <Route path="rates" element={<RatesPage />} />
                                         <Route path="channel-manager" element={<ChannelManagerPage />} />
                                         <Route path="settings" element={<PropertySettingsPage />} />
+                                        <Route
+                                            path="activity"
+                                            element={<ProtectedRoute adminOnly><ActivityPage /></ProtectedRoute>}
+                                        />
                                     </Route>
                                     <Route path="/booking" element={<BookingPage />} />
                                     <Route path="/bookings/new" element={<BookingFormPage />} />

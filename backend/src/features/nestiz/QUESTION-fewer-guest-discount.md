@@ -49,5 +49,42 @@ The sandbox accepts and stores whatever we send and reports it back unchanged,
 so we cannot tell the two readings apart by testing — they differ by a factor
 of the party size, which is why we have not guessed.
 
+---
+
+## Second question: a per-occupancy table
+
+Separately — is there any way to send a **different amount per occupancy**,
+rather than one figure applied evenly?
+
+Booking.com's extranet offers this directly, under *Edit pricing per guest →
+Custom*. On one of our properties the owner has set, against a normal price of
+US$ 175 for 4 guests:
+
+| Occupancy | Reduced by | Price |
+|---|---|---|
+| 4 guests | — (normal price) | 175 |
+| 3 guests | 20 | 155 |
+| 2 guests | 30 | 145 |
+| 1 guest  | 35 | 140 |
+
+The steps are 20, then 10, then 5 — deliberately uneven, because the second
+guest is worth more to them than the fourth. A single `fewer_guest_discount`
+can only produce even steps, so the closest we could send is 175 / 155 / 135 /
+115, which is not what the owner set and undersells small parties by up to
+US$ 25 a night.
+
+`GET /listings/{id}` returns only `guests_included`, `extra_guest_fee` and
+`fewer_guest_discount`, and a calendar range carries a single `rate` with no
+occupancy dimension, so as far as we can see there is nowhere to put such a
+table today. Three things we would like to know:
+
+1. Is there a field or endpoint for per-occupancy pricing that we have missed?
+2. If not, is one planned?
+3. When a property already has a per-occupancy table set in the Booking.com
+   extranet and we then take over pricing through Nestiz, what happens to that
+   table — is it overwritten, ignored, or still applied on top of the rate we
+   send? This one matters most to us: we need to know whether connecting a
+   property silently discards pricing the owner set up themselves.
+
 Thanks,
 Lemas Management

@@ -3,6 +3,7 @@ import AllowedEmail from "./AllowedEmail";
 import User from "./User";
 import { authenticate, requireAdmin } from "./auth";
 import { DEFAULT_CLIENT_MODULES, sanitizeModules } from "./clientModules";
+import { auditOwnerAccess } from "../audit/propertyAudit";
 
 const router = Router();
 router.use(authenticate, requireAdmin);
@@ -128,6 +129,7 @@ router.post("/allowed-emails", async (req: Request, res: Response) => {
             inviteExpiresAt: role === "owner" ? inviteExpiry() : null,
             addedBy: req.user!.email,
         });
+        auditOwnerAccess(req, email, [], entry.propertyIds ?? []);
         res.status(201).json(entry);
     } catch (error: any) {
         if (error?.code === 11000) {
@@ -195,6 +197,7 @@ router.put("/allowed-emails/:id", async (req: Request, res: Response) => {
             return;
         }
 
+        const propertiesBefore = (entry.propertyIds ?? []).map(String);
         entry.role = role;
         if (propertyIds) entry.set("propertyIds", propertyIds);
         // A demoted owner keeps no stale binding, and a staff member promoted
@@ -208,6 +211,7 @@ router.put("/allowed-emails/:id", async (req: Request, res: Response) => {
             { email: entry.email },
             { role, propertyIds: entry.propertyIds ?? [] }
         );
+        auditOwnerAccess(req, entry.email, propertiesBefore, entry.propertyIds ?? []);
 
         res.json(entry);
     } catch (error) {
@@ -263,8 +267,14 @@ router.put("/allowed-emails/:id/modules", async (req: Request, res: Response) =>
             res.status(400).json({ message: "Sections are only chosen for clients" });
             return;
         }
+        const modulesBefore = [...(entry.modules ?? [])].sort().join(', ');
         entry.set("modules", modules);
         await entry.save();
+        const modulesAfter = [...modules].sort().join(', ');
+        if (modulesAfter !== modulesBefore) {
+            auditOwnerAccess(req, entry.email, entry.propertyIds ?? [], entry.propertyIds ?? [],
+                `Changed visible sections (${modulesBefore || 'none'} -> ${modulesAfter})`);
+        }
         res.json(entry);
     } catch (error) {
         res.status(500).json({ message: "Error updating modules" });
@@ -357,6 +367,7 @@ router.delete("/allowed-emails/:id", async (req: Request, res: Response) => {
         }
 
         await entry.deleteOne();
+        auditOwnerAccess(req, entry.email, entry.propertyIds ?? [], []);
         res.json({ message: "Access revoked" });
     } catch (error) {
         res.status(500).json({ message: "Error revoking access" });

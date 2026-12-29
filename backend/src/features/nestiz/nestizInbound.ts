@@ -28,6 +28,8 @@
 
 import mongoose, { type Types } from 'mongoose';
 import Booking from '../bookings/Booking';
+import { recordAudit, systemActor } from '../audit/audit';
+import { auditBookingCancelled, auditBookingCreated, auditBookingUpdated } from '../audit/bookingAudit';
 import Property from '../properties/property';
 import Unit from '../properties/Unit';
 import { isUnitAvailable } from '../properties/availability';
@@ -202,6 +204,8 @@ export async function processNestizBooking(
     const platform = String(payload.platform ?? 'other').toLowerCase();
     const source = PLATFORM_TO_SOURCE[platform] ?? 'other';
     const reference = payload.ota_reservation_code ? String(payload.ota_reservation_code) : undefined;
+    // Who the audit log says made the change: the platform, by way of Nestiz.
+    const viaChannelManager = () => systemActor(`${sourceLabel(source)} via channel manager`);
 
     // --- which Lemas property and room type is this? ----------------------
     const roomType = payload.listing_id
@@ -318,6 +322,14 @@ export async function processNestizBooking(
                         attentionReason: 'Its hold in the channel manager was cancelled outside Lemas - this room may be on sale again. Save the booking to send it again.',
                     },
                 });
+                recordAudit({
+                    propertyId: property._id,
+                    category: 'channel',
+                    action: 'channel.hold-cancelled-outside',
+                    summary: `The channel manager hold for ${known.guestName ?? 'a booking'} was cancelled outside Lemas - the room may be on sale again`,
+                    actor: systemActor('Channel manager'),
+                    target: { type: 'booking', id: known._id, label: String(known.guestName ?? '') },
+                });
             }
             return {
                 action: 'echo-ignored',
@@ -332,6 +344,7 @@ export async function processNestizBooking(
             await Booking.updateOne({ _id: known._id }, {
                 $set: { status: 'Cancelled', cancelledAt: new Date(), nestizRevision: revision },
             });
+            auditBookingCancelled(viaChannelManager(), known, { why: 'cancelled on the platform' });
             // The unit is freed implicitly: every availability query excludes
             // cancelled bookings, so nothing has to be unset.
             if (!options.quiet) {
@@ -384,6 +397,7 @@ export async function processNestizBooking(
         }
 
         await Booking.updateOne({ _id: known._id }, { $set: update });
+        auditBookingUpdated(viaChannelManager(), known, { ...known.toObject(), ...update }, 'changed on the platform');
         return {
             action: 'updated',
             bookingId: String(known._id),
@@ -462,14 +476,19 @@ export async function processNestizBooking(
         // never carry. The icalUid is left in place on purpose - it is the
         // record of where the booking originally came from, and clearing it
         // would let the iCal cleanup pass treat the row as foreign.
-        await Booking.updateOne({ _id: existing._id }, {
-            $set: {
-                ...commonFields,
-                // Do not overwrite a name staff may have corrected by hand
-                // with a generic placeholder.
-                guestName: payload.guest?.name ? String(payload.guest.name).trim() : existing.guestName,
-            },
-        });
+        const mergedFields = {
+            ...commonFields,
+            // Do not overwrite a name staff may have corrected by hand
+            // with a generic placeholder.
+            guestName: payload.guest?.name ? String(payload.guest.name).trim() : existing.guestName,
+        };
+        await Booking.updateOne({ _id: existing._id }, { $set: mergedFields });
+        auditBookingUpdated(
+            viaChannelManager(),
+            existing,
+            { ...(typeof (existing as { toObject?: unknown }).toObject === 'function' ? (existing as { toObject: () => object }).toObject() : existing), ...mergedFields },
+            'matched to the platform reservation',
+        );
         await linkRooms();
         return {
             action: 'merged',
@@ -498,6 +517,9 @@ export async function processNestizBooking(
             : {}),
     });
     await linkRooms();
+    auditBookingCreated(viaChannelManager(), [created], {
+        why: overbooked ? `no ${roomType.unitTypeLabel} was free, left unassigned (possible overbooking)` : 'new reservation from the platform',
+    });
 
     if (!options.quiet) {
         notifySyncChanges({

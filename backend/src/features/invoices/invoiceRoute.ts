@@ -6,6 +6,7 @@ import { renderInvoicePdf } from "./invoicePdfRenderer"
 import { convertPdfToDocx } from "./cloudConvert"
 import { getWordDownloadQuota, claimWordDownload } from "./wordDownloadQuota"
 import { authenticate, requireStaff } from "../auth/auth"
+import { actorFrom, recordAudit } from '../audit/audit';
 
 const router = Router();
 router.use(authenticate, requireStaff);
@@ -126,6 +127,15 @@ router.post('/generate', async (req: Request, res: Response) => {
                 console.error('Could not save invoice record:', recordError);
             }
         }
+        recordAudit({
+            propertyId,
+            category: 'property',
+            action: `invoice.${kind}`,
+            summary: `Generated ${kind === 'invoice' ? 'an invoice' : 'a proforma invoice'} (${currencyVariant}) for ${req.body.guestName || 'a guest'}`
+                + (req.body.subtotal != null ? `, subtotal ${req.body.subtotal}` : ''),
+            actor: actorFrom(req),
+            target: { type: 'invoice', ...(idsToRecord[0] ? { id: idsToRecord[0] } : {}), label: String(req.body.guestName ?? '') },
+        });
 
         res.setHeader('Content-Type', 'application/pdf');
         res.send(Buffer.from(pdfBytes));

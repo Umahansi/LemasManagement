@@ -605,11 +605,16 @@ export default function RatesListView({
     const width = days.length * COL
 
     return (
-        <div className="overflow-x-auto">
-            {/* The popover hangs below the last row, and overflow-x on this
-                container clips anything past the content box. Room is made for
-                it rather than letting it be cut in half. */}
+        // RatesPage's grid box is the scroller for both directions. Scrolling
+        // sideways here as well would stop the headings sticking to the top.
+        <div>
+            {/* The popover hangs below the last row, and the scroller clips
+                anything past the content box. Room is made for it rather than
+                letting it be cut in half. */}
             <div style={{ minWidth: LABELS + width, paddingBottom: selection ? 300 : 0 }}>
+                {/* Month and day headings stay at the top while the rooms scroll
+                    under them. bg-card so rows don't show through. */}
+                <div className="sticky top-0 z-30 bg-card">
                 {/* month headings */}
                 <div className="flex border-b border-border">
                     <div className="sticky left-0 z-20 shrink-0 bg-card" style={{ width: LABELS }} />
@@ -658,6 +663,7 @@ export default function RatesListView({
                             )
                         })}
                     </div>
+                </div>
                 </div>
 
                 {roomTypes.map((rt) => (

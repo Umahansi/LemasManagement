@@ -10,6 +10,8 @@ import { DAY_MS, roundToDay, todayUtc } from './calendarDays'
 import ChannelConnection, { CHANNEL_LABELS, recordChannelStatus, type ChannelKey } from './ChannelConnection'
 import { onSyncedBookingChanged, onSyncedBookingRemoved } from '../nestiz/nestizBookingHooks'
 import { isChannelManagedByNestiz } from '../nestiz/nestizChannels'
+import { systemActor } from '../audit/audit'
+import { auditBookingCancelled, auditBookingCreated, auditBookingUpdated } from '../audit/bookingAudit'
 
 /**
  * Direct calendar sync for Airbnb, Expedia and Agoda - each site's own iCal
@@ -183,9 +185,11 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
             }
             if (existing) {
                 if (existing.checkOut.getTime() !== checkOut.getTime() || existing.checkIn.getTime() !== checkIn.getTime()) {
+                    const before = existing.toObject()
                     existing.checkIn = checkIn
                     existing.checkOut = checkOut
                     await existing.save()
+                    auditBookingUpdated(systemActor(`${label} calendar feed`), before, existing, `changed in the ${label} calendar feed`)
                     // Nestiz only hears about this reservation from us while
                     // its channel is still on iCal - once the channel is
                     // connected there, planOutbound declines to send it.
@@ -208,6 +212,7 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
                 ...(notes ? { notes } : {}),
             })
             created++
+            auditBookingCreated(systemActor(`${label} calendar feed`), [booking], { why: `new stay in the ${label} calendar feed` })
             await onSyncedBookingChanged(booking._id)
             newStays.push({ bookingId: booking._id, checkIn, checkOut })
         } catch (err: any) {
@@ -241,12 +246,16 @@ async function syncConnection(conn: ConnectionDoc, propertyTitle: string) {
             if (stillListed && !wasCancelled) {
                 await Booking.deleteOne({ _id: b._id })
                 removed++
+                auditBookingCancelled(systemActor(`${label} calendar feed`), b, { why: 'deleted - replaced by a new copy from the feed' })
             } else {
                 await Booking.updateOne({ _id: b._id }, {
                     $set: wasCancelled ? { status: 'Cancelled' } : { status: 'Cancelled', cancelledAt: new Date() },
                     $unset: { icalUid: 1 },
                 })
-                if (!wasCancelled) cancelled++
+                if (!wasCancelled) {
+                    cancelled++
+                    auditBookingCancelled(systemActor(`${label} calendar feed`), b, { why: `no longer in the ${label} calendar feed` })
+                }
             }
             // From the copy read above: a deleted row no longer has the
             // nestizBookingId needed to release its nights.

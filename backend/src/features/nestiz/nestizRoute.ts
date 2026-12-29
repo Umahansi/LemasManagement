@@ -28,6 +28,7 @@ import {
     recordChannelState, resolveWebhookBase,
 } from './nestizChannels';
 import { authenticate, requireAdmin } from '../auth/auth';
+import { auditNestizWrites } from '../audit/nestizAudit';
 
 const router = Router();
 
@@ -75,6 +76,8 @@ router.get('/tick', tickHandler);
 router.post('/tick', tickHandler);
 
 router.use(authenticate, requireAdmin);
+// Every successful write below is recorded in the audit log - see nestizAudit.
+router.use(auditNestizWrites);
 
 /** Maps a thrown error onto a status code. */
 function fail(error: unknown, res: Response): void {

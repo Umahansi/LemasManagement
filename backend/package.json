@@ -40,7 +40,7 @@
   "version": "1.0.0",
   "main": "dist/index.js",
   "scripts": {
-    "test": "npm run test:ical && npm run test:nestiz && npm run test:notifications && npm run test:bookings",
+    "test": "npm run test:ical && npm run test:nestiz && npm run test:notifications && npm run test:bookings && npm run test:audit",
     "dev": "nodemon --exec ts-node src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
@@ -49,6 +49,7 @@
     "test:ical": "ts-node src/features/properties/directIcalExport.test.ts",
     "test:notifications": "ts-node src/features/notifications/ownerNotifications.test.ts",
     "test:bookings": "ts-node src/features/bookings/removeBooking.test.ts && ts-node src/features/bookings/notCancelled.test.ts",
+    "test:audit": "ts-node src/features/audit/audit.test.ts",
     "db:copy-to-dev": "node scripts/copy-prod-to-dev.js"
   },
   "keywords": [],

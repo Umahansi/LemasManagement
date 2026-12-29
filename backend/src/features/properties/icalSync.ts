@@ -10,6 +10,8 @@ import { recordChannelStatus } from '../channels/ChannelConnection'
 import { DAY_MS, roundToDay, todayUtc } from '../channels/calendarDays'
 import { onSyncedBookingChanged, onSyncedBookingRemoved } from '../nestiz/nestizBookingHooks'
 import { isChannelManagedByNestiz } from '../nestiz/nestizChannels'
+import { systemActor } from '../audit/audit'
+import { auditBookingCancelled, auditBookingCreated, auditBookingUpdated } from '../audit/bookingAudit'
 
 // Guards against overlapping runs (e.g. the immediate startup sync in index.ts
 // racing a cron tick) - without this, two concurrent runs could each fetch the
@@ -233,6 +235,7 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
             if (existingBooking && /^cancelled$/i.test(existingBooking.status ?? '')) continue
 
             if (existingBooking) {
+                const before = existingBooking.toObject()
                 existingBooking.checkIn = checkIn
                 existingBooking.checkOut = checkOut
                 // Opportunistically attach the now-confident unit assignment
@@ -242,6 +245,8 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                     existingBooking.unitId = unitId
                 }
                 await existingBooking.save()
+                // Logs nothing when the feed only repeated what Lemas has.
+                auditBookingUpdated(systemActor('Booking.com calendar feed'), before, existingBooking, 'changed in the Booking.com calendar feed')
                 // Only reaches Nestiz while Booking.com is still on iCal for
                 // this room type; once connected there, planOutbound declines.
                 await onSyncedBookingChanged(existingBooking._id)
@@ -262,6 +267,7 @@ async function syncOneFeed({ url, propertyId, propertyTitle, unitId, label }: Fe
                     icalUid: event.uid,
                 })
                 created++
+                auditBookingCreated(systemActor('Booking.com calendar feed'), [newBooking], { why: 'new stay in the Booking.com calendar feed' })
                 await onSyncedBookingChanged(newBooking._id)
                 // Collected and sent as one combined message per feed below.
                 newStays.push({ bookingId: newBooking._id, checkIn, checkOut })
@@ -396,6 +402,7 @@ export const syncIcalBookings = async () => {
                         // or the window edge): never a real Booking.com stay.
                         await Booking.deleteOne({ _id: b._id })
                         removed++
+                        auditBookingCancelled(systemActor('Booking.com calendar feed'), b, { why: 'deleted - a blocked date, not a real stay' })
                     } else if (!inFeed.has(b.icalUid as string)) {
                         // Gone from the feed: cancelled on Booking.com. Kept as a
                         // Cancelled record, no longer tied to the feed.
@@ -403,7 +410,10 @@ export const syncIcalBookings = async () => {
                             $set: wasCancelled ? { status: 'Cancelled' } : { status: 'Cancelled', cancelledAt: new Date() },
                             $unset: { icalUid: 1 },
                         })
-                        if (!wasCancelled) cancelled++
+                        if (!wasCancelled) {
+                            cancelled++
+                            auditBookingCancelled(systemActor('Booking.com calendar feed'), b, { why: 'no longer in the Booking.com calendar feed' })
+                        }
                     }
                     if (!wasCancelled && b.nestizBookingId) await onSyncedBookingRemoved(b as any)
                 }

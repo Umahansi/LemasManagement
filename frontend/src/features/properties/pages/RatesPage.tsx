@@ -344,7 +344,10 @@ export default function RatesPage() {
             )}
 
             {/* ---- the grid ---- */}
-            <div className="min-h-0 flex-1 overflow-y-auto border-t border-border">
+            {/* The list view scrolls both ways in this one box, so its date
+                headings can stick to the top: a nested horizontal scroller
+                would become what "sticky" sticks to, and it never scrolls down. */}
+            <div className={`min-h-0 flex-1 border-t border-border ${view === 'list' ? 'overflow-auto' : 'overflow-y-auto'}`}>
                 {!status?.nestizEnabled ? (
                     <p className="p-6 text-sm text-muted-foreground">
                         {property.title} is not on the channel manager, so there are no platform rates to show.
