@@ -123,6 +123,19 @@ try {
     const again = await commitImport(String(propertyId), 'booking.com', rows, {}, all, actor as never);
     check('a second upload adds nothing', [again.added, again.filledIn, await Booking.countDocuments({ propertyId })], [0, 0, before]);
 
+    console.log('\n--- removed in Lemas with the bin button, still booked on Booking.com ---');
+    // The bin button keeps the row, marked Cancelled.
+    await Booking.updateMany({ propertyId, otaReservationCode: '5000000005' }, { $set: { status: 'Cancelled' } });
+    p = await previewImport(String(propertyId), 'booking.com', rows);
+    const back = p.rows.find((r) => r.bookingNumber === '5000000005')!;
+    check('offered again, not "already in Lemas"', [back.action, /Cancelled in Lemas earlier/.test(back.message), back.rooms_planned.length], ['add', true, 2]);
+    const readd = await commitImport(String(propertyId), 'booking.com', rows, {}, ['5000000005'], actor as never);
+    check('added back: two live rooms, the cancelled ones kept as the record',
+        [readd.added, await Booking.countDocuments({ propertyId, otaReservationCode: '5000000005', status: 'Confirmed' }), await Booking.countDocuments({ propertyId, otaReservationCode: '5000000005', status: 'Cancelled' })],
+        [1, 2, 2]);
+    p = await previewImport(String(propertyId), 'booking.com', rows);
+    check('and the next upload sees it as there', actions(p)['5'], 'exists');
+
     console.log('\n--- then Booking.com sends it through the channel manager ---');
     // As if Lemas had pushed it up as a hold of its own meanwhile.
     const listing = (await NestizRoomType.findOne({ propertyId, unitTypeSlug: 'zz-deluxe-room' }).lean<any>()).nestizListingId;

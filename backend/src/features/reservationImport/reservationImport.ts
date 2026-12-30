@@ -154,10 +154,14 @@ export async function previewImport(
             } else say('cancelled', `${row.statusText} on ${label} - nothing to add`);
             continue;
         }
-        if (byNumber.length) {
-            say('exists', liveMatch ? 'Already in Lemas' : 'Already in Lemas, cancelled there', { matchedBookingId: String((liveMatch ?? byNumber[0])!._id) });
+        if (liveMatch) {
+            say('exists', 'Already in Lemas', { matchedBookingId: String(liveMatch._id) });
             continue;
         }
+        // Only cancelled copies in Lemas (removed with the bin button, which
+        // keeps the record), while the platform says the guest is still
+        // coming. The platform is right about that, so it can be added again.
+        const cancelledHere = byNumber.length > 0;
         if (row.checkOut <= todayIso) { say('past', 'Already checked out'); continue; }
         if (!unitType) { say('needs-room-type', `Choose which Lemas room type "${row.roomName}" is`); continue; }
 
@@ -197,7 +201,10 @@ export async function previewImport(
         const chosen = free.slice(0, needed);
         for (const id of chosen) taken.push({ unitId: id, checkIn: a, checkOut: b });
         const nameOf = (id: string) => String(typeUnits.find((u) => String(u._id) === id)?.name ?? '?');
-        say('add', soldWhole ? `New - the whole ${unitType}` : 'New', { rooms_planned: chosen.map(nameOf) });
+        const what = soldWhole ? `the whole ${unitType}` : '';
+        say('add', cancelledHere
+            ? `Cancelled in Lemas earlier, but still booked on ${label} - it will be added again${what ? ` (${what})` : ''}`
+            : soldWhole ? `New - ${what}` : 'New', { rooms_planned: chosen.map(nameOf) });
     }
 
     const counts: Partial<Record<ImportAction, number>> = {};
