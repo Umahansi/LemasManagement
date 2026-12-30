@@ -508,7 +508,10 @@ export async function backfillProperty(propertyId: string, mode: NestizMode, tod
     const from = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
     const bookings = await Booking.find({
         propertyId,
-        checkOut: { $gte: from },
+        // A stay checking out today has no nights left to protect, and Nestiz
+        // refuses it as "already over" - which then sits in the queue as a
+        // failure and blocks activation.
+        checkOut: { $gt: from },
         status: { $not: /^cancel/i },
     }).sort({ checkIn: 1 }).lean<BookingLike[]>();
 

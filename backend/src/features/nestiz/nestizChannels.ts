@@ -116,7 +116,8 @@ export async function preflight(
     )).flat();
     const unsent = await Booking.countDocuments({
         propertyId: property._id,
-        checkOut: { $gte: futureFrom },
+        // Checking out today: no nights left to send (see backfillProperty).
+        checkOut: { $gt: futureFrom },
         status: { $not: /^cancel/i },
         nestizBookingId: null,
         // Rooms of a type sold whole are held together, not one by one, so

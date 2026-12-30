@@ -282,9 +282,10 @@ try {
         booking({ checkIn: day('2027-05-09'), checkOut: day('2027-05-11'), status: 'Cancelled' }),  // cancelled
         booking({ checkIn: day('2027-05-12'), checkOut: day('2027-05-14'), source: 'booking.com', nestizBookingId: 'from-ota' }), // already sent
         booking({ checkIn: day('2020-01-01'), checkOut: day('2020-01-03') }),                       // in the past
+        booking({ checkIn: day('2026-12-31'), checkOut: day('2027-01-01') }),                       // checks out today
     ] as any);
     const first = await backfillProperty(String(propertyId), 'test', day('2027-01-01'));
-    check('past and cancelled bookings are not considered', first.considered, 3);
+    check('past, checking-out-today and cancelled bookings are not considered', first.considered, 3);
     check('two qualify', first.queued, 2);
     check('one already carries a Nestiz id', first.alreadySent, 1);
     check('two rows queued', await NestizOutbox.countDocuments({ propertyId, kind: 'booking.create' }), 2);
