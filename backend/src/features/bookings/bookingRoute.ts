@@ -8,7 +8,7 @@ import { authenticate, requireStaff } from "../auth/auth"
 import { sendPushToAllUsers, sendPushToPropertyOwners } from "../notifications/pushService"
 import { ownerBookingArrived, ownerBookingCancelled } from "../notifications/ownerNotifications"
 import { MealPlanError, resolveMealPlan } from "./mealPlan"
-import { onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
+import { afterBookingSaved, onBookingCancelled, onBookingChanged, pushNewBookingNow } from "../nestiz/nestizBookingHooks"
 import { ExtraPersonError, resolveExtraPerson } from "./extraPerson"
 import { roomTypeMoveBlockedReason } from "../nestiz/nestizOutbound"
 import { removeBooking } from "./removeBooking"
@@ -248,6 +248,9 @@ router.post('/', async (req: Request, res: Response) => {
         }
 
         await newBooking.save();
+        // A villa sold whole closes on the platforms when any of its rooms is
+        // taken - that is not a per-booking push, so it happens after the save.
+        await afterBookingSaved(newBooking.propertyId);
 
         const newGuest = new Guest({
             bookingId: newBooking._id,

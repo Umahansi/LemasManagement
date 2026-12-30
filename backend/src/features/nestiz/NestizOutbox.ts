@@ -20,6 +20,10 @@ import mongoose from 'mongoose';
 export const NESTIZ_OUTBOX_KINDS = [
     'booking.create', 'booking.update', 'booking.cancel',
     'listing.create', 'listing.update', 'calendar.put',
+    // Re-works the holds of a room type sold whole from all its bookings
+    // (nestizWholeUnit.ts). Carries only the room type; what to send is
+    // decided when it runs, so a late run never sends a stale answer.
+    'occupancy.sync',
 ] as const;
 export type NestizOutboxKind = (typeof NESTIZ_OUTBOX_KINDS)[number];
 

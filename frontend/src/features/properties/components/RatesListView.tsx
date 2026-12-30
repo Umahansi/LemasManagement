@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Pencil, Users } from
 import type { NestizRoomTypeStatus, RoomTypeRates } from '../services/nestizService'
 import type { Unit } from '../services/unitService'
 import {
-    bookedPerNight, daysBetweenIso, iso, monthSpans, roomTypeSlug,
+    bookedPerNight, platformRoomsToSell, daysBetweenIso, iso, monthSpans, roomTypeSlug,
     statusRuns, WEEKDAYS_SHORT, type DayStatus, type StayLike,
 } from './ratesListDays'
 import type { Night } from './nestizRateDays'
@@ -375,7 +375,7 @@ function RoomTypeRows({
 
     const total = roomType.liveUnitCount || unitIds.size || 1
     const booked = useMemo(() => bookedPerNight(bookings, unitIds, days), [bookings, unitIds, days])
-    const toSell = booked.map((n) => Math.max(0, total - n))
+    const toSell = platformRoomsToSell(booked, total, roomType.soldWhole)
     const shut = days.map((d) => nights.get(iso(d))?.closed === true)
     // Shut first: a closed night has nothing to sell either, and which of the
     // two it is decides whether anyone can do something about it.

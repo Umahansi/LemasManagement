@@ -163,3 +163,14 @@ export function daysBetweenIso(a: string, z: string): string[] {
     }
     return out
 }
+
+/**
+ * What the platforms have left to sell each night, from the rooms booked.
+ *
+ * A room type sold whole (a villa of several bedrooms sold as one) is one
+ * unit on the platforms: any room taken leaves nothing to sell.
+ */
+export function platformRoomsToSell(booked: number[], total: number, soldWhole?: boolean): number[] {
+    if (soldWhole) return booked.map((n) => (n > 0 ? 0 : 1))
+    return booked.map((n) => Math.max(0, total - n))
+}

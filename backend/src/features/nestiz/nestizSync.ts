@@ -258,6 +258,8 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
         const rowExternalId = `${property._id}:${slug}`;
         const existing = await NestizRoomType.findOne({ propertyId: property._id, unitTypeSlug: slug });
         const maxGuests = existing?.maxGuestsOverride ?? group.capacity ?? 2;
+        // Sold whole: the platforms see one unit however many rooms it has.
+        const sellableUnits = existing?.soldWhole ? 1 : group.count;
         // Resolved once, so both the create and the update branch below send
         // the same thing - or, for a room type that never set a discount,
         // both omit it. See sendsFewerGuestDiscount.
@@ -280,7 +282,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     name: group.label,
                     external_id: rowExternalId,
                     property_id: nestizPropertyId!,
-                    units: group.count,
+                    units: sellableUnits,
                     max_guests: maxGuests,
                     guests_included: existing?.guestsIncluded ?? maxGuests,
                     extra_guest_fee: existing?.extraGuestFee ?? 0,
@@ -298,7 +300,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
         } else {
             await client.updateListing(listingId!, {
                 name: group.label,
-                units: group.count,
+                units: sellableUnits,
                 max_guests: maxGuests,
                 // Pushed on every sync, not only at creation: these decide
                 // what a per-guest platform quotes, and a listing left with
@@ -323,7 +325,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
                     externalId: rowExternalId,
                     nestizListingId: listingId,
                     nestizMode: mode,
-                    units: group.count,
+                    units: sellableUnits,
                     // A brand new listing has no calendar and no platform
                     // connected, whatever the old one had.
                     ...(remade ? { channels: [] } : {}),
@@ -342,7 +344,7 @@ export async function syncPropertyToNestiz(client: NestizClient, propertyId: str
 
         roomTypes.push({
             unitTypeSlug: slug, unitTypeLabel: group.label,
-            nestizListingId: listingId!, units: group.count, maxGuests, recovered, created,
+            nestizListingId: listingId!, units: sellableUnits, maxGuests, recovered, created,
         });
     }
 
@@ -583,7 +585,9 @@ export async function reconcileUnitCounts(propertyId?: string): Promise<{ roomTy
         if (!roomType.nestizListingId) continue;
         const units = await Unit.find({ propertyId: roomType.propertyId, status: 'Active' })
             .select('type').lean<{ type?: string }[]>();
-        const actual = units.filter((unit) => roomTypeSlug(unit.type) === roomType.unitTypeSlug).length;
+        const rooms = units.filter((unit) => roomTypeSlug(unit.type) === roomType.unitTypeSlug).length;
+        // Sold whole: one unit on the platforms, whatever the room count.
+        const actual = roomType.soldWhole && rooms > 0 ? 1 : rooms;
         if (actual === 0 || actual === roomType.units) continue;
 
         await NestizOutbox.create({
@@ -621,6 +625,8 @@ export type NestizStatus = {
         units?: number;
         liveUnitCount: number;
         unitsDrifted: boolean;
+        /** The platforms sell all the rooms of this type as one (nestizWholeUnit.ts). */
+        soldWhole: boolean;
         maxGuests?: number;
         otaRateUSD?: number;
         otaMinStay?: number;
@@ -684,7 +690,9 @@ export async function getNestizStatus(client: NestizClient, propertyId: string):
                 modeMatches: Boolean(mode && row.nestizMode === mode),
                 ...(row.units !== undefined ? { units: row.units } : {}),
                 liveUnitCount,
-                unitsDrifted: liveUnitCount > 0 && row.units !== liveUnitCount,
+                // Sold whole, the platforms are meant to see one unit.
+                unitsDrifted: liveUnitCount > 0 && row.units !== (row.soldWhole ? 1 : liveUnitCount),
+                soldWhole: Boolean(row.soldWhole),
                 ...(row.maxGuestsOverride !== undefined ? { maxGuests: row.maxGuestsOverride } : {}),
                 ...(row.otaRateUSD !== undefined ? { otaRateUSD: row.otaRateUSD } : {}),
                 ...(row.otaMinStay !== undefined ? { otaMinStay: row.otaMinStay } : {}),

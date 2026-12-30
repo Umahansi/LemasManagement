@@ -23,6 +23,8 @@ export type NestizRoomTypeStatus = {
     /** Active Units of this type right now - differs from `units` when someone added or removed a room. */
     liveUnitCount: number
     unitsDrifted: boolean
+    /** The platforms sell all the rooms of this type as ONE (a villa of several bedrooms). */
+    soldWhole?: boolean
     maxGuests?: number
     otaRateUSD?: number
     otaMinStay?: number
@@ -79,6 +81,10 @@ export const setRoomTypeRate = (
     roomTypeId: string,
     body: { otaRateUSD: number; otaMinStay?: number | null; maxGuestsOverride?: number | null }
 ) => apiClient.put(`/nestiz/room-types/${roomTypeId}/rate`, body).then((r) => r.data)
+
+/** Sell every room of this type as one on the platforms. Refused while a platform is live on it. */
+export const setSoldWhole = (roomTypeId: string, soldWhole: boolean) =>
+    apiClient.put<{ changed: boolean }>(`/nestiz/room-types/${roomTypeId}/sold-whole`, { soldWhole }).then((r) => r.data)
 
 export const pushCalendar = (propertyId: string, full = false) =>
     apiClient.post<PushCalendarResult>(`/nestiz/properties/${propertyId}/push-calendar`, { full }).then((r) => r.data)

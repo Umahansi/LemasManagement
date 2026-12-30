@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { NestizRoomTypeStatus, RoomTypeRates } from '../services/nestizService'
 import type { Unit } from '../services/unitService'
 import {
-    bookedPerNight, iso, monthCells, MONTHS_LONG, roomTypeSlug, startOfDay, type StayLike,
+    bookedPerNight, platformRoomsToSell, iso, monthCells, MONTHS_LONG, roomTypeSlug, startOfDay, type StayLike,
 } from './ratesListDays'
 import { nightlyOf } from './useRoomTypeRates'
 
@@ -46,9 +46,10 @@ function MonthBlock({ roomType, units, bookings, rates, month }: {
     const booked = useMemo(() => bookedPerNight(bookings, unitIds, days), [bookings, unitIds, days])
     const openByDay = useMemo(() => {
         const map = new Map<string, number>()
-        days.forEach((d, i) => map.set(iso(d), Math.max(0, total - (booked[i] ?? 0))))
+        const toSell = platformRoomsToSell(booked, total, roomType.soldWhole)
+        days.forEach((d, i) => map.set(iso(d), toSell[i] ?? 0))
         return map
-    }, [days, booked, total])
+    }, [days, booked, total, roomType.soldWhole])
 
     const today = startOfDay(new Date())
 

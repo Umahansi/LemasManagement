@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import Guest from "../guests/Guest";
-import { onBookingCancelled } from "../nestiz/nestizBookingHooks";
+import { afterBookingSaved, onBookingCancelled } from "../nestiz/nestizBookingHooks";
+import { syncCompanionsFor } from "../nestiz/nestizWholeUnit";
 
 /**
  * Taking a booking out of Lemas.
@@ -31,5 +32,15 @@ export async function removeBooking(booking: {
     const guestsRemoved = (await Guest.deleteMany({ bookingId: booking._id })).deletedCount ?? 0;
     // After the save, so the row the hook reads is already cancelled.
     const nestiz = booking.nestizBookingId ? await onBookingCancelled(booking as never) : undefined;
+    if (!booking.nestizBookingId) {
+        // Never sent on its own, but a villa sold whole may be held for it -
+        // and a platform booking's companion rooms go with it.
+        try {
+            await syncCompanionsFor(booking._id);
+            await afterBookingSaved((booking as { propertyId?: unknown }).propertyId);
+        } catch (error) {
+            console.error("[nestiz] villa update after removal failed:", (error as Error).message);
+        }
+    }
     return { kind: "cancelled", guestsRemoved, nestiz };
 }

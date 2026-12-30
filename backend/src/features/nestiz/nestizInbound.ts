@@ -38,7 +38,9 @@ import { notifySyncChanges } from '../channels/syncNotifications';
 import NestizRoomType from './NestizRoomType';
 import { linkSameReservation } from '../bookings/sameReservation';
 import NestizOutbox from './NestizOutbox';
-import { weOwnTheNestizBooking } from './nestizOutbound';
+import { enqueueOutbound, weOwnTheNestizBooking } from './nestizOutbound';
+import { isOccupancyHold, syncCompanionsFor, unitsOfType } from './nestizWholeUnit';
+import { afterBookingSaved } from './nestizBookingHooks';
 import type { NestizMode } from './nestizClient';
 
 /** Nestiz `platform` -> Lemas `source`. */
@@ -181,6 +183,9 @@ export async function findMergeCandidates(
         // In MongoDB `null` matches a missing field as well as an explicit
         // null, which is precisely "never been near Nestiz".
         nestizBookingId: null,
+        // The other rooms of a villa a platform rented whole carry its source
+        // and dates but are not reservations of their own.
+        wholeUnitOf: null,
         status: { $not: /^cancelled$/i },
     }).sort({ createdAt: 1 });
 }
@@ -234,6 +239,13 @@ export async function processNestizBooking(
     const checkIn = asDay(payload.arrival);
     const checkOut = asDay(payload.departure);
     const cancelled = String(payload.status ?? '').toLowerCase() === 'cancelled';
+
+    // --- guard 0: one of our own villa holds coming back -------------------
+    // A room type sold whole is closed with holds that belong to no booking
+    // (nestizWholeUnit.ts). Their echo must not become a reservation.
+    if (platform === 'direct' && await isOccupancyHold(payload.id, reference)) {
+        return { action: 'echo-ignored', message: `our own occupancy hold ${payload.id}; ignored` };
+    }
 
     // --- guard 1: have we seen this exact Nestiz booking before? ----------
     const known = await Booking.findOne({ nestizBookingId: payload.id });
@@ -345,6 +357,7 @@ export async function processNestizBooking(
                 $set: { status: 'Cancelled', cancelledAt: new Date(), nestizRevision: revision },
             });
             auditBookingCancelled(viaChannelManager(), known, { why: 'cancelled on the platform' });
+            await wholeUnitFollowUp(known._id, property._id);
             // The unit is freed implicitly: every availability query excludes
             // cancelled bookings, so nothing has to be unset.
             if (!options.quiet) {
@@ -398,6 +411,7 @@ export async function processNestizBooking(
 
         await Booking.updateOne({ _id: known._id }, { $set: update });
         auditBookingUpdated(viaChannelManager(), known, { ...known.toObject(), ...update }, 'changed on the platform');
+        await wholeUnitFollowUp(known._id, property._id);
         return {
             action: 'updated',
             bookingId: String(known._id),
@@ -423,6 +437,25 @@ export async function processNestizBooking(
     const linkRooms = async () => {
         if (reference && platform !== 'direct') await linkSameReservation(property._id, reference, checkIn, checkOut);
     };
+
+    // --- guard 3b: the same reservation, already in Lemas by its number -----
+    // Imported from the platform's own reservation list, or typed in by hand
+    // with the booking number, before the channel manager could send it. If
+    // Lemas pushed it up as a hold of its own, the platform now holds the
+    // nights itself, so the hold is released and the booking becomes the
+    // platform's. Never a second copy of the guest.
+    if (reference && platform !== 'direct') {
+        const adopted = await adoptByReservationNumber(payload, property._id, source, reference, revision);
+        if (adopted) {
+            await linkRooms();
+            await wholeUnitFollowUp(adopted, property._id);
+            return {
+                action: 'merged',
+                bookingId: String(adopted),
+                message: `matched to the Lemas booking already holding ${sourceLabel(source)} reservation ${reference}`,
+            };
+        }
+    }
 
     // --- guard 4: the go-live merge --------------------------------------
     const candidates = await findMergeCandidates(property._id, checkIn, checkOut);
@@ -490,6 +523,7 @@ export async function processNestizBooking(
             'matched to the platform reservation',
         );
         await linkRooms();
+        await wholeUnitFollowUp(existing._id, property._id);
         return {
             action: 'merged',
             bookingId: String(existing._id),
@@ -498,7 +532,9 @@ export async function processNestizBooking(
     }
 
     // --- create -----------------------------------------------------------
-    const unitId = await findFreeUnitOfType(property._id, roomType.unitTypeSlug, checkIn, checkOut);
+    const unitId = roomType.soldWhole
+        ? await firstFreeInOrder(property._id, roomType.unitTypeSlug, checkIn, checkOut)
+        : await findFreeUnitOfType(property._id, roomType.unitTypeSlug, checkIn, checkOut);
     const overbooked = unitId === null;
 
     const created = await Booking.create({
@@ -517,6 +553,7 @@ export async function processNestizBooking(
             : {}),
     });
     await linkRooms();
+    await wholeUnitFollowUp(created._id, property._id);
     auditBookingCreated(viaChannelManager(), [created], {
         why: overbooked ? `no ${roomType.unitTypeLabel} was free, left unassigned (possible overbooking)` : 'new reservation from the platform',
     });
@@ -536,6 +573,69 @@ export async function processNestizBooking(
         bookingId: String(created._id),
         ...(overbooked ? { needsAttention: true } : {}),
     };
+}
+
+/**
+ * Links a platform reservation to the Lemas booking that already carries its
+ * number, releasing any hold Lemas had sent for it. Returns that booking's id,
+ * or null when there is none to link.
+ */
+async function adoptByReservationNumber(
+    payload: NestizBookingPayload,
+    propertyId: Types.ObjectId,
+    source: string,
+    reference: string,
+    revision: number,
+): Promise<Types.ObjectId | null> {
+    const candidates = await Booking.find({
+        propertyId,
+        otaReservationCode: reference,
+        status: { $not: /^cancel/i },
+        wholeUnitOf: null,
+    }).sort({ createdAt: 1 });
+    // One not already linked to a platform booking of its own. A reservation
+    // of several rooms arrives as several of these, one per room type.
+    const booking = candidates.find((b) => !b.nestizBookingId || weOwnTheNestizBooking(b as never));
+    if (!booking) return null;
+
+    const before = booking.toObject();
+    const ours = weOwnTheNestizBooking(booking as never)
+        ? (booking.nestizBookingIds?.length ? [...booking.nestizBookingIds] : (booking.nestizBookingId ? [booking.nestizBookingId] : []))
+        : [];
+    const set: Record<string, unknown> = { nestizBookingId: payload.id, nestizRevision: revision };
+    if (payload.guest?.email && !booking.guestEmail) set.guestEmail = String(payload.guest.email);
+    if (payload.guest?.phone && !booking.guestPhone) set.guestPhone = String(payload.guest.phone);
+    if (payload.guest?.country && !booking.guestCountry) set.guestCountry = String(payload.guest.country);
+    if (payload.guest?.name && /guest$/i.test(String(booking.guestName ?? ''))) set.guestName = String(payload.guest.name).trim();
+    await Booking.updateOne({ _id: booking._id }, { $set: set, $unset: { nestizBookingIds: '', nestizListingId: '' } });
+    for (const id of ours) {
+        await enqueueOutbound('booking.cancel', { nestizBookingId: id }, { bookingId: booking._id, propertyId });
+    }
+    auditBookingUpdated(systemActor(`${sourceLabel(source)} via channel manager`), before as never, { ...before, ...set } as never,
+        'matched to the platform reservation by its booking number');
+    return booking._id as Types.ObjectId;
+}
+
+/** A room type sold whole: the guest goes in its first room by name ("Deluxe Villa 1"), the rest are blocked. */
+async function firstFreeInOrder(propertyId: Types.ObjectId, slug: string, checkIn: Date, checkOut: Date): Promise<Types.ObjectId | null> {
+    for (const unitId of await unitsOfType(propertyId, slug)) {
+        if (await isUnitAvailable(unitId, checkIn, checkOut)) return unitId;
+    }
+    return null;
+}
+
+/**
+ * For a room type sold whole: the platform booking takes every room (companion
+ * bookings), and the holds are re-worked around it. A no-op for anything else.
+ * Never throws - the reservation itself is already saved.
+ */
+async function wholeUnitFollowUp(bookingId: unknown, propertyId: unknown): Promise<void> {
+    try {
+        await syncCompanionsFor(bookingId);
+        await afterBookingSaved(propertyId);
+    } catch (error) {
+        console.error('[nestiz] whole-unit follow-up failed:', (error as Error).message);
+    }
 }
 
 function sourceLabel(source: string): string {

@@ -40,6 +40,7 @@ import { isoDay, todayInColombo } from './nestizSync';
 import { closedRangesFor, shapeFor, splitStay, type StayShape } from './nestizLongStays';
 import type { NestizMode } from './nestizClient';
 import { randomUUID } from 'crypto';
+import { queueOccupancyForProperty } from './nestizWholeUnit';
 
 /** Lemas `source` -> the Nestiz channel that would own it. */
 const SOURCE_TO_CHANNEL: Record<string, NestizChannel> = {
@@ -153,6 +154,12 @@ export async function planOutbound(
     if (!roomType) return { send: false, reason: `no Nestiz listing mapped for room type "${slug}"` };
     if (!isUsableInMode({ nestizMode: roomType.nestizMode }, roomType.nestizListingId, mode)) {
         return { send: false, reason: `room type "${slug}" has no usable listing for ${mode} mode` };
+    }
+    if (roomType.soldWhole) {
+        // One hold per booking cannot work on a listing with a single unit -
+        // the second room booked would be refused. Its nights are held for
+        // all the rooms together instead (queueOccupancyForProperty).
+        return { send: false, reason: `${roomType.unitTypeLabel} is sold whole; its nights are held together for all its rooms` };
     }
 
     // --- did this booking come from an OTA through Nestiz? ----------------
@@ -542,5 +549,7 @@ export async function backfillProperty(propertyId: string, mode: NestizMode, tod
     }
 
     result.skipped = [...reasons.entries()].map(([reason, count]) => ({ reason, count }));
+    // Room types sold whole hold their nights together, not per booking.
+    result.queued += await queueOccupancyForProperty(propertyId);
     return result;
 }

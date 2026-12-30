@@ -15,6 +15,9 @@ import Booking from '../bookings/Booking';
 import Property from '../properties/property';
 import { sendPushToAllUsers } from '../notifications/pushService';
 import { NestizError, type NestizClient } from './nestizClient';
+import { syncOccupancyHolds } from './nestizWholeUnit';
+import { weOwnTheNestizBooking } from './nestizOutbound';
+import { todayInColombo } from './nestizSync';
 
 /**
  * Backoff per attempt, in minutes, then hourly. Roughly Nestiz's own webhook
@@ -85,6 +88,14 @@ export async function dispatch(client: NestizClient, row: any): Promise<void> {
             // now would hold a room in Nestiz that nothing in Lemas points at,
             // so nothing could ever release it.
             if (row.bookingId && !(await Booking.exists({ _id: row.bookingId, status: { $not: /^cancel/i } }))) return;
+            // Linked to the platform's own reservation while this waited (an
+            // imported booking the platform has since sent itself): the
+            // platform holds the nights now, and a hold on top would count
+            // the guest twice.
+            if (row.bookingId) {
+                const current = await Booking.findById(row.bookingId).select('nestizBookingId nestizListingId otaReservationCode').lean<any>();
+                if (current?.nestizBookingId && !weOwnTheNestizBooking(current)) return;
+            }
             const created = await client.createBooking(payload as any, row.idempotencyKey);
             // Stored immediately, in the same step that created it. Without
             // this the next run would create a second Nestiz booking for the
@@ -142,6 +153,14 @@ export async function dispatch(client: NestizClient, row: any): Promise<void> {
                         next ? { $set: { nestizBookingId: next } } : { $unset: { nestizBookingId: '' } }
                     );
                 }
+            }
+            return;
+        }
+        case 'occupancy.sync': {
+            const result = await syncOccupancyHolds(client, payload.roomTypeId, todayInColombo());
+            if (result.conflicts.length) {
+                // Recorded on the bookings already; this makes it loud too.
+                await alertVillaClash(row.propertyId, result.conflicts.map((c) => `${c.arrival} - ${c.departure}`).join(', '));
             }
             return;
         }
@@ -236,6 +255,20 @@ export async function retryFailedOutboxRow(id: string | Types.ObjectId): Promise
         { $set: { status: 'pending', attempts: 0, nextAttemptAt: new Date() }, $unset: { lastError: '' } }
     );
     return updated.modifiedCount > 0;
+}
+
+/** A villa sold whole could not be closed on the platforms for some nights. */
+export async function alertVillaClash(propertyId: unknown, ranges: string): Promise<void> {
+    try {
+        const property = propertyId ? await Property.findById(propertyId).select('title').lean<any>() : null;
+        await sendPushToAllUsers({
+            title: `${property?.title ?? 'Lemas'}: possible double booking`,
+            body: `The villa could not be closed on the platforms for ${ranges} - a platform had already sold it.`,
+            url: '/bookings',
+        });
+    } catch (error) {
+        console.error('[nestiz] villa clash alert failed', (error as Error).message);
+    }
 }
 
 /**

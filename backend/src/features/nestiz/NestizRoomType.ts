@@ -123,6 +123,13 @@ const nestizRoomType = new mongoose.Schema({
     // if a fifth Deluxe Room is added and this stays at 4, Nestiz under-sells;
     // if a room is removed and this stays high, it oversells.
     units: { type: Number },
+    // The rooms of this type are parts of ONE thing the platforms sell whole -
+    // Victoria Hideout's four villa bedrooms are one "Deluxe Villa" for ten
+    // guests on Booking.com. The listing then has a single unit, any booking
+    // on any of the rooms closes it (an occupancy hold, see
+    // nestizWholeUnit.ts), and a platform booking takes every room in Lemas.
+    // Staff still book the rooms one by one.
+    soldWhole: { type: Boolean },
     // Explicit USD rate for the OTAs. Never derived from Unit.pricePerNight,
     // which is LKR and internal - no conversion happens anywhere in this
     // integration. Unset means this room type is not ready: no calendar push

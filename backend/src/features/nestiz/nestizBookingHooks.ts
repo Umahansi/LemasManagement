@@ -13,6 +13,10 @@ import {
     enqueueOutbound, planOutbound, queueBookingCancel, queueBookingUpdate,
     type BookingLike,
 } from './nestizOutbound';
+import NestizRoomType from './NestizRoomType';
+import { queueOccupancyForProperty, syncCompanionsFor, syncOccupancyHolds } from './nestizWholeUnit';
+import { todayInColombo } from './nestizSync';
+import { alertVillaClash } from './nestizOutboxWorker';
 
 /**
  * A member of staff is waiting, so one attempt with a short timeout. The
@@ -101,12 +105,16 @@ export async function pushNewBookingNow(booking: BookingLike): Promise<SyncPushO
  * a count per room type and has no idea which physical room is which.
  */
 export async function onBookingChanged(bookingId: unknown): Promise<string> {
+    // A villa rented whole blocks its other rooms whether or not the channel
+    // manager is in use - it is about Lemas's own calendar.
+    await companionsQuietly(bookingId);
     const mode = await modeOrUndefined();
     if (!mode) return 'no Nestiz key configured';
     try {
         const booking = await Booking.findById(bookingId).lean<BookingLike | null>();
         if (!booking) return 'booking not found';
         const plan = await queueBookingUpdate(booking, mode);
+        await afterBookingSaved(booking.propertyId);
         return plan.send ? `queued ${plan.operation}` : plan.reason;
     } catch (error) {
         // Logged, never thrown: the booking is already saved, and failing the
@@ -118,10 +126,12 @@ export async function onBookingChanged(bookingId: unknown): Promise<string> {
 
 /** A booking was cancelled. Releases the nights in Nestiz. */
 export async function onBookingCancelled(booking: BookingLike): Promise<string> {
+    await companionsQuietly(booking._id);
     const mode = await modeOrUndefined();
     if (!mode) return 'no Nestiz key configured';
     try {
         const plan = await queueBookingCancel(booking, mode);
+        await afterBookingSaved(booking.propertyId);
         return plan.send ? 'queued' : plan.reason;
     } catch (error) {
         console.error('[nestiz] onBookingCancelled failed:', (error as Error).message);
@@ -142,4 +152,43 @@ export async function onSyncedBookingChanged(bookingId: unknown): Promise<string
 
 export async function onSyncedBookingRemoved(booking: BookingLike): Promise<string> {
     return onBookingCancelled(booking);
+}
+
+/**
+ * After any booking of a property is saved, changed or cancelled: brings the
+ * holds of its room types sold whole up to date (nestizWholeUnit.ts).
+ *
+ * Tried at once, because until it runs a villa with a guest just booked into
+ * one of its rooms is still for sale on the platforms. If Nestiz is slow or
+ * down it is queued instead, and the outbox keeps trying. Never throws.
+ */
+export async function afterBookingSaved(propertyId: unknown): Promise<void> {
+    try {
+        if (!propertyId || !(await modeOrUndefined())) return;
+        const roomTypes = await NestizRoomType.find({ propertyId, soldWhole: true, nestizListingId: { $ne: null } })
+            .select('_id').lean<{ _id: unknown }[]>();
+        if (roomTypes.length === 0) return;
+        const client = nestizClientFromEnv({ maxAttempts: 1, timeoutMs: SYNC_TIMEOUT_MS });
+        for (const rt of roomTypes) {
+            try {
+                const result = await syncOccupancyHolds(client, rt._id as never, todayInColombo());
+                if (result.conflicts.length) {
+                    await alertVillaClash(propertyId, result.conflicts.map((c) => `${c.arrival} - ${c.departure}`).join(', '));
+                }
+            } catch (error) {
+                console.error('[nestiz] villa hold update failed, queued:', (error as Error).message);
+                await queueOccupancyForProperty(propertyId);
+            }
+        }
+    } catch (error) {
+        console.error('[nestiz] afterBookingSaved failed:', (error as Error).message);
+    }
+}
+
+async function companionsQuietly(bookingId: unknown): Promise<void> {
+    try {
+        await syncCompanionsFor(bookingId);
+    } catch (error) {
+        console.error('[nestiz] villa companions failed:', (error as Error).message);
+    }
 }

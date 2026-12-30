@@ -91,6 +91,12 @@ const booking = new mongoose.Schema({
     // POST /api/bookings/group) - unset for every ordinary single-unit
     // booking, including all pre-existing ones.
     groupId : {type:String, index:true},
+    // Set on the rooms a platform booking blocks without being in them: a
+    // villa sold whole on Booking.com is one reservation, but it takes all
+    // four bedrooms in Lemas. Points at the booking that really holds the
+    // guest; these follow its dates and are cancelled with it
+    // (nestizWholeUnit.ts). Carry no price.
+    wholeUnitOf : {type:mongoose.Schema.Types.ObjectId, index:true},
     // Email of the staff member who created this booking, from the JWT - not
     // a User ref, so this stays meaningful even if that account is later
     // removed from the allowlist (see adminRoute.ts). Set once at creation,

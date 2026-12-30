@@ -5,6 +5,8 @@ import {
 } from 'lucide-react'
 import type { PropertyDetailContext } from '../components/PropertyDetailLayout'
 import NestizConnect from '../components/NestizConnect'
+import SoldWholeToggle from '../components/SoldWholeToggle'
+import ReservationImport from '../components/ReservationImport'
 import NestizWebhook from '../components/NestizWebhook'
 import NestizModeStrip from '../components/NestizModeStrip'
 import { useNestizStatus, nestizErrorText } from '../components/useNestizStatus'
@@ -136,6 +138,10 @@ export default function ChannelManagerPage() {
                             rates stay inside Lemas. Neither the kind nor the currency can be changed afterwards.
                         </p>
                     </section>
+
+                    <Section title="Existing reservations" hint="Bring in a platform's reservations from its own list">
+                        <ReservationImport propertyId={property._id} />
+                    </Section>
                 </div>
             </div>
         )
@@ -191,11 +197,21 @@ export default function ChannelManagerPage() {
                     {connectable.length === 0
                         ? <p className="text-sm text-muted-foreground">Nothing to connect until a room type exists in Nestiz.</p>
                         : connectable.map((rt) => (
-                            <NestizConnect
-                                key={rt.id} roomTypeId={rt.id} roomTypeLabel={rt.label}
-                                onChanged={() => { void reload() }}
-                            />
+                            <div key={rt.id}>
+                                <SoldWholeToggle roomType={rt} onChanged={() => { void reload() }} />
+                                <NestizConnect
+                                    roomTypeId={rt.id} roomTypeLabel={rt.label}
+                                    onChanged={() => { void reload() }}
+                                />
+                            </div>
                         ))}
+                </Section>
+
+                {/* Go-live: the reservations made before connecting. Booking.com
+                    can also send them again (Import bookings, per platform above);
+                    Agoda never does, so a list is the only way for those. */}
+                <Section title="Existing reservations" hint="Bring in a platform's reservations from its own list">
+                    <ReservationImport propertyId={property._id} />
                 </Section>
 
                 <Section title="Maintenance" hint="Re-send, repair, switch off">

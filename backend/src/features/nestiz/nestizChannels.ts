@@ -16,6 +16,7 @@ import NestizOutbox from './NestizOutbox';
 import { isUsableInMode } from './nestizRules';
 import { CALENDAR_WINDOW_DAYS, NestizSyncError, todayInColombo } from './nestizSync';
 import { effectiveRateUSD } from './nestizRateCalendar';
+import { unitsOfType } from './nestizWholeUnit';
 import type { NestizChannelOption, NestizClient, NestizMode } from './nestizClient';
 
 /** Nights of calendar a platform needs before it is worth activating. */
@@ -109,11 +110,18 @@ export async function preflight(
     //    whole calendar with none of them known, and the first hours sell
     //    rooms that are already occupied.
     const futureFrom = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const wholeUnitIds = (await Promise.all(
+        (await NestizRoomType.find({ propertyId: property._id, soldWhole: true }).select('unitTypeSlug').lean<{ unitTypeSlug: string }[]>())
+            .map((rt) => unitsOfType(property._id, rt.unitTypeSlug))
+    )).flat();
     const unsent = await Booking.countDocuments({
         propertyId: property._id,
         checkOut: { $gte: futureFrom },
         status: { $not: /^cancel/i },
         nestizBookingId: null,
+        // Rooms of a type sold whole are held together, not one by one, so
+        // they never carry an id of their own (nestizWholeUnit.ts).
+        ...(wholeUnitIds.length ? { unitId: { $nin: wholeUnitIds } } : {}),
         // Only the ones Nestiz could not know about by itself.
         $or: [{ icalUid: null }, { icalUid: { $exists: false } }, { source: { $not: /^(booking\.com|airbnb|expedia|agoda)$/i } }],
     });

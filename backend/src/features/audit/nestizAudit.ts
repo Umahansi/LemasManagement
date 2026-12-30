@@ -181,6 +181,21 @@ const RULES: Rule[] = [
         },
     },
     {
+        method: 'PUT', re: /^\/room-types\/([^/]+)\/sold-whole$/, scope: 'roomType',
+        describe: ({ before, after }) => {
+            const was = Boolean((before as { soldWhole?: boolean } | null)?.soldWhole);
+            const now = Boolean((after as { soldWhole?: boolean } | null)?.soldWhole);
+            if (was === now) return null;
+            return {
+                category: 'channel', action: now ? 'channel.sold-whole-on' : 'channel.sold-whole-off',
+                summary: now
+                    ? `Now selling ${label(after)} whole on the platforms: any room booked closes it, a platform booking takes every room`
+                    : `Stopped selling ${label(after)} whole: the platforms sell its rooms one by one again`,
+                changes: [{ field: 'Sold as one on the platforms', from: was ? 'Yes' : 'No', to: now ? 'Yes' : 'No' }],
+            };
+        },
+    },
+    {
         method: 'POST', re: /^\/room-types\/([^/]+)\/channels\/([^/]+)\/rate-mappings$/, scope: 'roomType',
         describe: ({ m, before, after }) => ({
             category: 'rates', action: 'rates.linked-rates',

@@ -20,6 +20,7 @@ import notificationRoutes from './features/notifications/notificationRoute'
 import ownerRoutes from './features/owner/ownerRoute'
 import nestizRoutes from './features/nestiz/nestizRoute'
 import auditRoutes from './features/audit/auditRoute'
+import reservationImportRoutes from './features/reservationImport/reservationImportRoute'
 import { startNestizCrons } from './features/nestiz/nestizCron'
 import { handleNestizWebhook } from './features/nestiz/nestizWebhook'
 import { startPushCleanupCrons } from './features/notifications/pushCleanup'
@@ -63,6 +64,7 @@ app.use('/api/channels', channelRoutes)
 // everything else under it is admin-only - see nestizRoute.ts.
 app.use('/api/nestiz', nestizRoutes)
 app.use('/api/audit', auditRoutes)
+app.use('/api/reservation-import', reservationImportRoutes)
 
 //swagger
 app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec, { customCss: darkStyle }))

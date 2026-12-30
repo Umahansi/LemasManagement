@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { NestizRoomTypeStatus } from '../services/nestizService'
 import type { Unit } from '../services/unitService'
 import {
-    bookedPerNight, iso, monthCells, monthsFrom, MONTHS_LONG, roomTypeSlug, startOfDay,
+    bookedPerNight, platformRoomsToSell, iso, monthCells, monthsFrom, MONTHS_LONG, roomTypeSlug, startOfDay,
     type StayLike,
 } from './ratesListDays'
 
@@ -52,10 +52,10 @@ export default function RatesYearView({ roomTypes, units, bookings, from, filter
             const pool = mine.length > 0 ? mine : units
             const ids = new Set(pool.map((u) => u._id))
             const total = rt.liveUnitCount || ids.size || 1
-            const booked = bookedPerNight(bookings, ids, days)
+            const toSell = platformRoomsToSell(bookedPerNight(bookings, ids, days), total, rt.soldWhole)
             days.forEach((d, i) => {
                 const key = iso(d)
-                open.set(key, (open.get(key) ?? 0) + Math.max(0, total - (booked[i] ?? 0)))
+                open.set(key, (open.get(key) ?? 0) + (toSell[i] ?? 0))
             })
         }
         return open

@@ -11,6 +11,12 @@ import {
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
+import NestizOccupancyHold from './NestizOccupancyHold';
+import { queueOccupancyForProperty, syncAllOccupancy } from './nestizWholeUnit';
+import NestizOutbox from './NestizOutbox';
+import Unit from '../properties/Unit';
+import { roomTypeSlug } from '../properties/directIcalExport';
+import { randomUUID } from 'crypto';
 import type { NestizBookingPayload } from './nestizInbound';
 import Booking from '../bookings/Booking';
 import {
@@ -63,7 +69,9 @@ const tickHandler = async (req: Request, res: Response) => {
         const extended = await extendCalendarWindows();
         const reconciled = await reconcileUnitCounts();
         const outbox = await runNestizOutbox(client);
-        res.json({ polled, extended: extended.length, reconciled, outbox });
+        // Villas sold whole: the same safety net the in-process cron runs.
+        const villas = await syncAllOccupancy(client, todayInColombo());
+        res.json({ polled, extended: extended.length, reconciled, outbox, villaHolds: villas.length });
     } catch (error) {
         res.status(500).json({ message: (error as Error).message });
     }
@@ -175,6 +183,70 @@ router.put('/room-types/:id/rate', async (req: Request, res: Response) => {
 
 /**
  * @swagger
+ * /api/nestiz/room-types/{id}/sold-whole:
+ *  put:
+ *    summary: Sell every room of this type as ONE on the platforms (a villa of several bedrooms). The listing gets one unit, any booked room closes it, and a platform booking blocks every room.
+ *    description: Refused while a platform is connected on this room type, because changing what is for sale under a live connection would sell the wrong thing until it settles. Body {soldWhole:boolean}.
+ */
+router.put('/room-types/:id/sold-whole', async (req: Request, res: Response) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) {
+            res.status(404).json({ message: 'Room type not found' });
+            return;
+        }
+        if (typeof req.body?.soldWhole !== 'boolean') {
+            res.status(400).json({ message: 'soldWhole must be true or false' });
+            return;
+        }
+        const soldWhole: boolean = req.body.soldWhole;
+        const roomType = await NestizRoomType.findById(req.params.id);
+        if (!roomType) {
+            res.status(404).json({ message: 'Room type not found' });
+            return;
+        }
+        const live = (roomType.channels ?? []).filter((c: any) => c.status === 'connected').map((c: any) => c.channel);
+        if (live.length) {
+            res.status(409).json({
+                message: `Disconnect ${live.join(', ')} from ${roomType.unitTypeLabel} first. Changing how it is sold while a platform `
+                    + `is live would offer the wrong number of rooms until everything caught up.`,
+            });
+            return;
+        }
+        if (Boolean(roomType.soldWhole) === soldWhole) {
+            res.json({ roomType, changed: false });
+            return;
+        }
+        roomType.soldWhole = soldWhole;
+        await roomType.save();
+
+        if (roomType.nestizListingId) {
+            const rooms = (await Unit.find({ propertyId: roomType.propertyId, status: 'Active' }).select('type').lean<{ type?: string }[]>())
+                .filter((u) => roomTypeSlug(u.type) === roomType.unitTypeSlug).length;
+            await NestizOutbox.create({
+                kind: 'listing.update', idempotencyKey: randomUUID(),
+                payload: { listingId: roomType.nestizListingId, patch: { units: soldWhole ? 1 : rooms } },
+                propertyId: roomType.propertyId, roomTypeId: roomType._id,
+            });
+            // Turning it on replaces each booking's own hold with the shared
+            // ones; turning it off cancels the shared ones, and the bookings
+            // are then sent one by one again.
+            await queueOccupancyForProperty(roomType.propertyId);
+            if (!soldWhole) {
+                const mode = await currentMode(nestizClientFromEnv());
+                await NestizOutbox.create({
+                    kind: 'occupancy.sync', idempotencyKey: randomUUID(),
+                    payload: { roomTypeId: String(roomType._id) }, propertyId: roomType.propertyId, roomTypeId: roomType._id,
+                });
+                await backfillProperty(String(roomType.propertyId), mode);
+            }
+            await runNestizOutbox(nestizClientFromEnv());
+        }
+        res.json({ roomType, changed: true });
+    } catch (error) { fail(error, res); }
+});
+
+/**
+ * @swagger
  * /api/nestiz/properties/{id}/push-calendar:
  *  post:
  *    summary: Queue a calendar push for every priced room type - flat USD rate, open for sale, today to today+365. Pass full=true to rewrite the whole window instead of only the new nights.
@@ -251,6 +323,11 @@ router.post('/properties/:id/release-orphans', async (req: Request, res: Respons
         for (const b of live) {
             if (b.nestizBookingId) heldIds.add(b.nestizBookingId);
             for (const x of b.nestizBookingIds ?? []) heldIds.add(x);
+        }
+        // A villa sold whole is closed by holds that belong to no booking.
+        // They are what keeps it off sale, not orphans.
+        for (const h of await NestizOccupancyHold.find({ propertyId: id }).select('nestizBookingId').lean<{ nestizBookingId?: string }[]>()) {
+            if (h.nestizBookingId) heldIds.add(h.nestizBookingId);
         }
 
         type Found = { nestizBookingId: string; listingId?: string; guest?: string | null; arrival?: string; departure?: string; reference?: string | null };

@@ -1,5 +1,6 @@
 import cron from 'node-cron';
-import { extendCalendarWindows, reconcileUnitCounts } from './nestizSync';
+import { extendCalendarWindows, reconcileUnitCounts, todayInColombo } from './nestizSync';
+import { syncAllOccupancy } from './nestizWholeUnit';
 import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { nestizClientFromEnv } from './nestizClient';
@@ -71,6 +72,15 @@ export function startNestizCrons(): void {
             const result = await runNestizOutbox(client);
             if (result.claimed > 0) {
                 console.log(`[nestiz] outbox: ${result.succeeded} sent, ${result.retrying} retrying, ${result.failed} failed`);
+            }
+            // Safety net for villas sold whole: a booking change that reached
+            // no hook (an iCal cancellation, a script) is caught here within
+            // five minutes. Touches Nestiz only where something differs.
+            for (const r of await syncAllOccupancy(client, todayInColombo())) {
+                if (r.created || r.cancelled || r.released) {
+                    console.log(`[nestiz] villa holds: ${r.created} added, ${r.cancelled} released, ${r.released} old holds replaced`);
+                }
+                if (r.conflicts.length) console.error('[nestiz] villa could not be closed for', JSON.stringify(r.conflicts));
             }
         });
     });
