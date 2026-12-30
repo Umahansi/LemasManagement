@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { GridApi } from 'ag-grid-community'
-import { deleteBooking, getBookings } from '../services/bookingService'
-import type { RemovalReason } from '../utils/askRemoval'
+import { bulkCancelBookings, deleteBooking, getBookings } from '../services/bookingService'
+import { askBulkRemoval, type RemovalReason } from '../utils/askRemoval'
+import { isTypedPlatformBooking } from '../utils/bookingSource'
 import { getProperties } from '../../properties/services/propertyService'
 import { groupBookingsForDisplay, type GroupedForDisplay } from '../utils/groupBookings'
 
@@ -181,6 +182,48 @@ export function useBookingsList(propertyId?: string) {
         }
     }
 
+    // Bulk delete. Ids are display rows (one per reservation); the rooms
+    // behind each are cancelled with it, as the bin button does.
+    const [selectedIds, setSelectedIds] = useState<string[]>([])
+    const [bulkBusy, setBulkBusy] = useState(false)
+    const [bulkMessage, setBulkMessage] = useState<string | null>(null)
+    const toggleSelected = (id: string) =>
+        setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    const clearSelection = () => {
+        setSelectedIds([])
+        gridApiRef.current?.deselectAll()
+    }
+
+    const handleBulkDelete = async (rows: DisplayBooking[]) => {
+        const live = rows.filter((b) => b.status !== 'Cancelled')
+        if (live.length === 0) return
+        const answer = await askBulkRemoval(live)
+        if (!answer) return
+        const typedIds = new Set(live.filter((b) => isTypedPlatformBooking(b)).flatMap((b) => b.groupBookingIds ?? [b._id]))
+        const ids = live.flatMap((b) => b.groupBookingIds ?? [b._id])
+        setBulkBusy(true)
+        setBulkMessage(null)
+        try {
+            const result = await bulkCancelBookings(ids, answer.typed === 'platform-cancelled')
+            const done = new Set([...result.cancelled, ...result.alreadyCancelled, ...result.notFound])
+            // Typed-in platform bookings entered by mistake just go; everything else stays as a record.
+            const goes = (id: string) => answer.typed === 'entry-removed' && typedIds.has(id)
+            setBookings((prev) => prev
+                .filter((b) => !(done.has(b._id) && goes(b._id)))
+                .map((b) => (done.has(b._id) ? { ...b, status: 'Cancelled' } : b)))
+            const reservations = live.filter((b) => (b.groupBookingIds ?? [b._id]).every((id) => done.has(id))).length
+            setBulkMessage(result.failed.length
+                ? `Cancelled ${reservations} of ${live.length}. ${result.failed.length} room${result.failed.length === 1 ? '' : 's'} could not be cancelled - try those again.`
+                : `Cancelled ${reservations} booking${reservations === 1 ? '' : 's'}.`)
+            clearSelection()
+        } catch (error) {
+            console.error('Error cancelling bookings.', error)
+            setBulkMessage('Could not cancel them. Nothing was changed for the ones that failed - try again.')
+        } finally {
+            setBulkBusy(false)
+        }
+    }
+
     const propertyMap = useMemo(() => {
         const map: Record<string, BookingProperty> = {}
         properties.forEach((p) => {
@@ -257,6 +300,14 @@ export function useBookingsList(propertyId?: string) {
         loading,
         propertyMap,
         handleDelete,
+        selectedIds,
+        setSelectedIds,
+        toggleSelected,
+        clearSelection,
+        handleBulkDelete,
+        bulkBusy,
+        bulkMessage,
+        setBulkMessage,
         totalBookings: groupedBookings.length,
         paginatedBookings,
         filteredBookings,

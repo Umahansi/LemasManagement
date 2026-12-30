@@ -13,7 +13,7 @@ import Unit from '../properties/Unit';
 import NestizRoomType from './NestizRoomType';
 import NestizOutbox from './NestizOutbox';
 import { parseSignatureHeader, verifySignature } from './nestizWebhook';
-import { PLATFORM_TO_SOURCE, processNestizBooking } from './nestizInbound';
+import { PLATFORM_TO_SOURCE, processNestizBooking, salesAmount } from './nestizInbound';
 
 dotenv.config();
 
@@ -74,6 +74,14 @@ check('booking -> booking.com', PLATFORM_TO_SOURCE['booking'], 'booking.com');
 check('airbnb', PLATFORM_TO_SOURCE['airbnb'], 'airbnb');
 check('expedia', PLATFORM_TO_SOURCE['expedia'], 'expedia');
 check('agoda', PLATFORM_TO_SOURCE['agoda'], 'agoda');
+
+console.log('\n--- the sale, commission included ---');
+// Agoda and Airbnb put the host payout in `amount`; guest_total is the sale everywhere.
+check('guest total wins over a payout amount', salesAmount({ amount: 400, totals: { guest_total: 470, host_payout: 400 } }), 470);
+check('Booking.com: guest total, not the payout in amount', salesAmount({ amount: 425, totals: { guest_total: 500, host_payout: 425 } }), 500);
+check('no totals: amount', salesAmount({ amount: 500 }), 500);
+check('totals not worked out (null): amount', salesAmount({ amount: 500, totals: { guest_total: null, host_payout: null } }), 500);
+check('nothing at all', salesAmount({}), undefined);
 
 // ---------------------------------------------------------------------------
 (async () => {
@@ -138,6 +146,15 @@ try {
     check('amountLKR untouched', b1.amountLKR ?? null, null);
     check('a unit was assigned', Boolean(b1.unitId), true);
     check('revision stored', b1.nestizRevision, 1);
+
+    console.log('\n  an Agoda booking is recorded at the sale, not the payout');
+    const rAgoda = await processNestizBooking(
+        payload({ platform: 'agoda', arrival: '2027-06-10', departure: '2027-06-12', amount: 400, totals: { guest_total: 470, host_payout: 400 } }),
+        { mode: 'test', quiet: true },
+    );
+    const bAgoda = await Booking.findById(rAgoda.bookingId).lean<any>();
+    check('total price is the guest total', [bAgoda.totalPrice, bAgoda.amountUSD, bAgoda.pricePerNight], [470, 470, 235]);
+    await Booking.deleteOne({ _id: rAgoda.bookingId });
     // Nothing inbound may ever queue an outbound push, or the two sides would
     // bounce the same stay between them forever.
     check('nothing was queued to push back', await NestizOutbox.countDocuments({ propertyId }), 0);

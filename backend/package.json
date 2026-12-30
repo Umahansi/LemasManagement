@@ -50,7 +50,7 @@
     "test:notifications": "ts-node src/features/notifications/ownerNotifications.test.ts",
     "test:bookings": "ts-node src/features/bookings/removeBooking.test.ts && ts-node src/features/bookings/notCancelled.test.ts",
     "test:audit": "ts-node src/features/audit/audit.test.ts",
-    "test:import": "ts-node src/features/reservationImport/bookingComPdf.test.ts && ts-node src/features/reservationImport/reservationImport.test.ts",
+    "test:import": "ts-node src/features/reservationImport/bookingComPdf.test.ts && ts-node src/features/reservationImport/csvReservations.test.ts && ts-node src/features/reservationImport/reservationImport.test.ts",
     "db:copy-to-dev": "node scripts/copy-prod-to-dev.js"
   },
   "keywords": [],

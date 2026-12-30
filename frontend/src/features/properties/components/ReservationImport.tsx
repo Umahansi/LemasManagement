@@ -2,14 +2,15 @@ import { useMemo, useState } from 'react'
 import { FileUp, Loader2 } from 'lucide-react'
 import axios from 'axios'
 import {
-    commitReservationImport, previewReservationImport,
-    type ImportAction, type ImportPreview,
+    commitReservationImport, previewReservationImport, IMPORT_PLATFORMS,
+    type ImportAction, type ImportPlatform, type ImportPreview,
 } from '../services/reservationImportService'
 
 // Existing reservations from a platform's own list, at go-live.
 //
-// Upload Booking.com's Reservations page saved as a PDF, see what each row
-// would become, choose, add. Nothing is saved until Add, and adding the same
+// Upload the platform's reservation list - Booking.com's Reservations page as
+// a PDF, or any supported platform's list as CSV - see what each row would
+// become, choose, add. Nothing is saved until Add, and adding the same
 // file twice adds nothing the second time.
 
 const LABEL: Record<ImportAction, string> = {
@@ -43,7 +44,9 @@ const messageOf = (err: unknown, fallback: string) =>
     axios.isAxiosError(err) && err.response?.data?.message ? String(err.response.data.message) : fallback
 
 export default function ReservationImport({ propertyId }: { propertyId: string }) {
+    const [platform, setPlatform] = useState<ImportPlatform>('booking.com')
     const [file, setFile] = useState<File | null>(null)
+    const platformLabel = IMPORT_PLATFORMS.find((p) => p.value === platform)?.label ?? platform
     const [preview, setPreview] = useState<ImportPreview | null>(null)
     const [overrides, setOverrides] = useState<Record<string, string>>({})
     /** Booking numbers left unticked; everything addable is ticked by default. */
@@ -55,7 +58,7 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
     const load = async (f: File, o: Record<string, string>) => {
         setBusy('preview'); setError(null)
         try {
-            setPreview(await previewReservationImport(propertyId, f, o))
+            setPreview(await previewReservationImport(propertyId, platform, f, o))
         } catch (err) {
             setPreview(null)
             setError(messageOf(err, 'Could not read that file'))
@@ -74,6 +77,11 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
         if (f) void load(f, overrides)
     }
 
+    // Room names are remembered per platform, so a new platform starts clean.
+    const choosePlatform = (p: ImportPlatform) => {
+        setPlatform(p); setFile(null); setPreview(null); setOverrides({}); setUnticked(new Set()); setDone(null); setError(null)
+    }
+
     const chooseType = (name: string, unitType: string) => {
         const next = { ...overrides, [name]: unitType }
         setOverrides(next)
@@ -84,7 +92,7 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
         if (!preview || !file || selected.length === 0) return
         setBusy('add'); setError(null)
         try {
-            const result = await commitReservationImport({ propertyId, rows: preview.parsed, overrides, selected })
+            const result = await commitReservationImport({ propertyId, source: platform, rows: preview.parsed, overrides, selected })
             const parts = []
             if (result.added) parts.push(`Added ${result.added} reservation${result.added === 1 ? '' : 's'}`)
             if (result.filledIn) parts.push(`filled in ${result.filledIn}`)
@@ -108,21 +116,48 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
     return (
         <div className="space-y-3 text-sm">
             <p className="text-muted-foreground">
-                For reservations made before this property was connected. In the Booking.com extranet open
-                <strong> Reservations</strong>, set the dates, set <strong>Show</strong> to the most per page,
-                and save the page as a PDF (Print &rarr; Save as PDF). Only what is on the page is read, and the
-                file is not kept.
+                For reservations made before this property was connected. Only what is in the file is read, and
+                the file is not kept.
             </p>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input bg-card px-3 py-1.5 font-medium text-foreground hover:bg-muted">
-                {busy === 'preview' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
-                {file ? 'Choose another PDF' : 'Upload PDF'}
-                <input
-                    type="file" accept="application/pdf,.pdf" className="hidden"
-                    onChange={(e) => { onFile(e.target.files?.[0] ?? null); e.target.value = '' }}
-                />
-            </label>
-            {file && <span className="ml-2 text-xs text-muted-foreground">{file.name}</span>}
+            <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    From
+                    <select
+                        value={platform} disabled={busy !== null}
+                        onChange={(e) => choosePlatform(e.target.value as ImportPlatform)}
+                        className="rounded-md border border-input bg-card px-2 py-1.5 text-sm text-foreground"
+                    >
+                        {IMPORT_PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                    </select>
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input bg-card px-3 py-1.5 font-medium text-foreground hover:bg-muted">
+                    {busy === 'preview' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+                    {file ? 'Choose another file' : platform === 'booking.com' ? 'Upload PDF or CSV' : 'Upload CSV'}
+                    <input
+                        type="file" className="hidden"
+                        accept={platform === 'booking.com' ? 'application/pdf,.pdf,text/csv,.csv' : 'text/csv,.csv'}
+                        onChange={(e) => { onFile(e.target.files?.[0] ?? null); e.target.value = '' }}
+                    />
+                </label>
+                {file && <span className="text-xs text-muted-foreground">{file.name}</span>}
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+                {platform === 'booking.com' ? (
+                    <>
+                        In the extranet open <strong>Reservations</strong> and set the dates. Then either
+                        <strong> Download</strong> the list as CSV, or set <strong>Show</strong> to the most per page and
+                        save the page as a PDF (Print &rarr; Save as PDF).
+                    </>
+                ) : (
+                    <>
+                        Export the bookings list from the {platformLabel} extranet
+                        as CSV. If it downloads as Excel, open it and use Save As &rarr; CSV. It needs the booking number,
+                        check-in and check-out; guest, room type, status and price are read when they are there.
+                    </>
+                )}
+            </p>
 
             {error && <p className="text-red-600 dark:text-red-400">{error}</p>}
             {done && <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">{done}.</p>}
@@ -137,7 +172,7 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
 
                     {preview.roomNames.length > 0 && (
                         <div className="rounded-lg border border-border p-3">
-                            <p className="mb-2 text-xs font-medium text-muted-foreground">Booking.com&rsquo;s room names, and the Lemas room type each one is</p>
+                            <p className="mb-2 text-xs font-medium text-muted-foreground">{platformLabel}&rsquo;s room names, and the Lemas room type each one is</p>
                             <div className="space-y-1.5">
                                 {preview.roomNames.map((rn) => (
                                     <label key={rn.name} className="flex flex-wrap items-center gap-2">
@@ -173,8 +208,10 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
                             const room = r.rooms_planned.length
                                 ? r.rooms_planned.join(', ')
                                 : `${r.rooms > 1 ? `${r.rooms} × ` : ''}${r.unitType ?? r.roomName}`
+                            const money = (n: number) => `${r.currency === 'USD' || !r.currency ? 'US$' : `${r.currency} `}${n.toFixed(2)}`
+                            // The sale, commission included - the commission is shown so that is plain.
                             const price = r.price !== null
-                                ? `${r.currency === 'USD' || !r.currency ? 'US$' : `${r.currency} `}${r.price.toFixed(2)}`
+                                ? `${money(r.price)}${r.commission ? ` (incl. ${money(r.commission)} commission)` : ''}`
                                 : null
                             return (
                                 <li key={r.bookingNumber} className={`flex gap-3 px-3 py-2.5 text-xs ${addable ? '' : 'text-muted-foreground'}`}>
@@ -218,7 +255,7 @@ export default function ReservationImport({ propertyId }: { propertyId: string }
                             Add {selected.length} reservation{selected.length === 1 ? '' : 's'}
                         </button>
                         <span className="text-xs text-muted-foreground">
-                            {preview.rows.length} read from {preview.pages} page{preview.pages === 1 ? '' : 's'}.
+                            {preview.rows.length} read{file && /\.pdf$/i.test(file.name) ? ` from ${preview.pages} page${preview.pages === 1 ? '' : 's'}` : ''}.
                             New ones go in a free room of the type chosen; on a connected property the other platforms close those nights too.
                         </span>
                     </div>

@@ -3,7 +3,8 @@
 // Needed at go-live, for the reservations made before the property was
 // connected. Booking.com sends those again on request (Import bookings in the
 // channel manager); Agoda never does, and some properties are not on the
-// channel manager at all. So the platform's list is read (bookingComPdf.ts)
+// channel manager at all. So the platform's list is read (bookingComPdf.ts
+// for Booking.com's PDF, csvReservations.ts for any platform's CSV)
 // and turned into bookings here, in two steps:
 //
 //   preview  - what each row would become, saving nothing
@@ -32,7 +33,10 @@ import type { BookingComRow } from './bookingComPdf';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
-export type ImportSource = 'booking.com';
+export const IMPORT_SOURCES = ['booking.com', 'agoda', 'expedia'] as const;
+export type ImportSource = (typeof IMPORT_SOURCES)[number];
+const LABELS: Record<ImportSource, string> = { 'booking.com': 'Booking.com', agoda: 'Agoda', expedia: 'Expedia' };
+export const platformLabel = (source: ImportSource) => LABELS[source];
 
 export type ImportAction =
     | 'add'                // new, and there is room
@@ -83,6 +87,7 @@ export async function previewImport(
 ): Promise<Preview> {
     const property = await Property.findById(propertyId).select('_id').lean();
     if (!property) throw new Error('Property not found');
+    const label = platformLabel(source);
 
     const units = await Unit.find({ propertyId, status: 'Active' }).select('_id name type').lean<UnitRow[]>();
     const typeLabels = [...new Map(units.filter((u) => u.type).map((u) => [roomTypeSlug(u.type), String(u.type)])).values()];
@@ -144,9 +149,9 @@ export async function previewImport(
         const liveMatch = byNumber.find((b) => isActive(b.status));
         if (row.status === 'cancelled' || row.status === 'no-show') {
             if (liveMatch) {
-                say('cancelled-on-platform', `${row.statusText} on Booking.com, but still booked in Lemas - cancel it there if the guest is not coming`,
+                say('cancelled-on-platform', `${row.statusText} on ${label}, but still booked in Lemas - cancel it there if the guest is not coming`,
                     { matchedBookingId: String(liveMatch._id) });
-            } else say('cancelled', `${row.statusText} on Booking.com - nothing to add`);
+            } else say('cancelled', `${row.statusText} on ${label} - nothing to add`);
             continue;
         }
         if (byNumber.length) {
@@ -232,7 +237,7 @@ export async function commitImport(
 
     const units = await Unit.find({ propertyId }).select('_id name').lean<UnitRow[]>();
     const unitByName = new Map(units.map((u) => [String(u.name), u._id]));
-    const label = source === 'booking.com' ? 'Booking.com' : source;
+    const label = platformLabel(source);
     const stamp = new Date().toISOString().slice(0, 10);
 
     for (const row of preview.rows) {

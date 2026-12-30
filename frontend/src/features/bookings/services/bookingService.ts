@@ -58,6 +58,14 @@ const deleteBooking = async(id: string, platformCancelled = false) => {
   return response.data;
 }
 
+// Several at once, each exactly as deleteBooking would. platformCancelled
+// applies to the hand-entered platform bookings among them.
+export type BulkCancelResult = { cancelled: string[]; alreadyCancelled: string[]; notFound: string[]; failed: { id: string; message: string }[] }
+const bulkCancelBookings = async(ids: string[], platformCancelled = false): Promise<BulkCancelResult> => {
+  const response = await apiClient.post('/bookings/bulk-cancel', { ids, platformCancelled });
+  return response.data;
+}
+
 // Updates only the actual-amount-received fields shown on the property's
 // Income tab - independent of the booking's own totalPrice/currency.
 const updateBookingIncome = async(id: string, data: { amountLKR?: number | null; amountUSD?: number | null }) => {
@@ -65,4 +73,4 @@ const updateBookingIncome = async(id: string, data: { amountLKR?: number | null;
   return response.data;
 }
 
-export {getBookings,getBookedUnitIds,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking,updateBookingIncome};
+export {getBookings,getBookedUnitIds,createBooking,getBooking,updateBooking,deleteBooking,createGroupBooking,getBookingGroup,updateGroupBooking,updateBookingIncome,bulkCancelBookings};

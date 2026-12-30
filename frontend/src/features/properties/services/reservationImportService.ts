@@ -1,7 +1,15 @@
 import apiClient from '../../../shared/services/apiClient'
 
 // Bringing a platform's existing reservations into Lemas from its own list
-// (Booking.com's Reservations page saved as a PDF). Admin only.
+// (Booking.com's Reservations page saved as a PDF, or any supported
+// platform's list as CSV). Admin only.
+
+export const IMPORT_PLATFORMS = [
+    { value: 'booking.com', label: 'Booking.com' },
+    { value: 'agoda', label: 'Agoda' },
+    { value: 'expedia', label: 'Expedia' },
+] as const
+export type ImportPlatform = (typeof IMPORT_PLATFORMS)[number]['value']
 
 export type ImportAction =
     | 'add' | 'fill-in' | 'exists' | 'cancelled' | 'cancelled-on-platform'
@@ -42,11 +50,11 @@ export type ImportPreview = {
     problems: string[]
 }
 
-export const previewReservationImport = (propertyId: string, file: File, overrides: Record<string, string>) => {
+export const previewReservationImport = (propertyId: string, source: ImportPlatform, file: File, overrides: Record<string, string>) => {
     const form = new FormData()
     form.append('file', file)
     form.append('propertyId', propertyId)
-    form.append('source', 'booking.com')
+    form.append('source', source)
     form.append('overrides', JSON.stringify(overrides))
     return apiClient.post<ImportPreview>('/reservation-import/preview', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -55,9 +63,10 @@ export const previewReservationImport = (propertyId: string, file: File, overrid
 
 export const commitReservationImport = (body: {
     propertyId: string
+    source: ImportPlatform
     rows: ParsedReservation[]
     overrides: Record<string, string>
     selected: string[]
 }) => apiClient.post<{ added: number; filledIn: number; bookingIds: string[]; skipped: { bookingNumber: string; reason: string }[] }>(
-    '/reservation-import/commit', { ...body, source: 'booking.com' },
+    '/reservation-import/commit', body,
 ).then((r) => r.data)

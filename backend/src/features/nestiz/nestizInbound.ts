@@ -82,11 +82,29 @@ export type NestizBookingPayload = {
     infants?: number | null;
     rooms?: number | null;
     amount?: number | null;
+    /** Worked out by Nestiz for every platform; see salesAmount(). */
+    totals?: { guest_total?: number | null; host_payout?: number | null } | null;
     currency?: string | null;
     ota_reservation_code?: string | null;
     notes?: string | null;
     revision?: number;
 };
+
+/**
+ * The sale: what the guest paid, commission included. That is the figure a
+ * booking is recorded at in Lemas (the income reports count sales).
+ *
+ * `amount` is not that. Nestiz documents it as the host payout for Agoda,
+ * Airbnb and prepaid Trip.com, and Booking.com reservations came in at the
+ * payout too (the price after commission). So Nestiz's `totals.guest_total`,
+ * worked out the same way for every platform, comes first, for all of them.
+ * `amount` is only the fallback for when Nestiz could not work it out.
+ */
+export function salesAmount(payload: Pick<NestizBookingPayload, 'amount' | 'totals'>): number | undefined {
+    const gross = payload.totals?.guest_total;
+    if (typeof gross === 'number' && Number.isFinite(gross) && gross > 0) return gross;
+    return typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? payload.amount : undefined;
+}
 
 export type InboundAction =
     | 'created' | 'updated' | 'cancelled' | 'merged'
@@ -382,11 +400,12 @@ export async function processNestizBooking(
         if (payload.guest?.email) update.guestEmail = String(payload.guest.email);
         if (payload.guest?.phone) update.guestPhone = String(payload.guest.phone);
         if (payload.guest?.country) update.guestCountry = String(payload.guest.country);
-        if (typeof payload.amount === 'number') {
-            update.amountUSD = payload.amount;
-            update.totalPrice = payload.amount;
+        const sale = salesAmount(payload);
+        if (sale !== undefined) {
+            update.amountUSD = sale;
+            update.totalPrice = sale;
             const n = nightsOf(payload);
-            if (n > 0) update.pricePerNight = payload.amount / n;
+            if (n > 0) update.pricePerNight = sale / n;
         }
         if (reference) update.otaReservationCode = reference;
 
@@ -468,6 +487,7 @@ export async function processNestizBooking(
     }
 
     const guests = guestCount(payload);
+    const sale = salesAmount(payload);
     const commonFields: Record<string, unknown> = {
         nestizBookingId: payload.id,
         nestizRevision: revision,
@@ -483,20 +503,18 @@ export async function processNestizBooking(
         // made-up number in the income reports. Staff fill LKR in by hand, as
         // they already do for every iCal-synced reservation.
         currency: 'USD',
-        ...(typeof payload.amount === 'number' ? { amountUSD: payload.amount } : {}),
+        ...(sale !== undefined ? { amountUSD: sale } : {}),
         // Also written as the booking's own price, not just as money received.
         // Without these the booking has no price at all, and the booking form
         // falls back to the unit's rate - which is in LKR - while the booking
         // says USD. A $261.78 reservation then reads as "USD 60,000", which is
         // what the Bungalow's first live booking showed.
         //
-        // `amount` is what the guest pays. The host payout after commission is
-        // lower and sits in `totals.host_payout`, but what belongs here is the
-        // figure the booking was made at.
-        ...(typeof payload.amount === 'number'
+        // The sale, commission included - see salesAmount().
+        ...(sale !== undefined
             ? {
-                totalPrice: payload.amount,
-                ...(nightsOf(payload) > 0 ? { pricePerNight: payload.amount / nightsOf(payload) } : {}),
+                totalPrice: sale,
+                ...(nightsOf(payload) > 0 ? { pricePerNight: sale / nightsOf(payload) } : {}),
             }
             : {}),
         ...(reference ? { otaReservationCode: reference } : {}),

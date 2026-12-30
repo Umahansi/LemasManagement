@@ -1,3 +1,4 @@
+import { Loader2, Trash2, X } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import Pagination from '../../../shared/components/Pagination'
 import type { BookingsListState, DisplayBooking } from '../hooks/useBookingsList'
@@ -28,7 +29,18 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
         itemsPerPage,
         setCurrentPage,
         setItemsPerPage,
+        filteredBookings,
+        selectedIds,
+        toggleSelected,
+        clearSelection,
+        handleBulkDelete,
+        bulkBusy,
+        bulkMessage,
+        setBulkMessage,
     } = state
+
+    // Only what is on screen counts, and nothing already cancelled.
+    const selected = filteredBookings.filter((b) => selectedIds.includes(b._id) && b.status !== 'Cancelled')
 
     if (loading) return <SkeletonRows />
     if (bookings.length === 0) {
@@ -37,6 +49,34 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
 
     return (
         <div className="flex h-full min-h-0 flex-col">
+            {!isClient && (selected.length > 0 || bulkMessage) && (
+                <div className="mx-4 mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm sm:mx-5" role="status">
+                    {selected.length > 0 ? (
+                        <>
+                            <span className="font-medium text-foreground">{selected.length} selected</span>
+                            <button
+                                type="button" disabled={bulkBusy}
+                                onClick={() => { void handleBulkDelete(selected) }}
+                                className="inline-flex items-center gap-1.5 rounded-md bg-destructive px-3 py-1.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                                {bulkBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                                {bulkBusy ? 'Cancelling…' : 'Cancel selected'}
+                            </button>
+                            <button type="button" disabled={bulkBusy} onClick={clearSelection} className="rounded-md px-2 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                                Clear
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <span className="text-foreground">{bulkMessage}</span>
+                            <button type="button" onClick={() => setBulkMessage(null)} aria-label="Dismiss" className="ml-auto rounded p-1 text-muted-foreground hover:bg-muted">
+                                <X className="h-4 w-4" />
+                            </button>
+                        </>
+                    )}
+                </div>
+            )}
+
             {/* Desktop / tablet: AG Grid (own paging, column filters, ⋮ menus) */}
             <div className="hidden min-h-0 flex-1 px-4 pb-4 pt-4 sm:px-5 sm:pb-5 md:block">
                 <BookingsGrid state={state} showProperty={showProperty} onEdit={onEdit} />
@@ -57,6 +97,17 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
                                     onKeyDown={isClient ? undefined : (e) => e.key === 'Enter' && onEdit(booking)}
                                     className={`flex gap-3 px-4 py-4 ${isClient ? '' : 'active:bg-muted'}`}
                                 >
+                                    {!isClient && (
+                                        <input
+                                            type="checkbox" className="mt-1 h-4 w-4 shrink-0"
+                                            disabled={booking.status === 'Cancelled' || bulkBusy}
+                                            checked={selectedIds.includes(booking._id)}
+                                            onClick={(e) => e.stopPropagation()}
+                                            onKeyDown={(e) => e.stopPropagation()}
+                                            onChange={() => toggleSelected(booking._id)}
+                                            aria-label={`Select ${booking.guestName}`}
+                                        />
+                                    )}
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="truncate font-medium text-foreground">{booking.guestName}</span>

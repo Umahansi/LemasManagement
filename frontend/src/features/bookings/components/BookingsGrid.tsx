@@ -1,7 +1,7 @@
 import { useAuth } from '../../auth/AuthContext'
 import { useEffect, useMemo } from 'react'
 import { AgGridReact } from 'ag-grid-react'
-import type { ColDef, ICellRendererParams } from 'ag-grid-community'
+import type { ColDef, ICellRendererParams, RowSelectionOptions } from 'ag-grid-community'
 import ColumnHeader from '../../../shared/components/dataGrid/ColumnHeader'
 import { dateFilterParams, gridTheme, numberFilterParams, textFilterParams } from '../../../shared/components/dataGrid/gridTheme'
 import type { BookingProperty, BookingsListState, DisplayBooking, ToggleableColumnId } from '../hooks/useBookingsList'
@@ -21,9 +21,23 @@ type Props = {
 }
 
 function BookingsGrid({ state, showProperty, onEdit }: Props) {
-    const { filteredBookings, propertyMap, visibleColumns, setVisibleColumns, handleDelete, gridApiRef } = state
+    const { filteredBookings, propertyMap, visibleColumns, setVisibleColumns, handleDelete, gridApiRef, setSelectedIds } = state
+
     // Clients: no Added-by (team names) and no edit / delete actions.
     const { isClient } = useAuth()
+
+    // Tick boxes for bulk delete. Cancelled bookings have nothing left to remove.
+    const rowSelection = useMemo<RowSelectionOptions<DisplayBooking> | undefined>(
+        () => (isClient ? undefined : {
+            mode: 'multiRow',
+            checkboxes: true,
+            headerCheckbox: true,
+            selectAll: 'currentPage',
+            enableClickSelection: false,
+            isRowSelectable: (node) => node.data?.status !== 'Cancelled',
+        }),
+        [isClient]
+    )
 
     const visible = new Set<string>(visibleColumns)
     const hideColumn = (colId: string) => setVisibleColumns(visibleColumns.filter((c) => c !== colId) as ToggleableColumnId[])
@@ -222,9 +236,13 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
             onGridReady={(e) => {
                 gridApiRef.current = e.api
             }}
+            rowSelection={rowSelection}
+            onSelectionChanged={(e) => setSelectedIds(e.api.getSelectedRows().map((r) => r._id))}
             onCellClicked={(e) => {
                 if (isClient) return
                 if (!e.data || e.column.getColId() === 'actions' || e.column.getColId() === 'addedBy') return
+                // The tick-box column selects; it doesn't open the booking.
+                if (e.column.getColId() === 'ag-Grid-SelectionColumn') return
                 onEdit(e.data)
             }}
             rowClass={isClient ? undefined : 'cursor-pointer'}

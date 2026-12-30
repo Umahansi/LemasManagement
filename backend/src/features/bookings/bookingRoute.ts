@@ -954,57 +954,103 @@ router.patch('/:id/income', async (req: Request, res: Response) => {
  *        description: Error cancelling booking
  */
 
+type CancelOutcome = 'cancelled' | 'already-cancelled' | 'not-found';
+
+/**
+ * Cancelling one booking, as the bin button does it - shared by DELETE /:id
+ * and POST /bulk-cancel so a batch is exactly a run of single cancellations.
+ */
+async function cancelOne(req: Request, id: string, wantsPlatformCancelled: boolean): Promise<{ outcome: CancelOutcome; nestiz?: unknown }> {
+    const booking = await Booking.findById(id);
+    if (!booking) return { outcome: 'not-found' };
+    // Already cancelled: don't notify the owners or release it twice.
+    if (isCancelled(booking.status)) return { outcome: 'already-cancelled' };
+
+    const cancelled = {
+        propertyId: booking.propertyId,
+        guestName: booking.guestName ?? 'A guest',
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+    };
+    const tellTheOwners = () => {
+        Property.findById(cancelled.propertyId).then((property) => {
+            sendPushToPropertyOwners(cancelled.propertyId, (modules) => ownerBookingCancelled({
+                propertyId: String(cancelled.propertyId),
+                propertyTitle: property?.title ?? 'Your property',
+                guestName: cancelled.guestName,
+                checkIn: new Date(cancelled.checkIn),
+                checkOut: new Date(cancelled.checkOut),
+            }, modules));
+        }).catch((err) => console.error('[push] send failed', err));
+    };
+
+    // Taken before removeBooking changes the row, for the audit log.
+    const before = booking.toObject();
+
+    // What cancelling involves is decided in removeBooking - see there.
+    const typed = isTypedPlatformBooking(booking);
+    const platformCancelled = typed && wantsPlatformCancelled;
+    if (platformCancelled) booking.platformCancelled = true;
+    const removal = await removeBooking(booking);
+    auditBookingCancelled(req, before, {
+        platformCancelled,
+        ...(typed && !platformCancelled ? { why: 'removed from Lemas only; the guest is still booked on the platform' } : {}),
+    });
+    // Otherwise the guest is still booked on the platform, so nobody is told it was cancelled.
+    if (!typed || platformCancelled) tellTheOwners();
+    return { outcome: 'cancelled', nestiz: removal.nestiz };
+}
+
 router.delete('/:id', async (req: Request, res: Response) => {
     try {
-        const booking = await Booking.findById(req.params.id);
-        if (!booking) {
-            res.json({ message: 'Booking deleted successfully' });
-            return;
-        }
-
-        // Already cancelled: don't notify the owners or release it twice.
-        if (isCancelled(booking.status)) {
-            res.json({ message: 'Booking already cancelled', cancelled: true });
-            return;
-        }
-
-        const cancelled = {
-            propertyId: booking.propertyId,
-            guestName: booking.guestName ?? 'A guest',
-            checkIn: booking.checkIn,
-            checkOut: booking.checkOut,
-        };
-        const tellTheOwners = () => {
-            Property.findById(cancelled.propertyId).then((property) => {
-                sendPushToPropertyOwners(cancelled.propertyId, (modules) => ownerBookingCancelled({
-                    propertyId: String(cancelled.propertyId),
-                    propertyTitle: property?.title ?? 'Your property',
-                    guestName: cancelled.guestName,
-                    checkIn: new Date(cancelled.checkIn),
-                    checkOut: new Date(cancelled.checkOut),
-                }, modules));
-            }).catch((err) => console.error('[push] send failed', err));
-        };
-
-        // Taken before removeBooking changes the row, for the audit log.
-        const before = booking.toObject();
-
-        // What cancelling involves is decided in removeBooking - see there.
-        const typed = isTypedPlatformBooking(booking);
-        const platformCancelled = typed && req.query.platformCancelled === 'true';
-        if (platformCancelled) booking.platformCancelled = true;
-        const removal = await removeBooking(booking);
-        auditBookingCancelled(req, before, {
-            platformCancelled,
-            ...(typed && !platformCancelled ? { why: 'removed from Lemas only; the guest is still booked on the platform' } : {}),
-        });
-        // Otherwise the guest is still booked on the platform, so nobody is told it was cancelled.
-        if (!typed || platformCancelled) tellTheOwners();
-
-        res.json({ message: 'Booking cancelled', cancelled: true, nestiz: removal.nestiz });
+        const result = await cancelOne(req, String(req.params.id), req.query.platformCancelled === 'true');
+        if (result.outcome === 'not-found') { res.json({ message: 'Booking deleted successfully' }); return; }
+        if (result.outcome === 'already-cancelled') { res.json({ message: 'Booking already cancelled', cancelled: true }); return; }
+        res.json({ message: 'Booking cancelled', cancelled: true, nestiz: result.nestiz });
     } catch (error) {
         res.status(500).json({ message: 'Error cancelling booking' });
     }
+});
+
+/**
+ * @swagger
+ * /api/bookings/bulk-cancel:
+ *  post:
+ *    summary: Cancel several bookings at once, each exactly as DELETE /bookings/{id} would.
+ *    requestBody:
+ *      content:
+ *        application/json:
+ *          schema:
+ *            type: object
+ *            properties:
+ *              ids: { type: array, items: { type: string }, maxItems: 200 }
+ *              platformCancelled: { type: boolean, description: For bookings staff typed in from a platform - true if the guest cancelled there too }
+ *    responses:
+ *      200:
+ *        description: What happened to each id
+ */
+const BULK_LIMIT = 200;
+router.post('/bulk-cancel', async (req: Request, res: Response) => {
+    const raw: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids = [...new Set(raw.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id));
+    if (ids.length === 0) { res.status(400).json({ message: 'Choose at least one booking' }); return; }
+    if (ids.length > BULK_LIMIT) { res.status(400).json({ message: `At most ${BULK_LIMIT} bookings at a time` }); return; }
+    const platformCancelled = req.body?.platformCancelled === true;
+
+    // One at a time: each cancellation can release nights on the channel
+    // manager, and those calls are rate limited.
+    const result = { cancelled: [] as string[], alreadyCancelled: [] as string[], notFound: [] as string[], failed: [] as { id: string; message: string }[] };
+    for (const id of ids) {
+        try {
+            const { outcome } = await cancelOne(req, id, platformCancelled);
+            if (outcome === 'cancelled') result.cancelled.push(id);
+            else if (outcome === 'already-cancelled') result.alreadyCancelled.push(id);
+            else result.notFound.push(id);
+        } catch (error) {
+            result.failed.push({ id, message: (error as Error).message });
+        }
+    }
+    res.json(result);
 });
 
 export default router
