@@ -41,6 +41,7 @@ export type SavedRoom = {
     checkOut: string
     pricePerNight?: number | null
     totalPrice?: number | null
+    fnbSale?: number | null
     mealType?: MealType
     mealSupplementPerNight?: number | null
     mealNights?: { mealType: MealType; supplement?: number | null }[]

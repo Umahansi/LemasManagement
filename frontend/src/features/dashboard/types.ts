@@ -7,6 +7,7 @@ export type DashboardBooking = {
     source: string;
     status: string;
     totalPrice?: number;
+    fnbSale?: number | null;
     pricePerNight?: number;
     currency?: string;
     guestPhone?: string;

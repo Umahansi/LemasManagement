@@ -11,6 +11,7 @@ export type StayBooking = {
     source?: string
     status?: string
     totalPrice?: number
+    fnbSale?: number | null
     currency?: string
 }
 

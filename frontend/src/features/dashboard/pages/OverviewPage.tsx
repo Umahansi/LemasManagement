@@ -9,6 +9,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useSelectedProperty } from '../../../shared/SelectedPropertyContext';
 import UpcomingMovements from '../components/UpcomingMovements';
 import type { DashboardBooking } from '../types';
+import { bookingTotal } from '../../bookings/utils/bookingTotal';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -149,8 +150,8 @@ function OverviewPage() {
             // Revenue: confirmed bookings checking in this month, totalled
             // separately per currency (no conversion between them).
             if (b.status === 'Confirmed' && inDay(b) >= monthStart && inDay(b) < monthEnd) {
-                if (b.currency === 'USD') revenueUSD += b.totalPrice ?? 0;
-                else revenue += b.totalPrice ?? 0;
+                if (b.currency === 'USD') revenueUSD += bookingTotal(b) ?? 0;
+                else revenue += bookingTotal(b) ?? 0;
             }
         });
         const totalNights = rooms * daysInMonth;

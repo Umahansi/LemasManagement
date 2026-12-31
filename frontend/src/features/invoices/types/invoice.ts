@@ -26,7 +26,9 @@ export type InvoiceState = {
     mealType?: string;
     currency: string;
     currencySymbol: string;
+    // Rooms and extra persons. balanceDue also covers fnbSale.
     subtotal: number;
+    fnbSale?: number;
     advancePayment: number;
     advancePaymentDate: string;
     balanceDue: number;

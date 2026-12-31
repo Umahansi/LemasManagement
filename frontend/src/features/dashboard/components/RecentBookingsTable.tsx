@@ -5,6 +5,7 @@ import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../../shared/components/dataGrid/DataGrid';
 import { dateFilterParams } from '../../../shared/components/dataGrid/gridTheme';
 import type { DashboardBooking } from '../types';
+import { bookingTotal } from '../../bookings/utils/bookingTotal'
 
 type PropertyMap = Record<string, { title: string } | undefined>;
 
@@ -55,7 +56,7 @@ function RecentBookingsTable({ bookings, propertyMap }: { bookings: DashboardBoo
         {
             colId: 'amount',
             headerName: 'Amount',
-            valueGetter: (p) => p.data?.totalPrice ?? null,
+            valueGetter: (p) => (p.data ? bookingTotal(p.data) : null),
             filter: 'agNumberColumnFilter',
             type: 'rightAligned',
             width: 140,

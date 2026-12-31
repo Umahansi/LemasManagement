@@ -3,6 +3,7 @@ import InvoiceTemplate from "./InvoiceTemplate"
 import Invoice from "./Invoice"
 import { resolveInvoiceKind, resolveInvoiceCurrencyVariant } from "./invoiceTemplates"
 import { renderInvoicePdf } from "./invoicePdfRenderer"
+import { placeFnb } from './invoiceFnb';
 import { convertPdfToDocx } from "./cloudConvert"
 import { getWordDownloadQuota, claimWordDownload } from "./wordDownloadQuota"
 import { authenticate, requireStaff } from "../auth/auth"
@@ -26,6 +27,10 @@ class RouteError extends Error {
     }
 }
 
+// Rooms plus F&B: what the invoice comes to before any advance.
+const invoiceTotal = (body: { subtotal?: number; fnbSale?: number }) =>
+    body.subtotal == null ? undefined : Math.round((body.subtotal + (Number(body.fnbSale) || 0)) * 100) / 100;
+
 // Shared by /generate and /generate-word - both need the exact same branded
 // PDF (the Word download converts it rather than re-laying it out), so the
 // property/template lookup and field-stamping only lives in one place.
@@ -48,9 +53,7 @@ async function buildInvoicePdf(body: Record<string, unknown>): Promise<{ pdfByte
 
     const currencySymbol = resolveCurrencySymbol(currency as string);
 
-    const pdfBytes = await renderInvoicePdf(
-        template.fileData,
-        template.fields,
+    const printed = placeFnb(
         {
             guestName: body.guestName as string,
             guestEmail: body.guestEmail as string,
@@ -69,8 +72,13 @@ async function buildInvoicePdf(body: Record<string, unknown>): Promise<{ pdfByte
             ...(body.mealType !== undefined ? { mealType: body.mealType as string } : {}),
             ...(body.guests !== undefined ? { guests: body.guests as number } : {}),
         },
+        Number(body.fnbSale) || 0,
+        template.fields,
         Array.isArray(lineItems) ? lineItems : undefined,
         template.rowHeight ?? undefined
+    );
+    const pdfBytes = await renderInvoicePdf(
+        template.fileData, template.fields, printed.data, printed.lineItems, template.rowHeight ?? undefined
     );
 
     return { pdfBytes, kind, currencyVariant };
@@ -119,7 +127,7 @@ router.post('/generate', async (req: Request, res: Response) => {
                         guestName: req.body.guestName,
                         checkIn: req.body.checkIn,
                         checkOut: req.body.checkOut,
-                        subtotal: req.body.subtotal,
+                        subtotal: invoiceTotal(req.body),
                         ...(generatedBy ? { generatedBy } : {}),
                     }))
                 );
@@ -132,7 +140,7 @@ router.post('/generate', async (req: Request, res: Response) => {
             category: 'property',
             action: `invoice.${kind}`,
             summary: `Generated ${kind === 'invoice' ? 'an invoice' : 'a proforma invoice'} (${currencyVariant}) for ${req.body.guestName || 'a guest'}`
-                + (req.body.subtotal != null ? `, subtotal ${req.body.subtotal}` : ''),
+                + (req.body.subtotal != null ? `, total ${invoiceTotal(req.body)}` : ''),
             actor: actorFrom(req),
             target: { type: 'invoice', ...(idsToRecord[0] ? { id: idsToRecord[0] } : {}), label: String(req.body.guestName ?? '') },
         });

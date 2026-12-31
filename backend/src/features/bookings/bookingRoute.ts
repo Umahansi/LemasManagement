@@ -400,7 +400,8 @@ router.post('/group', async (req: Request, res: Response) => {
                         propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                         checkIn: checkInDate, checkOut: checkOutDate,
                         pricePerNight: u.pricePerNight, ...pricing[i], currency, totalPrice: u.totalPrice,
-                        advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
+                        // On one room only, or it would be counted once per room.
+                        advancePayment, advancePaymentDate, fnbSale: i === 0 ? fnbSale : null, notes, source, status, groupId,
                         createdBy: req.user?.email,
                     })),
                     { session, ordered: true }
@@ -622,7 +623,7 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
         const session = await mongoose.startSession();
         try {
             await session.withTransaction(async () => {
-                for (const booking of toUpdate) {
+                for (const [i, booking] of toUpdate.entries()) {
                     const u = units.find((x: any) => String(x.unitId) === String(booking.unitId));
                     const pricing = pricingFor.get(String(booking.unitId))!;
                     await Booking.updateOne(
@@ -632,7 +633,8 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
                                 propertyId, guestName, guestEmail, guestCountry, guestPhone, guests,
                                 checkIn: checkInDate, checkOut: checkOutDate,
                                 pricePerNight: u.pricePerNight, ...pricing, currency, totalPrice: u.totalPrice,
-                                advancePayment, advancePaymentDate, fnbSale, notes, source, status,
+                                // On one room only, or it would be counted once per room.
+                                advancePayment, advancePaymentDate, fnbSale: i === 0 ? fnbSale : null, notes, source, status,
                             },
                             // Spreading the resolved plan can't clear a field it
                             // leaves out, so going back to one plan for the whole
@@ -657,11 +659,12 @@ router.put('/group/:groupId', async (req: Request, res: Response) => {
 
                 if (toCreateUnits.length > 0) {
                     const createdBookings = await Booking.insertMany(
-                        toCreateUnits.map((u: any) => ({
+                        toCreateUnits.map((u: any, i: number) => ({
                             propertyId, unitId: u.unitId, guestName, guestEmail, guestCountry, guestPhone, guests,
                             checkIn: checkInDate, checkOut: checkOutDate,
                             pricePerNight: u.pricePerNight, ...pricingFor.get(String(u.unitId)), currency, totalPrice: u.totalPrice,
-                            advancePayment, advancePaymentDate, fnbSale, notes, source, status, groupId,
+                            advancePayment, advancePaymentDate, fnbSale: i === 0 && toUpdate.length === 0 ? fnbSale : null,
+                            notes, source, status, groupId,
                             createdBy: req.user?.email,
                         })),
                         { session, ordered: true }
