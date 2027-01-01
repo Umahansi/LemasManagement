@@ -66,6 +66,7 @@ export default function NestizConnect({
     const [busy, setBusy] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
+    const [authLink, setAuthLink] = useState<{ channel: string; url: string } | null>(null)
     const [loading, setLoading] = useState(true)
 
     // ---- per-platform pricing: adjustment, preview, extra rates ----------
@@ -123,8 +124,11 @@ export default function NestizConnect({
         })
         if (result.authorization_url) {
             // oauth platforms need the owner to approve on their own site.
+            // Opened only after the server answers, so browsers often block
+            // the pop-up - the link stays on the card to click instead.
+            setAuthLink({ channel, url: result.authorization_url })
             window.open(result.authorization_url, '_blank', 'noopener')
-            return `Opened ${platform?.name ?? channel} to approve the connection. Come back here once it is done, then load the rooms.`
+            return `Approve the connection on ${platform?.name ?? channel} (the link below), then come back and load the rooms.`
         }
         return `${platform?.name ?? channel} is ${result.status ?? 'connected'}. Now choose which room it maps to.`
     })
@@ -133,6 +137,7 @@ export default function NestizConnect({
         const result = await getChannelOptions(roomTypeId, channel)
         setOptions(result.options)
         setOptionsFor(result.roomType)
+        setAuthLink(null)
         // Deliberately nothing preselected. Picking the first row for them
         // is how "Deluxe Twin" got chosen for "Deluxe Family room": the
         // mapping decides which beds are sold, and a default is an answer
@@ -224,6 +229,15 @@ export default function NestizConnect({
             {notice && (
                 <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
                     {notice}
+                </div>
+            )}
+            {authLink && authLink.channel === channel && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                    Not approved yet.{' '}
+                    <a href={authLink.url} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+                        Open {platform?.name ?? channel} to approve the connection
+                    </a>
+                    , sign in there as the account owner, then come back and press Load rooms.
                 </div>
             )}
 

@@ -38,7 +38,11 @@ async function buildInvoicePdf(body: Record<string, unknown>): Promise<{ pdfByte
     const kind = resolveInvoiceKind(status as string);
     const currencyVariant = resolveInvoiceCurrencyVariant(currency as string);
 
-    const template = await InvoiceTemplate.findOne({ propertyId, kind, currency: currencyVariant });
+    // A USD booking uses the USD template when the property has one, else
+    // the LKR one: amounts and currency labels come from the booking, so the
+    // same layout serves both.
+    const template = await InvoiceTemplate.findOne({ propertyId, kind, currency: currencyVariant })
+        ?? (currencyVariant === 'USD' ? await InvoiceTemplate.findOne({ propertyId, kind, currency: 'LKR' }) : null);
     if (!template) {
         throw new RouteError(404, 'No invoice template has been uploaded for this property yet');
     }
@@ -59,6 +63,7 @@ async function buildInvoicePdf(body: Record<string, unknown>): Promise<{ pdfByte
             nights: body.nights as number,
             pricePerNight: body.pricePerNight as number,
             currencySymbol,
+            currencyCode: currencyVariant,
             subtotal: body.subtotal as number,
             advancePayment: body.advancePayment as number,
             advancePaymentDate: body.advancePaymentDate as string,

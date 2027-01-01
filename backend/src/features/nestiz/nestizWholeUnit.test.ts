@@ -17,7 +17,7 @@ import { planOutbound } from './nestizOutbound';
 import { findMergeCandidates, processNestizBooking } from './nestizInbound';
 import {
     HOLD_REFERENCE_PREFIX, isOccupancyHold, occupancyRanges, planHolds, sameHold,
-    syncCompanionsFor, syncOccupancyHolds,
+    syncCompanionsFor, syncCompanionsForType, syncOccupancyHolds,
 } from './nestizWholeUnit';
 
 dotenv.config();
@@ -242,6 +242,24 @@ try {
     const placed = await Booking.findById(inbound.bookingId).lean<any>();
     check('a platform villa booking goes in Villa 1', String(placed.unitId), String(v1!._id));
     check('and blocks the other three', await Booking.countDocuments({ wholeUnitOf: placed._id, status: 'Confirmed' }), 3);
+
+    console.log('\n--- switching "sold whole" with platform bookings already in Lemas ---');
+    await Booking.updateMany({ propertyId }, { $set: { status: 'Cancelled' } });
+    await NestizRoomType.updateOne({ _id: villaType!._id }, { $set: { soldWhole: false } });
+    const before = await Booking.create({
+        propertyId, unitId: v1!._id, checkIn: day('2027-10-01'), checkOut: day('2027-10-03'),
+        guestName: 'Imported Earlier', source: 'booking.com', status: 'Confirmed', otaReservationCode: '5550002',
+    });
+    await syncCompanionsFor(before._id);
+    check('not sold whole: only its own room', await Booking.countDocuments({ wholeUnitOf: before._id, status: 'Confirmed' }), 0);
+    await NestizRoomType.updateOne({ _id: villaType!._id }, { $set: { soldWhole: true } });
+    let swept = await syncCompanionsForType(propertyId, 'deluxe-villa', now);
+    check('switched on: the booking already there blocks the other three', [swept.bookings, swept.created], [1, 3]);
+    swept = await syncCompanionsForType(propertyId, 'deluxe-villa', now);
+    check('running again adds nothing', swept.created, 0);
+    await NestizRoomType.updateOne({ _id: villaType!._id }, { $set: { soldWhole: false } });
+    swept = await syncCompanionsForType(propertyId, 'deluxe-villa', now);
+    check('switched off: the blocks are released', [swept.cancelled, await Booking.countDocuments({ wholeUnitOf: before._id, status: 'Confirmed' })], [3, 0]);
 } finally {
     await cleanup();
     await mongoose.disconnect();

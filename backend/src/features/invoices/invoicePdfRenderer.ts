@@ -36,7 +36,7 @@ function fitSize(font: PDFFont, text: string, maxSize: number, minSize: number, 
  */
 function drawField(
     page: PDFPage,
-    font: PDFFont,
+    fonts: { regular: PDFFont; bold: PDFFont },
     field: TemplateField,
     catalogEntry: InvoiceFieldCatalogEntry,
     data: InvoiceRenderData,
@@ -44,6 +44,7 @@ function drawField(
 ): void {
     const text = catalogEntry.resolve(data);
     if (!text) return;
+    const font = catalogEntry.bold ? fonts.bold : fonts.regular;
 
     page.drawRectangle({ x: field.x, y, width: field.width, height: field.height, color: rgb(1, 1, 1) });
 
@@ -88,7 +89,10 @@ export async function renderInvoicePdf(
         throw new Error("Invoice template PDF has no pages");
     }
 
-    const font = await pdfDoc.embedFont(StandardFonts.TimesRoman);
+    const fonts = {
+        regular: await pdfDoc.embedFont(StandardFonts.TimesRoman),
+        bold: await pdfDoc.embedFont(StandardFonts.TimesRomanBold),
+    };
 
     for (const field of fields) {
         const catalogEntry = getFieldCatalogEntry(field.key);
@@ -107,10 +111,10 @@ export async function renderInvoicePdf(
                     nights: item.nights,
                     subtotal: item.rowTotal,
                 };
-                drawField(page, font, field, catalogEntry, rowData, y);
+                drawField(page, fonts, field, catalogEntry, rowData, y);
             }
         } else {
-            drawField(page, font, field, catalogEntry, data, field.y);
+            drawField(page, fonts, field, catalogEntry, data, field.y);
         }
     }
 

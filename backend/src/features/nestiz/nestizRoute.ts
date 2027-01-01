@@ -12,7 +12,7 @@ import { runNestizOutbox } from './nestizOutboxWorker';
 import { pollNestizBookings } from './nestizPoller';
 import { backfillProperty } from './nestizOutbound';
 import NestizOccupancyHold from './NestizOccupancyHold';
-import { queueOccupancyForProperty, syncAllOccupancy } from './nestizWholeUnit';
+import { queueOccupancyForProperty, syncAllOccupancy, syncCompanionsForType } from './nestizWholeUnit';
 import NestizOutbox from './NestizOutbox';
 import Unit from '../properties/Unit';
 import { roomTypeSlug } from '../properties/directIcalExport';
@@ -218,6 +218,9 @@ router.put('/room-types/:id/sold-whole', async (req: Request, res: Response) => 
         }
         roomType.soldWhole = soldWhole;
         await roomType.save();
+        // Bookings already in Lemas: block (or release) the other rooms now,
+        // not only for bookings saved after the switch.
+        const companions = await syncCompanionsForType(roomType.propertyId, roomType.unitTypeSlug);
 
         if (roomType.nestizListingId) {
             const rooms = (await Unit.find({ propertyId: roomType.propertyId, status: 'Active' }).select('type').lean<{ type?: string }[]>())
@@ -241,7 +244,7 @@ router.put('/room-types/:id/sold-whole', async (req: Request, res: Response) => 
             }
             await runNestizOutbox(nestizClientFromEnv());
         }
-        res.json({ roomType, changed: true });
+        res.json({ roomType, changed: true, companions });
     } catch (error) { fail(error, res); }
 });
 

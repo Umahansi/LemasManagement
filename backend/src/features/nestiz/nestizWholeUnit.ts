@@ -502,3 +502,34 @@ export async function syncCompanionsFor(bookingId: unknown): Promise<{ created: 
     if (main.otaReservationCode) await linkSameReservation(main.propertyId, main.otaReservationCode, main.checkIn, main.checkOut);
     return out;
 }
+
+/**
+ * syncCompanionsFor for every current and future booking on a room type.
+ * Run when "sold whole" is switched: turning it on blocks the other rooms
+ * for platform bookings already in Lemas, turning it off releases them.
+ * Without it only bookings saved after the switch were covered.
+ */
+export async function syncCompanionsForType(
+    propertyId: Types.ObjectId | string,
+    slug: string,
+    today: Date = new Date(),
+): Promise<{ bookings: number; created: number; updated: number; cancelled: number; clashes: number }> {
+    const total = { bookings: 0, created: 0, updated: 0, cancelled: 0, clashes: 0 };
+    const unitIds = (await Unit.find({ propertyId }).select('_id type').lean<{ _id: Types.ObjectId; type?: string }[]>())
+        .filter((u) => roomTypeSlug(u.type) === slug).map((u) => u._id);
+    if (!unitIds.length) return total;
+    const from = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const mains = await Booking.find({
+        propertyId,
+        unitId: { $in: unitIds },
+        wholeUnitOf: null,
+        status: { $not: /^cancel/i },
+        checkOut: { $gt: from },
+    }).sort({ checkIn: 1 }).select('_id').lean<{ _id: Types.ObjectId }[]>();
+    for (const m of mains) {
+        const r = await syncCompanionsFor(m._id);
+        total.bookings++;
+        total.created += r.created; total.updated += r.updated; total.cancelled += r.cancelled; total.clashes += r.clashes;
+    }
+    return total;
+}
