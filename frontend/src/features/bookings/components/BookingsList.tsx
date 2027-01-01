@@ -1,3 +1,4 @@
+import { bookingTotal } from '../utils/bookingTotal'
 import { Loader2, Trash2, X } from 'lucide-react'
 import { useAuth } from '../../auth/AuthContext'
 import Pagination from '../../../shared/components/Pagination'
@@ -87,7 +88,7 @@ function BookingsList({ state, showProperty = false, onEdit, onNewBooking }: Pro
                 <ul className="divide-y divide-border md:hidden">
                     {bookings.map((booking) => {
                         const stay = stayInfo(booking.checkIn, booking.checkOut, booking.status)
-                        const total = formatMoney(booking.totalPrice, booking.currency)
+                        const total = formatMoney(bookingTotal(booking) ?? undefined, booking.currency)
                         return (
                             <li key={booking._id}>
                                 <div

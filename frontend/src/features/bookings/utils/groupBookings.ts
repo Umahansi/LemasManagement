@@ -2,7 +2,7 @@
 // when they share a groupId, or a platform's reservation code (a synced
 // Booking.com reservation arrives as one booking per room type).
 //
-// The first room stands for the reservation, with the total of all its rooms.
+// The first room stands for the reservation, with the room price and F&B of all its rooms.
 // groupBookingIds carries every room's booking id, so cancelling the row
 // cancels them all. A room that was cancelled while others remain is left out.
 export type GroupedForDisplay<T> = T & { groupBookingIds?: string[] };
@@ -16,6 +16,7 @@ type Groupable = {
     checkOut?: string;
     status?: string;
     totalPrice?: number;
+    fnbSale?: number | null;
 };
 
 // A 24-character id is our own booking id sent back by the sync, not a platform's code.
@@ -47,8 +48,10 @@ export function groupBookingsForDisplay<T extends Groupable>(bookings: T[]): Gro
         const rooms = live.length > 0 ? live : all;
         const first = rooms[0]!;
         if (rooms.length === 1) return first;
-        const priced = rooms.filter((b) => b.totalPrice != null);
-        const total = Math.round(priced.reduce((sum, b) => sum + b.totalPrice!, 0) * 100) / 100;
-        return { ...first, ...(priced.length ? { totalPrice: total } : {}), groupBookingIds: rooms.map((b) => b._id) };
+        const sum = (field: 'totalPrice' | 'fnbSale') => {
+            const amounts = rooms.map((b) => b[field]).filter((n) => n != null);
+            return amounts.length ? { [field]: Math.round(amounts.reduce((a, n) => a + n, 0) * 100) / 100 } : {};
+        };
+        return { ...first, ...sum('totalPrice'), ...sum('fnbSale'), groupBookingIds: rooms.map((b) => b._id) };
     });
 }

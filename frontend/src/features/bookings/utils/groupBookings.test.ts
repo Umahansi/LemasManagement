@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bookingTotal } from './bookingTotal.js';
 import { groupBookingsForDisplay } from './groupBookings.js';
 
 const room = (id: string, extra: object = {}) => ({
@@ -31,4 +32,12 @@ assert.deepEqual([part[0]!._id, part[0]!.totalPrice, part.length], ['b', 100, 1]
 assert.deepEqual(ids(groupBookingsForDisplay([
     room('a', { groupId: 'g', status: 'Cancelled' }), room('b', { groupId: 'g', status: 'Cancelled' }),
 ])), [['a', 'b']]);
+
+// F&B is kept on one room, whichever it is, and counts once in the total.
+const withFnb = groupBookingsForDisplay([room('a', { groupId: 'g', fnbSale: null }), room('b', { groupId: 'g', fnbSale: 45.5 })])[0]!;
+assert.equal(bookingTotal(withFnb), 245.5);
+assert.equal(bookingTotal({ totalPrice: 173.7, fnbSale: 20.1 }), 193.8);
+assert.equal(bookingTotal({ totalPrice: 100, fnbSale: null }), 100);
+assert.equal(bookingTotal({ fnbSale: 20 }), 20);
+assert.equal(bookingTotal({}), null);
 console.log('groupBookings: ALL PASS');

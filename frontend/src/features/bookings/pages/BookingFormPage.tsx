@@ -222,7 +222,8 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
                     status: booking.status || 'Confirmed',
                     advancePayment: inputText(booking.advancePayment),
                     advancePaymentDate: booking.advancePaymentDate ? String(booking.advancePaymentDate).slice(0, 10) : '',
-                    fnbSale: inputText(booking.fnbSale),
+                    // Kept on one room of the reservation, not always the one opened.
+                    fnbSale: inputText(rooms.reduce<number | null>((sum, r) => (r.fnbSale == null ? sum : (sum ?? 0) + r.fnbSale), null)),
                     notes: booking.notes || '',
                 });
                 setSaved({ source: canonicalSource(booking.source), createdBy: booking.createdBy, icalUid: booking.icalUid });
@@ -310,7 +311,9 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
 
     const priced = lines.map((line) => priceLine(line, standardFor(line.type), nights, defaultPlan));
     const roomCount = lines.reduce((n, l) => n + l.unitIds.length, 0);
-    const total = Math.round(priced.reduce((sum, l) => sum + l.total, 0) * 100) / 100;
+    const roomsTotal = Math.round(priced.reduce((sum, l) => sum + l.total, 0) * 100) / 100;
+    const fnbAmount = Number(form.fnbSale) || 0;
+    const total = Math.round((roomsTotal + fnbAmount) * 100) / 100;
     const isAdvanceUnlocked = form.status === 'Confirmed';
     const advancePaymentAmount = isAdvanceUnlocked ? Number(form.advancePayment) || 0 : 0;
 
@@ -402,8 +405,9 @@ function BookingFormPage({ variant = 'page', propertyId: propertyIdProp, booking
             nights,
             // One figure for templates without a row per room; rate x nights
             // has to equal the subtotal printed next to it.
-            pricePerNight: roomCount > 1 ? 0 : perNight(total),
-            subtotal: total,
+            pricePerNight: roomCount > 1 ? 0 : perNight(roomsTotal),
+            subtotal: roomsTotal,
+            fnbSale: fnbAmount,
             mealType: mealPlanLabel,
             currency: form.currency,
             currencySymbol: currencies.find((c) => c.code === form.currency)?.symbol ?? form.currency,

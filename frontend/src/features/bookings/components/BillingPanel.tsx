@@ -21,6 +21,7 @@ type Props = {
     onAdvanceDate: (value: string) => void
     fnbSale: string
     onFnbSale: (value: string) => void
+    // Rooms, extra persons and F&B.
     total: number
     advancePaid: number
 }
@@ -92,9 +93,9 @@ function BillingPanel(p: Props) {
                     </label>
                     {!p.advanceAllowed && <p className="col-span-2 -mt-1.5 text-xs text-muted-foreground">Set the status to Confirmed to record an advance.</p>}
                     <label className="col-span-2">
-                        <span className={labelClass}>Food &amp; beverage sale</span>
+                        <span className={labelClass}>Food &amp; beverage sale ({p.currency})</span>
                         <AmountInput value={p.fnbSale} onChange={p.onFnbSale} label="Food and beverage sale" />
-                        <span className="mt-1 block text-xs text-muted-foreground">Restaurant or bar bills. Kept separate from the total below.</span>
+                        <span className="mt-1 block text-xs text-muted-foreground">Restaurant or bar bills, in {p.currency} like the rest of this booking. Added to the total.</span>
                     </label>
                 </div>
             </div>
@@ -102,6 +103,7 @@ function BillingPanel(p: Props) {
             <dl className="space-y-1 rounded-lg border border-border bg-card px-3 py-3 text-sm">
                 <Row label="Rooms" value={money(roomsTotal)} />
                 {extrasTotal > 0 && <Row label="Extra persons" value={money(extrasTotal)} />}
+                {Number(p.fnbSale) > 0 && <Row label="Food & beverage" value={money(Number(p.fnbSale))} />}
                 <div className="flex items-baseline justify-between border-t border-border pt-2">
                     <dt className="font-semibold text-foreground">Total</dt>
                     <dd className="text-xl font-bold tabular-nums text-foreground">{money(p.total)}</dd>

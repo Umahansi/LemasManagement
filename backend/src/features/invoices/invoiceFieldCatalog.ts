@@ -10,6 +10,8 @@ export type InvoiceRenderData = {
     // payment required in LKR") rather than using the symbol.
     currencyCode?: string;
     subtotal: number;
+    // Food and beverage, on top of the subtotal.
+    otherCharges?: number;
     advancePayment: number;
     advancePaymentDate: string;
     balanceDue: number;
@@ -110,8 +112,8 @@ export const INVOICE_FIELD_CATALOG: InvoiceFieldCatalogEntry[] = [
     { key: "tableTotal", label: "Reservation Row Total", type: "currency", resolve: (d) => formatMoney(d.subtotal, d.currencySymbol) },
     { key: "subTotal", label: "Sub Total", type: "currency", resolve: (d) => formatMoney(d.subtotal, d.currencySymbol), aliases: ["sub total", "subtotal"] },
     { key: "taxes", label: "Taxes", type: "currency", resolve: () => "-", aliases: ["taxes", "tax"] },
-    { key: "other", label: "Other Charges", type: "currency", resolve: () => "-", aliases: ["other", "other charges", "miscellaneous"] },
-    { key: "summaryTotal", label: "Total", type: "currency", resolve: (d) => formatMoney(d.subtotal, d.currencySymbol), aliases: ["total payable", "grand total", "total amount", "total payment required"] },
+    { key: "other", label: "Other Charges", type: "currency", resolve: (d) => (d.otherCharges ? formatMoney(d.otherCharges, d.currencySymbol) : "-"), aliases: ["other", "other charges", "miscellaneous"] },
+    { key: "summaryTotal", label: "Total", type: "currency", resolve: (d) => formatMoney(d.subtotal + (d.otherCharges ?? 0), d.currencySymbol), aliases: ["total payable", "grand total", "total amount", "total payment required"] },
     { key: "summaryPaid", label: "Paid / Advance", type: "currency", resolve: (d) => formatMoney(d.advancePayment, d.currencySymbol), aliases: ["paid", "advance paid", "amount paid"] },
     { key: "summaryDue", label: "Total Due / Balance", type: "currency", resolve: (d) => formatMoney(d.balanceDue, d.currencySymbol), aliases: ["total due", "balance due", "balance", "amount due"] },
     { key: "advanceLine", label: "Advance Payment Line (with date)", type: "text", resolve: (d) => `Advance Payment (${formatDate(d.advancePaymentDate)}):`, aliases: ["advance payment"] },

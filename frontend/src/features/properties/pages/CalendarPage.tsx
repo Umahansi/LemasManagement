@@ -14,6 +14,7 @@ import MonthCalendarView from '../components/MonthCalendarView'
 import ChannelMark from '../components/ChannelMark'
 import { CHANNELS, channelFor } from '../components/channels'
 import { addDays, isPending, startOfDay, type StayBooking } from '../components/stayOverview'
+import { bookingTotal } from '../../bookings/utils/bookingTotal'
 
 type ViewMode = 'timeline' | 'calendar'
 const VIEW_STORAGE_KEY = 'calendarViewMode'
@@ -501,11 +502,11 @@ function BookingPopover({ booking, unitName, top, left, onClose, onOpen }: Popov
                         <dt className="text-muted-foreground">Nights</dt>
                         <dd className="font-medium">{nights}</dd>
                     </div>
-                    {booking.totalPrice != null && (
+                    {bookingTotal(booking) != null && (
                         <div className="flex justify-between gap-3">
                             <dt className="text-muted-foreground">Total</dt>
                             <dd className="font-medium tabular-nums">
-                                {booking.currency ?? ''} {booking.totalPrice.toLocaleString()}
+                                {booking.currency ?? ''} {bookingTotal(booking)!.toLocaleString()}
                             </dd>
                         </div>
                     )}

@@ -1,3 +1,4 @@
+import { bookingTotal } from '../../bookings/utils/bookingTotal'
 // Guest directory derived from bookings - shared by the Guest Details page,
 // the booking form's name suggestions and the calendar's quick-booking popup.
 
@@ -13,6 +14,7 @@ export type GuestSourceBooking = {
     source?: string
     status?: string
     totalPrice?: number
+    fnbSale?: number | null
     currency?: string
     groupId?: string
 }
@@ -79,7 +81,7 @@ export function guestsFromBookings(bookings: GuestSourceBooking[]): GuestRow[] {
         const checkIn = new Date(b.checkIn)
         const checkOut = new Date(b.checkOut)
         const inDay = dayStart(checkIn)
-        const amount = b.totalPrice ?? 0
+        const amount = bookingTotal(b) ?? 0
         const currency = b.currency ?? 'LKR'
 
         // Same name, and no conflicting contact details -> same guest.

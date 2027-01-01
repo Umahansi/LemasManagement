@@ -6,11 +6,12 @@ import ColumnHeader from '../../../shared/components/dataGrid/ColumnHeader'
 import { dateFilterParams, gridTheme, numberFilterParams, textFilterParams } from '../../../shared/components/dataGrid/gridTheme'
 import type { BookingProperty, BookingsListState, DisplayBooking, ToggleableColumnId } from '../hooks/useBookingsList'
 import { formatMoney, nameFromEmail, stayInfo } from '../utils/bookingFormat'
+import { bookingTotal } from '../utils/bookingTotal'
 import { AddedByAvatar, CreatedAt, GuestMeta, RowActions, StatusBadge } from './bookingCells'
 
-const moneyCell = (field: 'totalPrice' | 'advancePayment' | 'fnbSale') =>
+const moneyCell = (amountOf: (b: DisplayBooking) => number | null | undefined) =>
     function MoneyCell({ data }: ICellRendererParams<DisplayBooking>) {
-        const text = data ? formatMoney(data[field] ?? undefined, data.currency) : null
+        const text = data ? formatMoney(amountOf(data) ?? undefined, data.currency) : null
         return text ? <span className="tabular-nums">{text}</span> : <span className="text-muted-foreground">-</span>
     }
 
@@ -119,13 +120,13 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
             {
                 colId: 'total',
                 headerName: 'Total',
-                valueGetter: (p) => p.data?.totalPrice ?? null,
+                valueGetter: (p) => (p.data ? bookingTotal(p.data) : null),
                 filter: 'agNumberColumnFilter',
                 filterParams: numberFilterParams,
                 type: 'rightAligned',
                 width: 150,
                 hide: !visible.has('total'),
-                cellRenderer: moneyCell('totalPrice'),
+                cellRenderer: moneyCell(bookingTotal),
             },
             {
                 colId: 'advance',
@@ -136,7 +137,7 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
                 type: 'rightAligned',
                 width: 150,
                 hide: !visible.has('advance'),
-                cellRenderer: moneyCell('advancePayment'),
+                cellRenderer: moneyCell((b) => b.advancePayment),
             },
             {
                 colId: 'fnb',
@@ -147,7 +148,7 @@ function BookingsGrid({ state, showProperty, onEdit }: Props) {
                 type: 'rightAligned',
                 width: 150,
                 hide: !visible.has('fnb'),
-                cellRenderer: moneyCell('fnbSale'),
+                cellRenderer: moneyCell((b) => b.fnbSale),
             },
             {
                 colId: 'created',

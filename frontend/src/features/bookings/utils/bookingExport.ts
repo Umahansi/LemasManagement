@@ -1,4 +1,5 @@
 import type { BookingProperty, DisplayBooking } from '../hooks/useBookingsList'
+import { bookingTotal } from './bookingTotal'
 
 /**
  * Excel / PDF reports of the bookings table, built from exactly what the
@@ -55,7 +56,7 @@ function columnsFor(colIds: string[], propertyMap: Record<string, BookingPropert
                 break
             case 'total':
                 addCurrency()
-                out.push({ header: 'Total', value: (b) => b.totalPrice ?? null, kind: 'money', width: 14 })
+                out.push({ header: 'Total', value: bookingTotal, kind: 'money', width: 14 })
                 break
             case 'advance':
                 addCurrency()
